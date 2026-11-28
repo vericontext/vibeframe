@@ -384,7 +384,7 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
         "type": "string",
       },
       "maxCost": {
-        "description": "Fail before provider spend when estimated cost exceeds this USD cap",
+        "description": "USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it (default: build.maxCostUsd in vibe.config.json)",
         "type": "number",
       },
       "mode": {

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { getApiKeyFromConfig } from "../../config/index.js";
 import { PROVIDER_ENV_VARS } from "../../config/schema.js";
 import { loadEnv } from "../../utils/api-key.js";
+import { estimateImageCostUsd } from "./image-cost.js";
 import { expectedVideoCostUsd } from "./video-jobs.js";
 import {
   isReadyAssetReference,
@@ -193,8 +194,13 @@ export interface CreateBuildPlanOptions {
  * overstated real spend 15–70x and scared users away from backdrops
  * (e.g. 7 beats quoted as ~$21 when the real cost is ~$0.35–1.40).
  */
-export function backdropCostUsd(quality: "standard" | "hd"): number {
-  return quality === "hd" ? 0.2 : 0.05;
+/**
+ * One build image (backdrop, keyframe, character sheet) at the catalog price
+ * for its provider, model, and size: what the build reserves against the
+ * cost cap and what its take records when the provider meters nothing.
+ */
+export function buildImageCostUsd(provider: string, model: string | undefined, size: string | undefined): number {
+  return estimateImageCostUsd(provider, model, 1, undefined, size).costUsd;
 }
 const VIDEO_COST_USD = 5;
 
@@ -204,7 +210,7 @@ const VIDEO_COST_USD = 5;
  * else the tier bound. A build clip is 16:9 at the provider's default
  * resolution, animated from the beat's keyframe when it has one.
  */
-async function videoCostUsd(
+export async function buildVideoCostUsd(
   provider: string,
   clip: { prompt: string; durationSec: number; fromKeyframe: boolean }
 ): Promise<number> {
@@ -381,7 +387,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
       const fromKeyframe = Boolean(stringOrUndefined(cue.keyframe)) && !skipKeyframe;
       videoCosts.set(
         beat.id,
-        await videoCostUsd(beatVideoProvider(cue), {
+        await buildVideoCostUsd(beatVideoProvider(cue), {
           prompt,
           durationSec: normalizeVideoDuration(beat.duration),
           fromKeyframe,
@@ -503,7 +509,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             reference: backdropReference,
             projectDir,
             force: opts.force,
-            cost: backdropCostUsd(imageQuality),
+            cost: buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize),
             active: includeAssets,
           })
         : null;
@@ -519,7 +525,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             reference: null,
             projectDir,
             force: opts.force,
-            cost: backdropCostUsd(imageQuality),
+            cost: buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize),
             active: includeAssets,
           })
         : null;
@@ -701,7 +707,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
           (opts.force || !existsSync(join(projectDir, `assets/character-${c.name}.png`)))
       );
       if (toGenerate.length > 0) {
-        estimatedCostUsd += toGenerate.length * backdropCostUsd(opts.imageQuality ?? "hd");
+        estimatedCostUsd += toGenerate.length * buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize);
         missing.add("assets");
       }
     }
@@ -719,7 +725,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
     missing: [...missing],
     providers: [...providers].filter(Boolean),
     providerResolution,
-    estimatedCostUsd: Number(estimatedCostUsd.toFixed(2)),
+    estimatedCostUsd: ceilCents(estimatedCostUsd),
     warnings,
     retryWith,
     validation: {
@@ -727,6 +733,14 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
       issues: validationIssues,
     },
   });
+}
+
+/**
+ * A plan total in whole cents, rounded up: a cap the plan passes then covers
+ * every reservation the build makes from the same unrounded estimates.
+ */
+function ceilCents(usd: number): number {
+  return Math.max(0, Math.ceil(usd * 100 - 1e-6) / 100);
 }
 
 function finalizeBuildPlan(

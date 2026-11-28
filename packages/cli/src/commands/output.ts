@@ -182,12 +182,14 @@ export function generalError(msg: string, suggestion?: string): StructuredError 
 export function costCapError(opts: {
   estimatedCostUsd: number;
   maxCostUsd: number;
+  /** Where the cap came from. Default `--max-cost`. */
+  capSource?: string;
   retryWith: string[];
   data?: Record<string, unknown>;
 }): StructuredError {
   return {
     success: false,
-    error: `Estimated cost $${opts.estimatedCostUsd.toFixed(2)} exceeds --max-cost $${opts.maxCostUsd.toFixed(2)}.`,
+    error: `Estimated cost $${opts.estimatedCostUsd.toFixed(2)} exceeds ${opts.capSource ?? "--max-cost"} $${opts.maxCostUsd.toFixed(2)}.`,
     code: "COST_CAP_EXCEEDED",
     exitCode: ExitCode.GENERAL,
     suggestion: "Raise --max-cost or reduce the stage/provider scope.",
