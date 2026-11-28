@@ -121,7 +121,7 @@ surface, and inspect `replacement` on legacy commands before using them.
 | ------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Public**   |    38 | `generate.image` · `generate.video` · `generate.narration` · `generate.sound-effect` · `generate.music` · `generate.thumbnail` · `edit.silence-cut` · `edit.caption` · `edit.noise-reduce` · `edit.jump-cut` · +28 more |
 | **Agent**    |     8 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `scene.lint` · `scene.repair` · `context`                                                                                         |
-| **Advanced** |    32 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +22 more   |
+| **Advanced** |    33 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +23 more   |
 | **Legacy**   |     0 | -                                                                                                                                                                                                                       |
 | **Internal** |     2 | `scene.install-skill` · `scene.compose-prompts`                                                                                                                                                                         |
 
@@ -137,7 +137,7 @@ listed in their command sections for compatibility.
 | **Low**        |    18 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `inspect.media` · +10 more | $0.01–$0.10 per call                                                                              |
 | **High**       |     7 | `audio.dub` · `edit.reframe` · `generate.image` · `remix.auto-shorts` · `remix.highlights` · `edit.image` · `generate.motion`                                               | $1–$5 per call                                                                                    |
 | **Very High**  |     4 | `generate.video` · `generate.video-extend` · `take.edit` · `take.extend`                                                                                                    | $5–$50+ per call                                                                                  |
-| **Not tagged** |    14 | `build` · `doctor` · `guide` · `init` · `plan` · `preview` · `render` · `setup` · +6 more                                                                                   | Utility/orchestration/reference commands; inspect command behavior before assuming provider spend |
+| **Not tagged** |    15 | `build` · `doctor` · `guide` · `init` · `plan` · `preview` · `render` · `setup` · +7 more                                                                                   | Utility/orchestration/reference commands; inspect command behavior before assuming provider spend |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
 > includes a `costUsd` estimate when the command supports dry-run.
@@ -1674,6 +1674,20 @@ Cost tier: `free`
 - `project` _(string)_ - Project to prune (default: the one around the current directory)
 - `slotsOnly` _(boolean)_ - Also remove the copies of takes that do not fill a beat slot now; they can no longer be promoted from a copy
 - `dryRun` _(boolean)_ - Show what would be removed without removing it
+
+#### `vibe take sheet`
+
+Contact sheet of a project's video takes: three frames a take, the one in each slot marked, to choose what to promote
+
+Product surface: `advanced`
+
+Cost tier: _not tagged_
+
+**Parameters:**
+
+- `project` _(string)_ - Project to read (default: the one around the current directory)
+- `beat` _(string)_ - Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)
+- `output` _(string)_ - Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)
 
 #### `vibe take show`
 

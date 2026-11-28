@@ -18,6 +18,8 @@ import { createAndWriteJobRecord } from "./_shared/status-jobs.js";
 import { executeTakeList, executeTakeLog, executeTakeShow, type TakeScope } from "../takes/query.js";
 import { executeTakePromote } from "../takes/promote.js";
 import { executeTakePrune } from "../takes/prune.js";
+import { executeTakeSheet } from "../takes/sheet.js";
+import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import { executeTakeContinue, type TakeContinueResult } from "../takes/continue.js";
 import type { VideoContinuation } from "@vibeframe/ai-providers";
 import { TAKE_SLOTS, type TakeKind, type TakeSlot } from "../takes/take.js";
@@ -270,6 +272,44 @@ takeCommand
       }
     } catch (error) {
       exitWithError(failureFromError(error, "Could not prune take media", { fallback: "general" }));
+    }
+  });
+
+takeCommand
+  .command("sheet")
+  .description("Contact sheet of a project's video takes: three frames a take, the one in each slot marked, to choose what to promote")
+  .option("--project <dir>", "Project to read (default: the one around the current directory)")
+  .option("--beat <ids>", BEAT_SELECTION_HELP)
+  .option("-o, --output <path>", "Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)")
+  .action(async (options) => {
+    const startedAt = Date.now();
+    try {
+      const result = await executeTakeSheet({
+        cwd: process.cwd(),
+        projectDir: options.project,
+        beat: options.beat,
+        output: options.output,
+      });
+      if (!result.success) exitWithError(result.failure);
+      if (isJsonMode()) {
+        outputSuccess({ command: "take sheet", startedAt, data: result as unknown as Record<string, unknown> });
+        return;
+      }
+      if (result.takes === 0) {
+        console.log("No completed video takes for these beats yet.");
+        return;
+      }
+      for (const page of result.pages) {
+        console.log(chalk.bold(page.path));
+        for (const row of page.rows) {
+          const settings = [row.provider, row.model, row.resolution].filter(Boolean).join(" ");
+          const mark = row.inSlot ? chalk.green("in slot") : row.missing ? chalk.yellow("media gone") : chalk.dim("-");
+          console.log(`  ${String(row.row).padStart(2)}  ${row.beatId.padEnd(12)} ${row.takeId}  ${settings}  $${row.costUsd.toFixed(2)}  ${mark}`);
+        }
+      }
+      console.log(chalk.dim("  Promote a row: vibe take promote <take-id>"));
+    } catch (error) {
+      exitWithError(failureFromError(error, "Could not make the take sheet", { fallback: "general" }));
     }
   });
 

@@ -3878,6 +3878,31 @@ exports[`CLI --describe schemas (drift detection) > vibe take prune --describe 1
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe take sheet --describe 1`] = `
+{
+  "description": "Contact sheet of a project's video takes: three frames a take, the one in each slot marked, to choose what to promote",
+  "name": "take.sheet",
+  "parameters": {
+    "properties": {
+      "beat": {
+        "description": "Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)",
+        "type": "string",
+      },
+      "output": {
+        "description": "Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)",
+        "type": "string",
+      },
+      "project": {
+        "description": "Project to read (default: the one around the current directory)",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "advanced",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe take show --describe 1`] = `
 {
   "cost": "free",

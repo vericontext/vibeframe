@@ -13,6 +13,8 @@ import { defineTool, failedTool, type AnyTool } from "../define-tool.js";
 import { executeTakeList, executeTakeLog, executeTakeShow } from "../../takes/query.js";
 import { executeTakePromote } from "../../takes/promote.js";
 import { executeTakePrune } from "../../takes/prune.js";
+import { executeTakeSheet } from "../../takes/sheet.js";
+import { BEAT_SELECTION_HELP } from "../../commands/_shared/beat-selection.js";
 import { executeTakeContinue, type TakeContinueResult } from "../../takes/continue.js";
 import { TAKE_SLOTS } from "../../takes/take.js";
 
@@ -148,6 +150,33 @@ export const takePruneTool = defineTool({
   },
 });
 
+export const takeSheetTool = defineTool({
+  name: "take_sheet",
+  category: "take",
+  cost: "free",
+  title: "Take Contact Sheet",
+  annotations: { readOnly: false, destructive: false, openWorld: false },
+  description:
+    "Make a contact sheet PNG of a project's completed video takes: one row per take, three frames each (10%, 50%, 90%), beats in storyboard order, a green border on the take that fills the beat's video slot now. The image has no text; the result names every row (take id, provider, model, resolution, cost, in slot). Look at the image, then promote the take you choose with take_promote. Free and local.",
+  schema: z.object({
+    projectDir: z.string().optional().describe("Project to read. Defaults to the project around the workspace."),
+    beat: z.string().optional().describe(`${BEAT_SELECTION_HELP}.`),
+    output: z.string().optional().describe("Sheet image: a .png path inside the project. Default .vibeframe/sheets/takes.png; later pages add -2, -3."),
+  }),
+  async execute(args, ctx) {
+    const result = await executeTakeSheet({ ...args, cwd: ctx.workingDirectory });
+    if (!result.success) return failedTool(result, "Could not make the take sheet");
+    return {
+      success: true,
+      data: result as unknown as Record<string, unknown>,
+      humanLines:
+        result.takes === 0
+          ? ["No completed video takes for these beats yet."]
+          : result.pages.map((page) => `${page.path}: ${page.rows.length} take(s)`),
+    };
+  },
+});
+
 const CONTINUE = {
   takeId: z.string().describe("Video take id, e.g. take_mh2k1x0a_1f2e3d4c"),
   projectDir: z.string().optional().describe("Project to look for the take in first."),
@@ -218,6 +247,7 @@ export const takeTools: readonly AnyTool[] = [
   takeLogTool as unknown as AnyTool,
   takePromoteTool as unknown as AnyTool,
   takePruneTool as unknown as AnyTool,
+  takeSheetTool as unknown as AnyTool,
   takeExtendTool as unknown as AnyTool,
   takeEditTool as unknown as AnyTool,
 ];
