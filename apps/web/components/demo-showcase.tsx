@@ -1,7 +1,16 @@
 import { Film, GitBranch, PlayCircle } from "lucide-react";
 
-export const FLAGSHIP_VIDEO =
-  "https://github.com/vericontext/vibeframe/releases/download/v0.116.4/vibeframe-showcase-v2.mp4";
+/**
+ * The videos are served from this site, not from the GitHub release: GitHub
+ * sends release assets as `application/octet-stream` with
+ * `Content-Disposition: attachment`, and Safari (WebKit) refuses to play
+ * that in a <video> element. Vercel serves `public/` as `video/mp4` with
+ * range requests. The showcase is the release file re-encoded for the web:
+ *   ffmpeg -i vibeframe-showcase-v2.mp4 -c:v libx264 -preset slow -crf 24 \
+ *     -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k \
+ *     apps/web/public/media/vibeframe-showcase-v2.mp4
+ */
+export const FLAGSHIP_VIDEO = "/media/vibeframe-showcase-v2.mp4";
 
 /**
  * Frame grabbed at t=11.5s, in the aurora scene. The cut opens on a fade from
@@ -12,8 +21,7 @@ export const FLAGSHIP_VIDEO =
  */
 const FLAGSHIP_POSTER = "/showcase-poster.jpg";
 
-export const TAKE_GRAPH_VIDEO =
-  "https://github.com/vericontext/vibeframe/releases/download/v0.116.4/vibeframe-take-graph.mp4";
+export const TAKE_GRAPH_VIDEO = "/media/vibeframe-take-graph.mp4";
 /** Frame grabbed at t=12.5s, in the edited take. */
 const TAKE_GRAPH_POSTER = "/take-graph-poster.jpg";
 
