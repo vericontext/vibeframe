@@ -42,6 +42,10 @@ vibe build film --dry-run --max-cost 3 --json
 The envelope goes to stderr and the command exits 1, so an agent loop stops there.
 `retryWith` lists two cheaper commands the agent can run without asking you, and `data.plan` holds the priced plan behind the refusal, so the agent does not have to re-run anything to learn the estimate.
 
+The ceiling holds while the build runs as well.
+Each paid call reserves its estimate before the request and is settled at what the provider billed, and the build stops submitting once the next call would go over.
+Without `--max-cost`, the build uses `build.maxCostUsd` from `vibe.config.json`.
+
 The same dry run names the keys each stage would need, so you can price a video before you sign up with any provider:
 
 ```text
@@ -65,6 +69,36 @@ vibe take edit <take id> --prompt "make it dusk" --dry-run   # revise a Grok or 
 
 Review reports name the take behind each problem, so a fix can be a free promote or one edit instead of a whole new scene.
 The format is in [docs/take-graph.md](docs/take-graph.md).
+
+## Draft every shot cheap, finish the ones you keep
+
+A longer film goes through many drafts, and most of its clips are thrown away.
+Name two video tiers in `vibe.config.json`, and a build makes every clip at the draft tier until you ask for the final one:
+
+```json
+"build": {
+  "video": {
+    "tier": "draft",
+    "draft": { "provider": "grok", "model": "lite", "resolution": "480p" },
+    "final": { "provider": "grok", "model": "1.5", "resolution": "720p" }
+  }
+}
+```
+
+```bash
+vibe build film --dry-run                                   # 24 five-second clips at the draft tier: $2.40
+vibe take sheet --project film                              # every take on one contact sheet
+vibe take promote <take id>                                 # keep the draft you like for a beat
+vibe build film --tier final --beat b3,b7..b9 --max-cost 3  # four clips at the final tier: $2.80
+```
+
+`vibe take sheet` puts a project's video takes on one PNG, three frames a take, with the take in each beat's slot outlined in green; the result lists every row's take id, model, and cost.
+`--beat` takes ids and `first..last` ranges.
+Each clip is cached under its settings, so switching a beat back to its draft costs nothing.
+
+The build checks every clip it receives, for free: a clip that is mostly black, barely moves, or runs well short of what was asked shows up on its beat with a next action.
+On a film with many clips, `--video-wait 0` submits them all and returns; running the same build later collects the finished clips without paying again.
+Tiers, beat-level `videoModel:` and `resolution:` cues, and clip concurrency are in [docs/projects.md](docs/projects.md#draft-and-final-clips).
 
 ## Where VibeFrame fits
 
@@ -163,10 +197,10 @@ Scenes play in filename order, and `vibe storyboard move` reorders them by renum
 By convention `media/` holds footage you supply, `assets/` holds generated files, `renders/` holds output, and `vibe.config.json` sets the provider, model, and quality.
 
 Add `--json` to any command for structured output.
-`plan`, `build`, `preview`, `render`, and both `inspect` commands take `--beat <id>` to work one beat at a time instead of rebuilding everything.
+`plan` and `build` take `--beat` with ids and ranges (`hook,b3..b5`) to work on part of the storyboard instead of all of it; `preview`, `render`, and both `inspect` commands take one beat id.
 `storyboard`, `status`, and `scene repair` cover editing beats, polling async work, and deterministic fixes.
 
-Those five are the common cues. There are fifteen in all, and `vibe storyboard validate` warns about anything else.
+Those five are the common cues. There are eighteen in all, and `vibe storyboard validate` warns about anything else.
 Profiles (`--profile minimal | agent | full`), [the full cue vocabulary](docs/projects.md#the-cue-vocabulary), and the whole project flow are in [docs/projects.md](docs/projects.md).
 
 ## One character across many scenes
@@ -245,6 +279,7 @@ The build flow above is the forward pass. The recovery pass looks like this:
 ```
 
 `inspect` returns classified `nextActions`: run the `safeToAutoRun:true` ones automatically, ask before `requiresConfirmation:true`, and use `retryWith` only as a fallback.
+`vibe build` returns them too when a clip it received fails its check; looking at the beat's takes is safe to run, and replacing the clip asks first because it is paid.
 `fixOwner` says who acts. `"vibe"` means the CLI can repair it deterministically; `"host-agent"` means the outer loop or a person edits the source files.
 
 You do not have to put any of this in your prompt.
@@ -295,9 +330,9 @@ The tool list is in [packages/mcp-server/README.md](packages/mcp-server/README.m
 
 ## Reference
 
-- [docs/projects.md](docs/projects.md): project files, profiles, characters, keyframes, and the host agent loop.
+- [docs/projects.md](docs/projects.md): project files, profiles, characters, keyframes, draft and final tiers, the cost cap, and the host agent loop.
 - [docs/recipes.md](docs/recipes.md): worked end-to-end examples.
-- [docs/take-graph.md](docs/take-graph.md): the take record, spend by basis, promote, extend, edit, and prune.
+- [docs/take-graph.md](docs/take-graph.md): the take record, spend by basis, the contact sheet, promote, extend, edit, and prune.
 - [docs/hyperframes.md](docs/hyperframes.md): where VibeFrame ends and the composition engine begins, plus the zero-key render.
 - [docs/ai-video-prompting.md](docs/ai-video-prompting.md): prompt craft for image and video models.
 - [MODELS.md](MODELS.md): provider and model reference.
