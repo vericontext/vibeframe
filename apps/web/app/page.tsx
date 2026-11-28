@@ -108,48 +108,42 @@ export default function LandingPage() {
                 <div className="w-3 h-3 rounded-full bg-yellow-500/80" />
                 <div className="w-3 h-3 rounded-full bg-green-500/80" />
                 <span className="ml-2 text-xs text-muted-foreground font-mono">
-                  the spend gate
+                  draft, pick, finish
                 </span>
               </div>
-              <pre className="p-4 sm:p-5 text-xs sm:text-sm overflow-x-auto">
+              <pre className="p-4 sm:p-5 text-xs leading-relaxed overflow-x-auto">
                 <code className="text-muted-foreground">
-                  # price the whole build first - no provider call, no key needed{"\n"}
+                  # every shot at the cheap tier, priced before any provider call{"\n"}
+                </code>
+                <code className="text-foreground">vibe build film --dry-run{"\n"}</code>
+                <code className="text-muted-foreground">
+                  {"  Video:   grok lite 480p, draft tier (24 beats)\n"}
+                </code>
+                <code className="text-muted-foreground">{"  Total:   $2.40\n\n"}</code>
+                <code className="text-muted-foreground">
+                  # the takes side by side; promote the ones you keep{"\n"}
+                </code>
+                <code className="text-foreground">vibe take sheet --project film{"\n\n"}</code>
+                <code className="text-muted-foreground">
+                  # finish four shots at the final tier, under a hard cap{"\n"}
                 </code>
                 <code className="text-foreground">
-                  vibe build film --dry-run --max-cost 3 --json{"\n"}
+                  vibe build film --tier final --beat b3,b7..b9 --max-cost 2 --json{"\n"}
                 </code>
                 <code className="text-muted-foreground">{"{\n"}</code>
                 <code className="text-muted-foreground">{'  "success": false,\n'}</code>
                 <code className="text-red-400">
-                  {'  "error": "Estimated cost $10.93 exceeds --max-cost $3.00.",\n'}
+                  {'  "error": "Estimated cost $2.80 exceeds --max-cost $2.00.",\n'}
                 </code>
                 <code className="text-red-400">{'  "code": "COST_CAP_EXCEEDED",\n'}</code>
-                <code className="text-muted-foreground">{'  "exitCode": 1,\n'}</code>
                 <code className="text-muted-foreground">{'  "retryWith": [\n'}</code>
                 <code className="text-muted-foreground">
-                  {'    "vibe build . --stage all --skip-backdrop --json",\n'}
+                  {'    "vibe build film --stage all --beat b3,b7..b9 --tier final --max-cost 2.8 --json"\n'}
                 </code>
-                <code className="text-muted-foreground">
-                  {'    "vibe build . --stage all --max-cost 10.93 --json"\n'}
-                </code>
-                <code className="text-muted-foreground">{"  ],\n"}</code>
-                <code className="text-muted-foreground">{'  "recoverable": true,\n'}</code>
-                <code className="text-muted-foreground">
-                  {'  "data": { "plan": { "estimatedCostUsd": 10.93 } }\n'}
-                </code>
+                <code className="text-muted-foreground">{"  ]\n"}</code>
                 <code className="text-muted-foreground">{"}\n"}</code>
                 <code className="text-green-400">
-                  {"# stderr, exit 1 - the agent stops instead of guessing\n\n"}
-                </code>
-                <code className="text-muted-foreground">
-                  {"# after the real run: what each generation billed\n"}
-                </code>
-                <code className="text-foreground">vibe take log{"\n"}</code>
-                <code className="text-muted-foreground">
-                  {"$8.47 over 14 take(s) (film/.vibeframe/takes)\n"}
-                </code>
-                <code className="text-muted-foreground">
-                  {"  billing $7.95 · estimate $0.5200 · upper bound $0.0000"}
+                  {"# stderr, exit 1: the agent stops and asks before raising the cap"}
                 </code>
               </pre>
             </div>
