@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.117.1] - 2026-11-28
+
+### Added
+
+- vibe take prune removes take media copies no take can use (#427)
+- vibe status job settles the take a job was submitted under (#426)
+- meter Omni token usage and estimate Grok and Omni from what they bill (#425)
+- review findings point at the takes behind each beat (#423)
+- vibe take extend and take edit continue a video take through its provider session (#421)
+
+### Documentation
+
+- new showcase film and a take-graph clip on the README and site (#429)
+- plainer README and landing copy, with Grok and the take record (#428)
+
+### Fixed
+
+- a build keeps its cost cap while it runs, and reads build.maxCostUsd (#434)
+- a rebuild polls a running video job instead of paying for the clip again (#433)
+- template composer scenes pass scene lint, and plan prices compose as build runs it (#431)
+- build prices and reports clip cost from what the provider bills (#430)
+- vibe take list shows take times in the reader's time zone (#424)
+
+### Maintenance
+
+- skip onnxruntime-node's CUDA download in CI (#432)
+
 ## [0.117.0] - 2026-11-06
 
 ### Added
