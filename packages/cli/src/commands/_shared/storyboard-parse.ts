@@ -140,6 +140,8 @@ export const STORYBOARD_CUE_KEYS = [
   "video",
   "keyframe",
   "provider",
+  "videoModel",
+  "resolution",
   "motion",
   "voice",
   "music",
@@ -192,6 +194,13 @@ export interface BeatCues {
    * `provider: runway` — Seedance's likeness filter rejects face i2v inputs).
    */
   provider?: string;
+  /**
+   * Video model for this beat's clip: a catalog model ID or alias of its
+   * provider (`lite`, `2.5`). Wins over `--video-model` and the video tier.
+   */
+  videoModel?: string;
+  /** Video resolution for this beat's clip (`480p`, `720p`, `1080p`). */
+  resolution?: string;
   /** Voice override for this beat (overrides project frontmatter `voice`). */
   voice?: string;
   /** Music prompt or a project-relative path to an existing track. */

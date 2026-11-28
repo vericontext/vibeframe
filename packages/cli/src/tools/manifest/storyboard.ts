@@ -282,6 +282,18 @@ export const planTool = defineTool({
     imageProvider: z.string().optional().describe("Image provider override."),
     imageQuality: z.enum(["standard", "hd"]).optional().describe("Image quality override."),
     imageSize: z.string().optional().describe("Image size override."),
+    videoTier: z
+      .enum(["draft", "final"])
+      .optional()
+      .describe("Video tier from build.video in vibe.config.json (provider, model, resolution)."),
+    videoModel: z
+      .string()
+      .optional()
+      .describe("Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins."),
+    resolution: z
+      .string()
+      .optional()
+      .describe("Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins."),
     videoProvider: z
       .enum(BUILD_VIDEO_PROVIDERS)
       .optional()
@@ -317,6 +329,9 @@ export const planTool = defineTool({
       imageQuality: args.imageQuality,
       imageSize: args.imageSize,
       videoProvider: args.videoProvider,
+      videoTier: args.videoTier,
+      videoModel: args.videoModel,
+      videoResolution: args.resolution,
       musicProvider: args.musicProvider,
       composer: args.composer,
       force: args.force,

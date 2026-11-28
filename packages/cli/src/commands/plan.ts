@@ -36,6 +36,9 @@ export const planCommand = new Command("plan")
   .option("--voice <id>", "Voice id")
   .option("--image-provider <name>", `Image provider: ${VALID_IMAGE_PROVIDERS.join("|")}`)
   .option("--video-provider <name>", `Video provider: ${VALID_VIDEO_PROVIDERS.join("|")}`)
+  .option("--tier <tier>", "Video tier from build.video in vibe.config.json: draft|final")
+  .option("--video-model <model>", "Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins")
+  .option("--resolution <res>", "Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins")
   .option("--music-provider <name>", `Music provider: ${VALID_MUSIC_PROVIDERS.join("|")}`)
   .option("--quality <q>", "Image quality: standard|hd")
   .option("--image-size <s>", "Image size: 1024x1024|1536x1024|1024x1536")
@@ -102,6 +105,9 @@ export const planCommand = new Command("plan")
       imageQuality,
       imageSize: options.imageSize,
       videoProvider,
+      videoTier: options.tier,
+      videoModel: options.videoModel,
+      videoResolution: options.resolution,
       musicProvider,
       composer,
       force: options.force,

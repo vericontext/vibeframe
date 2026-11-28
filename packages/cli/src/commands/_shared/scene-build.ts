@@ -57,6 +57,8 @@ import {
 } from "./storyboard-parse.js";
 import { loadStoryboardMarkdown } from "./storyboard-source.js";
 import { selectBeats } from "./beat-selection.js";
+import { chooseBeatVideo, resolveVideoTier, type VideoTierSettings } from "./build-video-settings.js";
+import { videoModelFlagsFor } from "../../utils/model-lifecycle.js";
 import { scaffoldSceneProject } from "./scene-project.js";
 import {
   buildVideoCostUsd,
@@ -288,6 +290,12 @@ export interface SceneBuildOptions {
   imageProvider?: BuildImageProvider;
   /** Video provider for per-beat `video` cues. */
   videoProvider?: BuildVideoProvider;
+  /** `draft` or `final`: the project's `build.video.<tier>` settings. */
+  videoTier?: string;
+  /** Video model for every beat (`--video-model`), under a beat's `videoModel:` cue. */
+  videoModel?: string;
+  /** Video resolution for every beat (`--resolution`), under a beat's `resolution:` cue. */
+  videoResolution?: string;
   /** Music provider for per-beat `music` cues. */
   musicProvider?: BuildMusicProvider;
   /** Skip AI video generation even when beats declare video cues. */
@@ -513,6 +521,9 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     imageSize: opts.imageSize,
     imageModel: opts.imageModel,
     videoProvider: opts.videoProvider,
+    videoTier: opts.videoTier,
+    videoModel: opts.videoModel,
+    videoResolution: opts.videoResolution,
     musicProvider: opts.musicProvider,
     skipTranscript,
     composer,
@@ -689,8 +700,11 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     stringOrUndefined(frontmatterProviders?.image) ??
     buildPlan.config.config.providers.image ??
     "openai") as BuildImageProvider;
+  // The plan already refused an unset tier; here it only supplies settings.
+  const videoTier = resolveVideoTier(opts.videoTier, buildPlan.config.config.build.video);
   const videoProvider = resolveBuildVideoProvider(
     opts.videoProvider ??
+      videoTier.settings?.provider ??
       stringOrUndefined(frontmatterProviders?.video) ??
       buildPlan.config.config.providers.video
   );
@@ -764,6 +778,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           imageQuality,
           imageSize,
           videoRatio,
+          videoTier: videoTier.settings,
+          videoFlags: { model: opts.videoModel, resolution: opts.videoResolution },
           imageModel: opts.imageModel,
           skipNarration: opts.skipNarration ?? false,
           skipBackdrop,
@@ -1311,6 +1327,10 @@ interface BeatDispatchContext {
   force: boolean;
   /** The clip ratio the project's aspect calls for. */
   videoRatio: VideoAspectRatio;
+  /** The video tier's settings, when the build runs at one. */
+  videoTier?: VideoTierSettings;
+  /** `--video-model` / `--resolution`. */
+  videoFlags: { model?: string; resolution?: string };
   videoWaitMs?: number;
   /** The build's spend ceiling; every paid call reserves its estimate here. */
   budget: BuildBudget;
@@ -2354,6 +2374,15 @@ async function dispatchVideo(
   const requestedProvider = providerCue
     ? resolveBuildVideoProvider(providerCue)
     : ctx.videoProvider;
+  // Model and resolution: the beat's cues, the flags, then the tier. The plan
+  // has already refused a beat whose settings its provider does not offer.
+  const { choice } = chooseBeatVideo({
+    beatId: beat.id,
+    provider: requestedProvider,
+    cues: beat.cues ?? {},
+    flags: ctx.videoFlags,
+    tier: ctx.videoTier,
+  });
 
   // Resolve this beat's character sheets (generated up front by buildCharacters)
   // into Seedance reference-to-video inputs. Relative paths key the cache (stable
@@ -2377,8 +2406,15 @@ async function dispatchVideo(
     keyframe: keyframeCue,
     keyframeSha256: keyframeCue ? keyframeSha256(ctx.projectDir, beat.id) : undefined,
     ratio: ctx.videoRatio,
+    model: choice.model,
+    resolution: choice.resolution,
   });
-  const videoOptions = { duration: normalizeVideoDuration(beat.duration), ratio: ctx.videoRatio };
+  const videoOptions = {
+    duration: normalizeVideoDuration(beat.duration),
+    ratio: ctx.videoRatio,
+    ...(choice.model ? { model: choice.model } : {}),
+    ...(choice.resolution ? { resolution: choice.resolution } : {}),
+  };
   const metadataPath = assetMetadataPath("video", beat.id);
   if (existsSync(abs) && !ctx.force) {
     const metadata = readAssetMetadata(ctx.projectDir, "video", beat.id);
@@ -2505,6 +2541,8 @@ async function dispatchVideo(
     job = { ...job, status, updatedAt: new Date().toISOString(), ...(error ? { error } : {}) };
     await writeJobRecord(job);
   };
+  // The beat's model and resolution are for its own provider; a fallback
+  // provider runs at its defaults.
   const generateWith = (provider: BuildVideoProvider, apiKey: string | undefined) =>
     executeVideoGenerate({
       take: buildTake(ctx.projectDir, beat.id, "video"),
@@ -2512,6 +2550,9 @@ async function dispatchVideo(
       provider,
       duration: normalizeVideoDuration(beat.duration),
       ratio: ctx.videoRatio,
+      ...(provider === requestedProvider
+        ? { resolution: choice.resolution, ...videoModelFlagsFor(provider, choice.model) }
+        : {}),
       output: abs,
       wait: true,
       waitTimeoutMs: ctx.videoWaitMs,

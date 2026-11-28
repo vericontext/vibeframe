@@ -6,6 +6,7 @@ import { PROVIDER_ENV_VARS } from "../../config/schema.js";
 import { loadEnv } from "../../utils/api-key.js";
 import { estimateImageCostUsd } from "./image-cost.js";
 import { selectBeats } from "./beat-selection.js";
+import { chooseBeatVideo, resolveVideoTier, type BeatVideoChoice } from "./build-video-settings.js";
 import { expectedVideoCostUsd } from "./video-jobs.js";
 import {
   isReadyAssetReference,
@@ -188,6 +189,12 @@ export interface CreateBuildPlanOptions {
   /** Provider-specific image model override — must match executeSceneBuild for cache parity. */
   imageModel?: string;
   videoProvider?: string;
+  /** `draft` or `final`: the project's `build.video.<tier>` settings. */
+  videoTier?: string;
+  /** A video model for every beat (`--video-model`), under a beat's `videoModel:` cue. */
+  videoModel?: string;
+  /** A video resolution for every beat (`--resolution`), under a beat's `resolution:` cue. */
+  videoResolution?: string;
   musicProvider?: string;
   composer?: string;
   force?: boolean;
@@ -219,17 +226,33 @@ const VIDEO_COST_USD = 5;
  */
 export async function buildVideoCostUsd(
   provider: string,
-  clip: { prompt: string; durationSec: number; fromKeyframe: boolean; ratio?: VideoAspectRatio }
+  clip: {
+    prompt: string;
+    durationSec: number;
+    fromKeyframe: boolean;
+    ratio?: VideoAspectRatio;
+    /** A catalog model ID; the provider's default when unset. */
+    model?: string;
+    resolution?: string;
+  }
 ): Promise<number> {
   const aspectRatio = clip.ratio ?? "16:9";
   if (provider === "seedance") {
-    return estimateSeedanceVideoCostUsd({ durationSec: clip.durationSec, resolution: "720p", aspectRatio });
+    return estimateSeedanceVideoCostUsd({
+      durationSec: clip.durationSec,
+      resolution: clip.resolution ?? "720p",
+      aspectRatio,
+      fast: clip.model === "seedance-2.0-fast",
+      v25: clip.model === "seedance-2.5",
+    });
   }
   try {
     const usd = await expectedVideoCostUsd(provider, {
       prompt: clip.prompt,
       durationSec: clip.durationSec,
       aspectRatio,
+      ...(clip.model ? { model: clip.model } : {}),
+      ...(clip.resolution ? { resolution: clip.resolution } : {}),
       // A placeholder: the build passes the keyframe file itself.
       ...(clip.fromKeyframe ? { image: "data:image/png;base64,plan" } : {}),
     });
@@ -351,6 +374,11 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   const imageQuality = opts.imageQuality ?? config.config.build.imageQuality ?? "hd";
   const imageSize = opts.imageSize ?? config.config.build.imageSize ?? defaultImageSize(config.config.aspect);
   const videoRatio = videoAspectRatio(config.config.aspect);
+  // The video tier: `--tier`, else `build.video.tier`. Its settings apply below.
+  const videoTier = resolveVideoTier(opts.videoTier, config.config.build.video);
+  const videoSettingIssues: StoryboardValidationIssue[] = videoTier.error
+    ? [{ severity: "error", code: "VIDEO_TIER_NOT_SET", message: videoTier.error }]
+    : [];
   const imageRatio = imageRatioForSize(imageSize);
   const resolved = await resolvePlanProviders({
     projectDir,
@@ -358,6 +386,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
     parsed,
     opts,
     composer: includeCompose ? composer : undefined,
+    tierProvider: videoTier.settings?.provider,
   });
 
   const warnedProviderKinds = new Set<string>();
@@ -381,12 +410,30 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   // What each beat's clip is expected to cost, asked of its provider before the
   // (synchronous) per-beat plan below; the same figure `generate video --dry-run` gives.
   const videoCosts = new Map<string, number>();
+  // Each clip's model and resolution: its cues, the flags, then the tier.
+  const videoChoices = new Map<string, BeatVideoChoice>();
+  for (const beat of sourceBeats) {
+    const cue = beat.cues ?? {};
+    if (!stringOrUndefined(cue.video) && !stringOrUndefined(cue.keyframe)) continue;
+    const { choice, problem } = chooseBeatVideo({
+      beatId: beat.id,
+      provider: beatVideoProvider(cue),
+      cues: cue,
+      flags: { model: opts.videoModel, resolution: opts.videoResolution },
+      tier: videoTier.settings,
+    });
+    videoChoices.set(beat.id, choice);
+    if (problem && includeAssets && !skipVideo) {
+      videoSettingIssues.push({ severity: "error", code: "INVALID_VIDEO_SETTING", beatId: beat.id, message: problem });
+    }
+  }
   if (includeAssets && !skipVideo) {
     for (const beat of sourceBeats) {
       const cue = beat.cues ?? {};
       const prompt = stringOrUndefined(cue.video) ?? stringOrUndefined(cue.keyframe);
       if (!prompt) continue;
       const fromKeyframe = Boolean(stringOrUndefined(cue.keyframe)) && !skipKeyframe;
+      const choice = videoChoices.get(beat.id);
       videoCosts.set(
         beat.id,
         await buildVideoCostUsd(beatVideoProvider(cue), {
@@ -394,6 +441,8 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
           durationSec: normalizeVideoDuration(beat.duration),
           fromKeyframe,
           ratio: videoRatio,
+          model: choice?.model,
+          resolution: choice?.resolution,
         })
       );
     }
@@ -459,6 +508,8 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             keyframe: keyframePrompt,
             keyframeSha256: keyframePrompt ? keyframeSha256(projectDir, beat.id) : undefined,
             ratio: videoRatio,
+            model: videoChoices.get(beat.id)?.model,
+            resolution: videoChoices.get(beat.id)?.resolution,
           })
         : null;
     const videoCache = videoKeys?.descriptor ?? null;
@@ -681,6 +732,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
       });
     }
   }
+  validationIssues.push(...videoSettingIssues);
   const validationOk = !validationIssues.some((issue) => issue.severity === "error");
 
   if (!existsSync(join(projectDir, config.config.composition.entry))) {
@@ -966,6 +1018,8 @@ async function resolvePlanProviders(opts: {
   opts: CreateBuildPlanOptions;
   /** The deterministic composer the build will run, if any. */
   composer?: DeterministicComposer;
+  /** The video tier's provider, under `--video-provider`. */
+  tierProvider?: string;
 }): Promise<ResolvedBuildProviders> {
   const frontmatterProviders = opts.parsed.frontmatter?.providers as
     | Record<string, unknown>
@@ -983,7 +1037,7 @@ async function resolvePlanProviders(opts: {
     fallback: "openai",
   });
   const videoInput = providerInput({
-    cli: opts.opts.videoProvider,
+    cli: opts.opts.videoProvider ?? opts.tierProvider,
     storyboard: stringOrUndefined(frontmatterProviders?.video),
     projectConfig: opts.config.config.providers.video,
     fallback: "seedance",

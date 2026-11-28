@@ -146,6 +146,10 @@ export function videoCacheDescriptor(opts: {
   keyframeSha256?: string;
   /** The clip's aspect ratio. Default 16:9. */
   ratio?: VideoAspectRatio;
+  /** A model other than the provider's default (catalog ID). */
+  model?: string;
+  /** A resolution asked for (`480p`); none means the provider's default. */
+  resolution?: string;
 }): CacheAssetDescriptor {
   return cacheAssetDescriptor("video", {
     beatId: opts.beatId,
@@ -158,6 +162,8 @@ export function videoCacheDescriptor(opts: {
     // Omit when absent so existing (non-keyframe) clips keep their cache key.
     keyframe: opts.keyframe || undefined,
     keyframeSha256: opts.keyframeSha256,
+    model: opts.model,
+    resolution: opts.resolution,
     ext: "mp4",
   });
 }
