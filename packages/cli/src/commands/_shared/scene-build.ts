@@ -113,7 +113,9 @@ import {
   BuildBudget,
   OVER_BUDGET,
   describeRefusals,
+  costCapRetries,
   resolveCostCap,
+  selectionFlags,
   type BudgetedCall,
 } from "./build-budget.js";
 import {
@@ -686,12 +688,27 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     });
   }
   const activeBeats = selection.beats;
+  // What this run was asked to make, carried into any retry it suggests.
+  const buildSelection = {
+    beat: opts.beatId,
+    tier: opts.videoTier,
+    videoModel: opts.videoModel,
+    resolution: opts.videoResolution,
+    videoProvider: opts.videoProvider,
+    composer: opts.composer,
+  };
   // The cost cap: `--max-cost`, else the project's `build.maxCostUsd`.
   const costCap = resolveCostCap(opts.maxCostUsd, buildPlan.config.config.build.maxCostUsd);
   if (costCap && buildPlan.estimatedCostUsd > costCap.usd) {
     retryWith.push(
-      `vibe build ${projectDir} --stage ${selectedStage} --skip-backdrop --json`,
-      `vibe build ${projectDir} --stage ${selectedStage} --max-cost ${buildPlan.estimatedCostUsd} --json`
+      ...costCapRetries({
+        command: "build",
+        projectDir,
+        stage: selectedStage,
+        selection: buildSelection,
+        estimateUsd: buildPlan.estimatedCostUsd,
+        makesBackdrops: buildPlan.beats.some((beat) => beat.assets.backdrop?.willGenerate === true),
+      })
     );
     return finishBuildResult({
       success: false,
@@ -884,7 +901,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
   if (refused && costCap) {
     // Calls the cap stopped are not provider failures: say so, and how to go on.
     stageReports.assets.status = "failed";
-    const raise = `vibe build ${projectDir} --stage ${selectedStage} --max-cost ${(costCap.usd + budget.refusals.reduce((sum, r) => sum + r.estimateUsd, 0)).toFixed(2)} --json`;
+    const needed = Number((costCap.usd + budget.refusals.reduce((sum, r) => sum + r.estimateUsd, 0)).toFixed(2));
+    const raise = `vibe build ${projectDir} --stage ${selectedStage}${selectionFlags(buildSelection)} --max-cost ${needed} --json`;
     return finishBuildResult({
       success: false,
       phase: "failed",
