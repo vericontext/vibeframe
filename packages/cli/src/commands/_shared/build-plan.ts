@@ -21,7 +21,11 @@ import {
   musicCacheDescriptor,
   narrationCacheDescriptor,
   normalizeVideoDuration,
-  videoCacheDescriptor,
+  defaultImageSize,
+  keyframeSha256,
+  videoAspectRatio,
+  videoCacheKeys,
+  type VideoAspectRatio,
 } from "./build-cache.js";
 import {
   SPEECH_GENERATOR_PROVIDERS,
@@ -68,7 +72,9 @@ export type AssetPlanReason =
   | "referenced-asset"
   | "invalid-reference"
   | "promoted-take"
-  | "stage-skipped";
+  | "stage-skipped"
+  /** The beat's keyframe will be made again, so its clip must be too. */
+  | "keyframe-changed";
 export type ProviderResolutionKind = BuildAssetKind | "composer";
 export type ProviderResolutionSource = "cli" | "storyboard" | "project-config" | "default" | "auto";
 
@@ -212,16 +218,17 @@ const VIDEO_COST_USD = 5;
  */
 export async function buildVideoCostUsd(
   provider: string,
-  clip: { prompt: string; durationSec: number; fromKeyframe: boolean }
+  clip: { prompt: string; durationSec: number; fromKeyframe: boolean; ratio?: VideoAspectRatio }
 ): Promise<number> {
+  const aspectRatio = clip.ratio ?? "16:9";
   if (provider === "seedance") {
-    return estimateSeedanceVideoCostUsd({ durationSec: clip.durationSec, resolution: "720p", aspectRatio: "16:9" });
+    return estimateSeedanceVideoCostUsd({ durationSec: clip.durationSec, resolution: "720p", aspectRatio });
   }
   try {
     const usd = await expectedVideoCostUsd(provider, {
       prompt: clip.prompt,
       durationSec: clip.durationSec,
-      aspectRatio: "16:9",
+      aspectRatio,
       // A placeholder: the build passes the keyframe file itself.
       ...(clip.fromKeyframe ? { image: "data:image/png;base64,plan" } : {}),
     });
@@ -348,7 +355,8 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   const includeCompose = stage === "all" || stage === "compose";
   const mode = opts.mode ?? config.config.build.mode;
   const imageQuality = opts.imageQuality ?? config.config.build.imageQuality ?? "hd";
-  const imageSize = opts.imageSize ?? config.config.build.imageSize ?? "1536x1024";
+  const imageSize = opts.imageSize ?? config.config.build.imageSize ?? defaultImageSize(config.config.aspect);
+  const videoRatio = videoAspectRatio(config.config.aspect);
   const imageRatio = imageRatioForSize(imageSize);
   const resolved = await resolvePlanProviders({
     projectDir,
@@ -391,6 +399,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
           prompt,
           durationSec: normalizeVideoDuration(beat.duration),
           fromKeyframe,
+          ratio: videoRatio,
         })
       );
     }
@@ -446,16 +455,19 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             model: opts.imageModel,
           })
         : null;
-    const videoCache =
+    const videoKeys =
       (videoPrompt || keyframePrompt) && !videoReference
-        ? videoCacheDescriptor({
+        ? videoCacheKeys({
             beatId: beat.id,
             cue: videoPrompt ?? keyframePrompt!,
             provider: videoProvider,
             duration: beat.duration,
             keyframe: keyframePrompt,
+            keyframeSha256: keyframePrompt ? keyframeSha256(projectDir, beat.id) : undefined,
+            ratio: videoRatio,
           })
         : null;
+    const videoCache = videoKeys?.descriptor ?? null;
     const keyframeCache = keyframePrompt
       ? keyframeCacheDescriptor({
           beatId: beat.id,
@@ -529,7 +541,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             active: includeAssets,
           })
         : null;
-    const video =
+    const plannedVideo =
       videoCue && !skipVideo
         ? assetPlan({
             kind: "video",
@@ -538,6 +550,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             provider: videoProvider,
             path: `assets/video-${beat.id}.mp4`,
             cache: videoCache,
+            legacyCacheKey: videoKeys?.legacyKey,
             reference: videoReference,
             projectDir,
             force: opts.force,
@@ -561,6 +574,22 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             active: includeAssets,
           })
         : null;
+    // A keyframe made again is new bytes, and its clip is keyed to them: the
+    // clip cannot come from the slot or the content cache.
+    const video =
+      plannedVideo &&
+      keyframe?.willGenerate &&
+      !plannedVideo.willGenerate &&
+      plannedVideo.reason !== "promoted-take" &&
+      plannedVideo.reason !== "referenced-asset"
+        ? {
+            ...plannedVideo,
+            willGenerate: true,
+            willCopyFromCache: false,
+            estimatedCostUsd: videoCosts.get(beat.id) ?? VIDEO_COST_USD,
+            reason: "keyframe-changed" as const,
+          }
+        : plannedVideo;
     const compositionPath = `compositions/scene-${beat.id}.html`;
     const compositionExists = existsSync(join(projectDir, compositionPath));
 
@@ -804,6 +833,8 @@ function assetPlan(opts: {
   provider: string;
   path: string;
   cache: CacheAssetDescriptor | null;
+  /** An older cache key that still counts as fresh (see `videoCacheKeys`). */
+  legacyCacheKey?: string;
   reference?: AssetReferenceCandidate | null;
   projectDir: string;
   cost: number;
@@ -857,6 +888,7 @@ function assetPlan(opts: {
     kind: opts.kind,
     beatId: opts.beatId,
     expectedCacheKey: opts.cache?.key,
+    legacyCacheKey: opts.legacyCacheKey,
     canonicalExists,
     cue: opts.cue,
   });

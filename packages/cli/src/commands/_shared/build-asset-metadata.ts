@@ -76,6 +76,8 @@ export function assetFreshnessFromMetadata(opts: {
   kind: BuildAssetKind;
   beatId: string;
   expectedCacheKey?: string;
+  /** An older key that still counts as fresh (see `videoCacheKeys`). */
+  legacyCacheKey?: string;
   canonicalExists: boolean;
   /** The beat's cue for this slot (see `slotCue`), which a promoted take is held to. */
   cue?: string;
@@ -85,7 +87,8 @@ export function assetFreshnessFromMetadata(opts: {
   if (metadata?.promotedCue !== undefined) return isPromotedSlot(metadata, opts.cue) ? "fresh" : "stale";
   if (!opts.expectedCacheKey) return "unknown";
   if (!metadata) return "unknown";
-  return metadata.cacheKey === opts.expectedCacheKey ? "fresh" : "stale";
+  if (metadata.cacheKey === opts.expectedCacheKey) return "fresh";
+  return opts.legacyCacheKey && metadata.cacheKey === opts.legacyCacheKey ? "fresh" : "stale";
 }
 
 export function isFreshCanonicalAsset(opts: {
@@ -96,10 +99,14 @@ export function isFreshCanonicalAsset(opts: {
   provider?: string;
   options?: Record<string, unknown>;
   cacheKey?: string;
+  /** An older key that still counts as fresh (see `videoCacheKeys`). */
+  legacyCacheKey?: string;
 }): boolean {
   const metadata = readAssetMetadata(opts.projectDir, opts.kind, opts.beatId);
   if (!metadata) return false;
-  if (opts.cacheKey) return metadata.cacheKey === opts.cacheKey;
+  if (opts.cacheKey) {
+    return metadata.cacheKey === opts.cacheKey || (!!opts.legacyCacheKey && metadata.cacheKey === opts.legacyCacheKey);
+  }
   if (metadata.cue !== opts.cue) return false;
   if (opts.provider && metadata.provider !== opts.provider) return false;
   if (!opts.options) return true;
