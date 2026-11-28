@@ -555,10 +555,10 @@ const sceneBuildSchema = z.object({
       "Build mode dispatch. 'agent' (the default, and the only model-authored path) = the calling host agent writes each compositions/scene-<id>.html itself; on missing files, build returns a needs-author plan with per-beat prompts to consume. Pass composer:'template' instead for the deterministic no-model composer. VibeFrame no longer runs its own LLM compose loop, so 'batch' and 'auto' resolve to 'agent' unless composer is 'template'."
     ),
   composer: z
-    .enum(["template"])
+    .enum(["template", "footage"])
     .optional()
     .describe(
-      "Set to 'template' for the deterministic AI-video composer: concatenated background clip plus transparent lower-thirds, authored without any model. Omit to let the host agent author each scene."
+      "Set to 'template' for the deterministic AI-video composer (concatenated background clip plus transparent lower-thirds) or 'footage' for the crossfade footage cut (clips, narration and music, no HTML render). Neither calls a model. Omit to let the host agent author each scene."
     ),
   skipNarration: z
     .boolean()

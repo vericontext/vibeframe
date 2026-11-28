@@ -188,7 +188,7 @@ async function expectedRootSync(opts: {
     });
     const compositionId = `scene-${beat.id}`;
     clipLines.push(
-      `      <div class="clip" data-composition-id="${compositionId}" data-composition-src="compositions/${compositionId}.html" data-start="${cursor}" data-duration="${duration}" data-track-index="0"></div>`
+      `      <div class="clip" id="${compositionId}-clip" data-composition-id="${compositionId}" data-composition-src="compositions/${compositionId}.html" data-start="${cursor}" data-duration="${duration}" data-track-index="0"></div>`
     );
     if (beat.narrationPath) {
       audioRefs.push({

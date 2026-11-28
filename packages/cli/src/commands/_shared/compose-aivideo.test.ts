@@ -7,6 +7,7 @@ import {
   injectBgVideo,
   DEFAULT_AIVIDEO_TOKENS,
 } from "./compose-aivideo.js";
+import { lintBeatHtml } from "./scene-lint.js";
 import type { Beat } from "./storyboard-parse.js";
 
 const beat = (id: string, heading: string, cues: Record<string, unknown> = {}): Beat => ({
@@ -140,5 +141,18 @@ describe("extractDesignTokens", () => {
     expect(t.ground).toBe("#101418");
     expect(t.primary).toBe("#F4E9D8");
     expect(t.accent).toBe("#E8A23C");
+  });
+});
+
+describe("emitOverlayScene passes scene lint", () => {
+  it.each([false, true])("with no errors or warnings (last scene: %s)", async (isLast) => {
+    const html = emitOverlayScene({
+      id: "scene-pond",
+      text: { kicker: "Chapter one", title: "Still Water", sub: "The morning was quiet" },
+      duration: 3,
+      isLast,
+    });
+    const lint = await lintBeatHtml(html, "pond");
+    expect(lint.findings.filter((f) => f.severity !== "info")).toEqual([]);
   });
 });

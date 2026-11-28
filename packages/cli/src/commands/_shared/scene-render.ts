@@ -624,7 +624,7 @@ function buildBeatRenderRootHtml(opts: {
   </head>
   <body>
     <div id="root" data-composition-id="main" data-start="0" data-duration="${opts.durationSec}" data-width="${width}" data-height="${height}">
-      <div class="clip" data-composition-id="${escapeAttr(compositionId)}" data-composition-src="${escapeAttr(opts.compositionPath)}" data-start="0" data-duration="${opts.durationSec}" data-track-index="0"></div>
+      <div class="clip" id="${escapeAttr(compositionId)}-clip" data-composition-id="${escapeAttr(compositionId)}" data-composition-src="${escapeAttr(opts.compositionPath)}" data-start="0" data-duration="${opts.durationSec}" data-track-index="0"></div>
 ${audio}    </div>
     <script>
       window.__timelines = window.__timelines || {};

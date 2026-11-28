@@ -52,8 +52,9 @@ export const DEFAULT_AIVIDEO_TOKENS: AiVideoDesignTokens = {
   primary: "#EAF2F7",
   ground: "#0E1A24",
   accent: "#E2683C",
-  headFont: '"Archivo", sans-serif',
-  bodyFont: '"Newsreader", serif',
+  // Fonts the renderer bundles, so the render needs no font files or network.
+  headFont: '"Montserrat", sans-serif',
+  bodyFont: '"EB Garamond", serif',
 };
 
 /** Per-scene overlay copy derived from a beat heading + optional cues. */
@@ -171,8 +172,9 @@ export function emitOverlayScene(opts: {
   isLast?: boolean;
 }): string {
   const id = opts.id;
-  const scope = `[data-composition-id="${id}"]`; // double-quoted — for CSS rules
-  const sel = `[data-composition-id='${id}']`; // single-quoted — for JS selector strings
+  // CSS is scoped by the root's own id, which Hyperframes keeps per instance.
+  const scope = `#${id}`;
+  const sel = `[data-composition-id='${id}']`; // single-quoted, for JS selector strings
   const t = opts.tokens ?? DEFAULT_AIVIDEO_TOKENS;
   const { kicker, title, sub } = opts.text;
   const rgbaGround = (a: number) => hexToRgba(t.ground, a);
@@ -209,7 +211,7 @@ export function emitOverlayScene(opts: {
   }
 
   return `<template id="scene-${id}-template">
-  <div data-composition-id="${id}" data-start="0" data-duration="${opts.duration}" data-width="1920" data-height="1080">
+  <div id="${id}" data-composition-id="${id}" data-start="0" data-duration="${opts.duration}" data-width="1920" data-height="1080">
     <style>
       ${scope} { position: relative; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
       ${scope} .scrim { position: absolute; inset: 0; z-index: 2; pointer-events: none;
@@ -224,7 +226,7 @@ export function emitOverlayScene(opts: {
     </style>
 
     <div class="scrim"></div>
-    <div class="clip" data-start="0" data-duration="${opts.duration}" data-track-index="1">
+    <div id="${id}-lower" class="clip" data-start="0" data-duration="${opts.duration}" data-track-index="1">
       <div class="lower">
 ${eyebrow}
         <div class="title">${SAFE_TEXT(title)}</div>

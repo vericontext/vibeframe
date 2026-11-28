@@ -37,7 +37,6 @@ import {
 } from "./build-asset-metadata.js";
 import { augmentBackdropPrompt } from "./build-backdrop-prompt.js";
 import { TTS_PROVIDER_KEYS, asTtsProviderName, pickTtsProvider } from "./tts-providers.js";
-import { composerEnvVar, isComposerProvider, type ComposerProvider } from "./composer-resolve.js";
 import {
   beatCharacterNames,
   parseStoryboard,
@@ -47,7 +46,7 @@ import {
 } from "./storyboard-parse.js";
 import { loadStoryboard, strayBeatIssues } from "./storyboard-source.js";
 import { readProjectConfig, type LoadedProjectConfig } from "./project-config.js";
-import { kindAssetPolicy } from "./scene-project.js";
+import { composerDefaultForKind, kindAssetPolicy } from "./scene-project.js";
 import { validateStoryboardMarkdown, type StoryboardValidationIssue } from "./storyboard-edit.js";
 import {
   isBuildVideoProvider,
@@ -254,7 +253,6 @@ function narrationExtension(provider: string): "mp3" | "wav" {
 }
 /** Word-level transcription is ~$0.006/min (Whisper) or less (Scribe); a beat is ~10–20s. */
 const TRANSCRIPT_COST_USD = 0.002;
-const COMPOSE_COST_USD = 0.06;
 const SUPPORTED_BUILD_IMAGE_PROVIDERS = ["openai", "gemini", "grok"] as const;
 
 export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<BuildPlanResult> {
@@ -266,9 +264,12 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   // OR'd with the explicit `--skip-*` flags. Applied here so the dry-run plan +
   // cost estimate match what the build actually runs.
   const kindPolicy = kindAssetPolicy(config.config.kind);
-  // Mirrors executeSceneBuild: the footage composer renders no HTML, so
-  // backdrops default off there and must be priced accordingly.
-  const composerIsFootage = stringOrUndefined(opts.composer)?.toLowerCase() === "footage";
+  // Mirrors executeSceneBuild: `--composer`, else the kind's default. The
+  // deterministic composers run in FFmpeg; otherwise the host agent authors
+  // each scene. Neither calls a model, so composition is free and needs no key.
+  const composer = deterministicComposer(opts.composer) ?? composerDefaultForKind(config.config.kind);
+  // The footage composer renders no HTML, so backdrops default off there.
+  const composerIsFootage = composer === "footage";
   const skipBackdrop =
     opts.skipBackdrop ?? (composerIsFootage ? true : (kindPolicy.skipBackdrop ?? false));
   const skipKeyframe = opts.skipKeyframe ?? kindPolicy.skipKeyframe ?? false;
@@ -343,16 +344,12 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   const imageQuality = opts.imageQuality ?? config.config.build.imageQuality ?? "hd";
   const imageSize = opts.imageSize ?? config.config.build.imageSize ?? "1536x1024";
   const imageRatio = imageRatioForSize(imageSize);
-  const needsComposer =
-    includeCompose &&
-    mode !== "agent" &&
-    sourceBeats.some((beat) => !existsSync(join(projectDir, `compositions/scene-${beat.id}.html`)));
   const resolved = await resolvePlanProviders({
     projectDir,
     config,
     parsed,
     opts,
-    needsComposer,
+    composer: includeCompose ? composer : undefined,
   });
 
   const warnedProviderKinds = new Set<string>();
@@ -591,10 +588,8 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
     if (video?.willGenerate) noteProviderNeed(resolved.video, "Video generation");
     if (music?.willGenerate) noteProviderNeed(resolved.music, "Music generation");
     if (!compositionExists) missing.add("compositions");
-    if (includeCompose && !compositionExists && mode !== "agent") {
-      estimatedCostUsd += COMPOSE_COST_USD;
-      providers.add(resolved.composer?.resolved ?? "auto-composer");
-      if (resolved.composer) noteProviderNeed(resolved.composer, "Composition");
+    if (includeCompose && !compositionExists && resolved.composer) {
+      providers.add(resolved.composer.resolved);
     }
 
     return {
@@ -929,7 +924,8 @@ async function resolvePlanProviders(opts: {
   config: LoadedProjectConfig;
   parsed: ParsedStoryboard;
   opts: CreateBuildPlanOptions;
-  needsComposer: boolean;
+  /** The deterministic composer the build will run, if any. */
+  composer?: DeterministicComposer;
 }): Promise<ResolvedBuildProviders> {
   const frontmatterProviders = opts.parsed.frontmatter?.providers as
     | Record<string, unknown>
@@ -957,12 +953,6 @@ async function resolvePlanProviders(opts: {
     storyboard: stringOrUndefined(frontmatterProviders?.music),
     projectConfig: opts.config.config.providers.music,
     fallback: "elevenlabs",
-  });
-  const composerInput = providerInput({
-    cli: opts.opts.composer,
-    storyboard: stringOrUndefined(frontmatterProviders?.composer),
-    projectConfig: opts.config.config.providers.composer,
-    fallback: "auto",
   });
 
   const narration = await resolveNarrationProvider(narrationInput, opts.projectDir);
@@ -1011,8 +1001,16 @@ async function resolvePlanProviders(opts: {
     },
     opts.projectDir
   );
-  const composer = opts.needsComposer
-    ? await resolveComposerProvider(composerInput, opts.projectDir)
+  const composer: ProviderResolution | undefined = opts.composer
+    ? {
+        kind: "composer",
+        requested: stringOrUndefined(opts.opts.composer) ?? null,
+        resolved: opts.composer,
+        source: stringOrUndefined(opts.opts.composer) ? "cli" : "default",
+        requiresKey: false,
+        configured: true,
+        retryWith: [],
+      }
     : undefined;
   return {
     narration,
@@ -1098,49 +1096,6 @@ async function keyedProviderResolution(
   };
 }
 
-async function resolveComposerProvider(
-  input: ProviderInput,
-  projectDir: string
-): Promise<ProviderResolution> {
-  const requested = input.value.toLowerCase();
-  // Deterministic composers (template concat, footage crossfade cut) run
-  // entirely in FFmpeg — resolving an LLM here would report a phantom key need.
-  if (requested === "template" || requested === "footage") {
-    return {
-      kind: "composer",
-      requested: input.requested,
-      resolved: requested,
-      source: input.source,
-      requiresKey: false,
-      configured: true,
-      retryWith: [],
-    };
-  }
-  const explicit = isComposerProvider(requested) ? requested : undefined;
-  const resolved = explicit ?? (await firstConfiguredComposer(projectDir)) ?? "claude";
-  const configKey = composerConfigKey(resolved);
-  const configured = Boolean(await getApiKeyFromConfig(configKey, { cwd: projectDir }));
-  return {
-    kind: "composer",
-    requested: input.requested,
-    resolved,
-    source: explicit ? input.source : "auto",
-    requiresKey: true,
-    configured,
-    configKey,
-    ...(!configured ? { missingKey: composerEnvVar(resolved) } : {}),
-    retryWith: configured ? [] : ["vibe setup --full"],
-  };
-}
-
-async function firstConfiguredComposer(projectDir: string): Promise<ComposerProvider | null> {
-  for (const provider of ["claude", "gemini", "openai"] as const) {
-    if (await getApiKeyFromConfig(composerConfigKey(provider), { cwd: projectDir }))
-      return provider;
-  }
-  return null;
-}
-
 function firstExisting(projectDir: string, paths: string[]): string | null {
   for (const path of paths) {
     if (existsSync(join(projectDir, path))) return path;
@@ -1168,12 +1123,18 @@ function videoConfigKey(provider: string): string {
   return videoProviderConfigKey(provider);
 }
 
-function composerConfigKey(provider: ComposerProvider): string {
-  return provider === "claude" ? "anthropic" : provider === "gemini" ? "google" : "openai";
-}
-
 function providerEnvVar(configKey: string): string {
   return PROVIDER_ENV_VARS[configKey] ?? `${configKey.toUpperCase()}_API_KEY`;
+}
+
+type DeterministicComposer = "template" | "footage";
+
+/** The FFmpeg-only composers `vibe build --composer` accepts. */
+export const DETERMINISTIC_COMPOSERS: readonly DeterministicComposer[] = ["template", "footage"];
+
+function deterministicComposer(value: unknown): DeterministicComposer | undefined {
+  const name = stringOrUndefined(value)?.toLowerCase();
+  return DETERMINISTIC_COMPOSERS.find((composer) => composer === name);
 }
 
 function stringOrUndefined(value: unknown): string | undefined {

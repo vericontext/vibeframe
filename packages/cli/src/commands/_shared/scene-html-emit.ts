@@ -305,7 +305,7 @@ function backdropMotionTweens(scope: string, dur: number, hasImage: boolean, end
 // ---------------------------------------------------------------------------
 
 interface PresetParts {
-  /** CSS rules scoped via `[data-composition-id="<id>"] ...`. */
+  /** CSS rules scoped via `#<id> ...`. */
   css: string;
   /** Body markup inside the composition root div (no trailing newline). */
   body: string;
@@ -315,7 +315,10 @@ interface PresetParts {
 
 function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "duration">> & EmitSceneInput & { beatId?: string }): PresetParts {
   const id = input.id;
+  // GSAP selectors use the composition attribute; CSS is scoped by the root's
+  // own id, which Hyperframes keeps per instance when it inlines the scene.
   const scope = `[data-composition-id="${id}"]`;
+  const css = `#${id}`;
   const displayId = input.beatId ?? id;
   const headline = clean(input.headline) || humanise(displayId);
   const subhead = clean(input.subhead);
@@ -324,7 +327,7 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
   const hasImage = !!input.imagePath;
 
   const backdrop = hasImage
-    ? `${scope} .backdrop {
+    ? `${css} .backdrop {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -333,19 +336,19 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
         background-size: cover;
         background-position: center;
       }
-      ${scope} .backdrop::after {
+      ${css} .backdrop::after {
         content: "";
         position: absolute;
         inset: 0;
         background: linear-gradient(180deg, rgba(0,0,0,0.0) 30%, rgba(0,0,0,0.55) 100%);
       }`
-    : `${scope} .backdrop {
+    : `${css} .backdrop {
         position: absolute;
         inset: 0;
         background: radial-gradient(ellipse at center, #1a1a2e 0%, #000 70%);
         overflow: hidden;
       }
-      ${scope} .ambient-sweep {
+      ${css} .ambient-sweep {
         position: absolute;
         inset: -22%;
         display: block;
@@ -366,7 +369,7 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
         ? renderTranscriptSpans(transcript)
         : esc(captionText);
       const wordCss = useWordSync
-        ? `\n      ${scope} .caption .word { display: inline-block; opacity: 0; }`
+        ? `\n      ${css} .caption .word { display: inline-block; opacity: 0; }`
         : "";
       const captionFontPx = fitFontSize(captionText, 56, 28, 60);
       // No tail fade-out: the producer hides this clip the moment its
@@ -378,14 +381,14 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
         ? buildTranscriptTweens(transcript, `${scope} .caption .word`)
         : `tl.from('${scope} .caption', { opacity: 0, y: 28, duration: 0.45, ease: 'power3.out' }, 0.05);`;
       return {
-        css: `${scope} {
+        css: `${css} {
         position: absolute; inset: 0; width: 100%; height: 100%;
         font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
         color: #fff; overflow: hidden; background: #000;
       }
       ${backdrop}
-      ${scope} .backdrop { transform-origin: center; }
-      ${scope} .caption {
+      ${css} .backdrop { transform-origin: center; }
+      ${css} .caption {
         position: absolute;
         left: 8%; right: 8%; bottom: 12%;
         text-align: center;
@@ -405,20 +408,20 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
     case "announcement": {
       const fontSize = fitFontSize(headline, 160, 72, 22);
       return {
-        css: `${scope} {
+        css: `${css} {
         position: absolute; inset: 0; width: 100%; height: 100%;
         font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
         color: #fff; overflow: hidden; background: #000;
       }
       ${backdrop}
-      ${scope} .backdrop { transform-origin: center; }
-      ${scope} .announce {
+      ${css} .backdrop { transform-origin: center; }
+      ${css} .announce {
         position: absolute; inset: 0;
         display: flex; align-items: center; justify-content: center;
         text-align: center;
         padding: 0 8%;
       }
-      ${scope} .announce h1 {
+      ${css} .announce h1 {
         margin: 0;
         font-size: ${fontSize}px;
         font-weight: 900;
@@ -448,7 +451,7 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
       const useWordSync = !!(transcript && transcript.length > 0 && sub);
       const subtitleInner = useWordSync ? renderTranscriptSpans(transcript) : esc(sub);
       const wordCss = useWordSync
-        ? `\n      ${scope} #subtitle .word { display: inline-block; opacity: 0; }`
+        ? `\n      ${css} #subtitle .word { display: inline-block; opacity: 0; }`
         : "";
       const subtitleTween = useWordSync
         ? buildTranscriptTweens(transcript, `${scope} #subtitle .word`)
@@ -457,28 +460,28 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
           : "";
       const titleFontPx = fitFontSize(headline, 110, 56, 30);
       return {
-        css: `${scope} {
+        css: `${css} {
         position: absolute; inset: 0; width: 100%; height: 100%;
         font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
         color: #fff; overflow: hidden; background: #000;
       }
       ${backdrop}
-      ${scope} .backdrop { transform-origin: center; }
-      ${scope} .stage {
+      ${css} .backdrop { transform-origin: center; }
+      ${css} .stage {
         position: absolute; inset: 0;
         display: flex; flex-direction: column; justify-content: center;
         gap: 24px; padding: 0 10%;
       }
-      ${scope} .kicker {
+      ${css} .kicker {
         font-size: 28px; letter-spacing: 6px; text-transform: uppercase;
         color: #00c9ff; font-weight: 600;
       }
-      ${scope} .title {
+      ${css} .title {
         font-size: ${titleFontPx}px; font-weight: 800; letter-spacing: -2px;
         line-height: 1.05; margin: 0;
         overflow-wrap: break-word;
       }
-      ${scope} .subtitle {
+      ${css} .subtitle {
         font-size: 38px; font-weight: 300; color: #c0c0d0; max-width: 80%;
         overflow-wrap: break-word;
       }${wordCss}`,
@@ -523,14 +526,14 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
             .join("\n      ");
       const kineticFontPx = fitKineticFontSize(words);
       return {
-        css: `${scope} {
+        css: `${css} {
         position: absolute; inset: 0; width: 100%; height: 100%;
         font-family: "Helvetica Neue", Arial, sans-serif;
         color: #fff; overflow: hidden; background: #000;
       }
       ${backdrop}
-      ${scope} .backdrop { transform-origin: center; }
-      ${scope} .kinetic {
+      ${css} .backdrop { transform-origin: center; }
+      ${css} .kinetic {
         position: absolute; inset: 0;
         display: flex; align-items: center; justify-content: center;
         flex-wrap: wrap; gap: 8px 16px;
@@ -539,7 +542,7 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
         line-height: 1; text-shadow: 0 6px 30px rgba(0,0,0,0.6);
         overflow-wrap: break-word;
       }
-      ${scope} .kinetic .word { display: inline-block; margin: 0 12px; }`,
+      ${css} .kinetic .word { display: inline-block; margin: 0 12px; }`,
         body: `${backdropMarkup}
     <div class="kinetic">${wordSpans}</div>`,
         timeline: `${crossfadeTweens(scope, dur)}
@@ -551,27 +554,27 @@ function buildPreset(input: Required<Pick<EmitSceneInput, "id" | "preset" | "dur
       const label = kicker || humanise(displayId);
       const headlineFontPx = fitFontSize(headline, 72, 40, 50);
       return {
-        css: `${scope} {
+        css: `${css} {
         position: absolute; inset: 0; width: 100%; height: 100%;
         font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
         color: #fff; overflow: hidden; background: #000;
       }
       ${backdrop}
-      ${scope} .backdrop { transform-origin: center; }
-      ${scope} .label {
+      ${css} .backdrop { transform-origin: center; }
+      ${css} .label {
         position: absolute; top: 8%; left: 8%;
         padding: 12px 24px; border-radius: 999px;
         background: rgba(0,0,0,0.55); backdrop-filter: blur(6px);
         font-size: 24px; font-weight: 600; letter-spacing: 2px;
         text-transform: uppercase;
       }
-      ${scope} .product-headline {
+      ${css} .product-headline {
         position: absolute; left: 8%; right: 8%; bottom: 14%;
         font-size: ${headlineFontPx}px; font-weight: 800; letter-spacing: -1px;
         line-height: 1.1; overflow-wrap: break-word;
         text-shadow: 0 4px 20px rgba(0,0,0,0.7);
       }${subhead ? `
-      ${scope} .product-sub {
+      ${css} .product-sub {
         position: absolute; left: 8%; right: 8%; bottom: 8%;
         font-size: 28px; font-weight: 400; color: #d0d0e0;
         overflow-wrap: break-word;
@@ -694,7 +697,7 @@ export function emitSceneHtml(input: EmitSceneInput): string {
   const register = lottieLayer?.register ?? `window.__timelines["${id}"] = tl;`;
 
   return `<template id="${id}-template">
-  <div data-composition-id="${id}" data-start="0" data-duration="${dur}" data-width="${input.width}" data-height="${input.height}">
+  <div id="${id}" data-composition-id="${id}" data-start="0" data-duration="${dur}" data-width="${input.width}" data-height="${input.height}">
     <style>
       ${parts.css}
     </style>
@@ -767,7 +770,7 @@ export function buildClipReference(opts: ClipReferenceInput): string {
   // Scale factor 1000 keeps z-indices within sane integer ranges for
   // multi-minute compositions while preserving sort order.
   const zIndex = Math.max(1, 1000000 - Math.floor(start * 1000));
-  return `<div class="clip" data-composition-id="${esc(compositionId)}" data-composition-src="${esc(src)}" data-start="${start}" data-duration="${duration}" data-track-index="${track}" style="z-index: ${zIndex};"></div>`;
+  return `<div class="clip" id="${esc(compositionId)}-clip" data-composition-id="${esc(compositionId)}" data-composition-src="${esc(src)}" data-start="${start}" data-duration="${duration}" data-track-index="${track}" style="z-index: ${zIndex};"></div>`;
 }
 
 /**
