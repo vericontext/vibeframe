@@ -14,6 +14,12 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# onnxruntime-node (kokoro-js -> @huggingface/transformers) downloads optional
+# CUDA binaries from GitHub on Linux x64 during postinstall. We only use its
+# bundled CPU binaries, and that download failing (404) breaks the install.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
