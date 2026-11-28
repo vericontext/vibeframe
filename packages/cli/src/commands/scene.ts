@@ -80,6 +80,7 @@ import {
   type StoryboardBeatUpsertAction,
 } from "./_shared/storyboard-edit.js";
 import { loadStoryboard, upsertScene } from "./_shared/storyboard-source.js";
+import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 
 function validateDuration(value: string): number {
   const n = parseFloat(value);
@@ -211,7 +212,7 @@ sceneCommand
     "Emit the per-beat compose plan for the host agent to author HTML itself (no LLM call)"
   )
   .argument("[project-dir]", "Project directory containing STORYBOARD.md / DESIGN.md", ".")
-  .option("--beat <id>", "Restrict the plan to a single beat by id (e.g. 'hook', '1')")
+  .option("--beat <ids>", BEAT_SELECTION_HELP)
   .action(async (projectDirArg: string, options) => {
     const startedAt = Date.now();
     const projectDir = resolve(projectDirArg);

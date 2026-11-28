@@ -15,6 +15,7 @@ import { executeStoryboardRevision } from "../../commands/_shared/storyboard-rev
 import { createBuildPlan } from "../../commands/_shared/build-plan.js";
 import { BUILD_VIDEO_PROVIDERS } from "../../commands/_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "../../commands/_shared/tts-providers.js";
+import { BEAT_SELECTION_HELP } from "../../commands/_shared/beat-selection.js";
 
 const PROJECT_DIR_DESCRIPTION =
   "Project directory. Defaults to the surface's cwd; in MCP hosts, relative paths resolve under the configured server workspace.";
@@ -261,7 +262,7 @@ export const planTool = defineTool({
       .enum(["assets", "compose", "sync", "render", "all"])
       .optional()
       .describe("Stage to plan. Default all."),
-    beat: z.string().optional().describe("Restrict the plan to one beat id."),
+    beat: z.string().optional().describe(`${BEAT_SELECTION_HELP}.`),
     mode: z.enum(["agent", "batch", "auto"]).optional().describe("Build mode. Default auto."),
     skipNarration: z
       .boolean()

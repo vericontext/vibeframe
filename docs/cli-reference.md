@@ -252,7 +252,7 @@ Cost tier: _not tagged_
 
 - `project-dir` _(string)_ - Video project directory
 - `stage` _(string)_ _(default: `"all"`)_ - Build stage: assets|transcript|compose|sync|render|all
-- `beat` _(string)_ - Restrict asset/compose work to one beat id
+- `beat` _(string)_ - Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)
 - `mode` _(string)_ _(default: `"auto"`)_ - Retained for compatibility; scene HTML is always authored by your host agent unless --composer template is set
 - `composer` _(string)_ - Set to `template` for the deterministic AI-video composer (concat bg + lower-thirds, no model) or `footage` for the crossfade footage cut (clips + narration + music, no HTML render). Omit to let the host agent author each scene.
 - `maxCost` _(number)_ - USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it (default: build.maxCostUsd in vibe.config.json)
@@ -386,7 +386,7 @@ Cost tier: _not tagged_
 
 - `project-dir` _(string)_ - Video project directory
 - `stage` _(string)_ _(default: `"all"`)_ - Stage to plan: assets|transcript|compose|sync|render|all
-- `beat` _(string)_ - Restrict the plan to one beat
+- `beat` _(string)_ - Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)
 - `mode` _(string)_ _(default: `"auto"`)_ - Build mode: agent|batch|auto
 - `skipNarration` _(boolean)_ - Don't include narration generation in the plan
 - `skipBackdrop` _(boolean)_ - Don't include backdrop image generation in the plan
@@ -1262,7 +1262,7 @@ Cost tier: `free`
 **Parameters:**
 
 - `project-dir` _(string)_ - Project directory containing STORYBOARD.md / DESIGN.md
-- `beat` _(string)_ - Restrict the plan to a single beat by id (e.g. 'hook', '1')
+- `beat` _(string)_ - Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)
 
 #### `vibe scene install-skill`
 

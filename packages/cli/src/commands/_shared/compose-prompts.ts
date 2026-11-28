@@ -50,6 +50,7 @@ import {
   resolveSkillReference,
 } from "./install-skill.js";
 import { readBeatTranscript, beatTranscriptRelPath } from "./transcribe-narration.js";
+import { selectBeats } from "./beat-selection.js";
 
 export interface ComposePromptsBeat {
   /** Stable beat id from `parseStoryboard().deriveBeatId()`. */
@@ -126,8 +127,8 @@ export interface ComposePromptsOptions {
   /** Project directory containing STORYBOARD.md / DESIGN.md. */
   projectDir: string;
   /**
-   * Restrict output to a single beat id. When unset, every beat in the
-   * storyboard is emitted.
+   * Restrict output to these beats: ids and first..last ranges, comma
+   * separated (see `selectBeats`). When unset, every beat is emitted.
    */
   beatId?: string;
 }
@@ -184,19 +185,10 @@ export async function getComposePrompts(opts: ComposePromptsOptions): Promise<Co
     return baseError(`STORYBOARD.md has no \`## Beat …\` headings.`);
   }
 
-  // Filter to one beat if requested.
-  let beats: Beat[];
-  if (opts.beatId !== undefined) {
-    const match = parsed.beats.find((b) => b.id === opts.beatId);
-    if (!match) {
-      return baseError(
-        `Beat "${opts.beatId}" not found. Available: ${parsed.beats.map((b) => b.id).join(", ")}`,
-      );
-    }
-    beats = [match];
-  } else {
-    beats = parsed.beats;
-  }
+  // The beats `beatId` names (every beat when unset).
+  const selection = selectBeats(parsed.beats, opts.beatId);
+  if (selection.error) return baseError(selection.error);
+  const beats: Beat[] = selection.beats;
 
   // Pin prompts to the narration-synced FINAL durations when resolvable
   // (assets stage already ran → narration files exist). Failure here must
