@@ -290,9 +290,11 @@ export const planTool = defineTool({
       .optional()
       .describe("Music provider override."),
     composer: z
-      .enum(["claude", "openai", "gemini"])
+      .enum(["template", "footage"])
       .optional()
-      .describe("Composer provider override."),
+      .describe(
+        "The deterministic composer the build will run (template or footage). Omit it when the host agent authors each scene."
+      ),
     force: z.boolean().optional().describe("Plan regeneration even when outputs exist."),
   }),
   async execute(args, ctx) {

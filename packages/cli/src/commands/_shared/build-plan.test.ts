@@ -68,6 +68,24 @@ describe("createBuildPlan", () => {
     }
   });
 
+  it("prices composition as the build runs it: no model, no key, no cost", async () => {
+    const dir = await makeProject();
+    const hostAuthored = await createBuildPlan({ projectDir: dir, stage: "compose" });
+    expect(hostAuthored.estimatedCostUsd).toBe(0);
+    expect(hostAuthored.missing).toContain("compositions");
+    expect(hostAuthored.providerResolution.filter((r) => r.kind === "composer")).toEqual([]);
+    expect(hostAuthored.warnings.join("\n")).not.toMatch(/Composition will need/);
+
+    const template = await createBuildPlan({ projectDir: dir, stage: "compose", composer: "template" });
+    expect(template.estimatedCostUsd).toBe(0);
+    expect(template.providers).toContain("template");
+    expect(template.providerResolution.find((r) => r.kind === "composer")).toMatchObject({
+      resolved: "template",
+      source: "cli",
+      requiresKey: false,
+    });
+  });
+
   it("reports missing generated assets and estimated cost", async () => {
     const dir = await makeProject();
     const plan = await createBuildPlan({ projectDir: dir, stage: "assets" });

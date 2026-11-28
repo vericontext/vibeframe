@@ -14,6 +14,7 @@ import {
 } from "./_shared/scene-build.js";
 import {
   createBuildPlan,
+  DETERMINISTIC_COMPOSERS,
   type AssetPlan,
   type BuildPlanResult,
   type BuildStage,
@@ -115,6 +116,15 @@ Advanced equivalent: \`vibe scene build\`.`
         )
       );
     }
+    const composer = options.composer === undefined ? undefined : String(options.composer).toLowerCase();
+    if (composer !== undefined && !DETERMINISTIC_COMPOSERS.includes(composer as "template")) {
+      exitWithError(
+        usageError(
+          `Invalid --composer: ${String(options.composer)}`,
+          `Must be one of: ${DETERMINISTIC_COMPOSERS.join(", ")}. Omit it to let your host agent author each scene.`
+        )
+      );
+    }
     const videoProvider = parseOptionalProvider(
       options.videoProvider,
       VALID_VIDEO_PROVIDERS,
@@ -136,7 +146,7 @@ Advanced equivalent: \`vibe scene build\`.`
       stage,
       beatId: options.beat,
       mode,
-      composer: options.composer,
+      composer: composer as "template" | "footage" | undefined,
       maxCostUsd,
       skipNarration: options.skipNarration ?? false,
       skipBackdrop: options.skipBackdrop ?? false,
@@ -176,7 +186,7 @@ Advanced equivalent: \`vibe scene build\`.`
         imageSize: options.imageSize,
         videoProvider,
         musicProvider,
-        composer: options.composer,
+        composer: composer as "template" | "footage" | undefined,
         force: options.force,
       });
       if (!plan.validation.ok) {
@@ -237,7 +247,7 @@ Advanced equivalent: \`vibe scene build\`.`
       mode,
       stage,
       beatId: options.beat,
-      composer: options.composer,
+      composer: composer as "template" | "footage" | undefined,
       maxCostUsd,
       skipNarration: options.skipNarration,
       skipBackdrop: options.skipBackdrop,

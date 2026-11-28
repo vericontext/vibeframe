@@ -2463,7 +2463,7 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
         "type": "string",
       },
       "composer": {
-        "description": "Batch composer: claude|openai|gemini",
+        "description": "Deterministic composer the build will run: template|footage. Omit it when your host agent authors each scene.",
         "type": "string",
       },
       "force": {

@@ -2,7 +2,12 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { resolve } from "node:path";
 
-import { createBuildPlan, type BuildPlanResult, type BuildStage } from "./_shared/build-plan.js";
+import {
+  createBuildPlan,
+  DETERMINISTIC_COMPOSERS,
+  type BuildPlanResult,
+  type BuildStage,
+} from "./_shared/build-plan.js";
 import { costCapError, exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
 import { BUILD_VIDEO_PROVIDERS } from "./_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "./_shared/tts-providers.js";
@@ -13,7 +18,6 @@ const VALID_TTS_PROVIDERS = TTS_PROVIDER_NAMES;
 const VALID_IMAGE_PROVIDERS = ["openai", "gemini", "grok"] as const;
 const VALID_VIDEO_PROVIDERS = BUILD_VIDEO_PROVIDERS;
 const VALID_MUSIC_PROVIDERS = ["elevenlabs", "replicate"] as const;
-const VALID_COMPOSERS = ["claude", "openai", "gemini"] as const;
 const VALID_IMAGE_QUALITIES = ["standard", "hd"] as const;
 
 export const planCommand = new Command("plan")
@@ -33,7 +37,10 @@ export const planCommand = new Command("plan")
   .option("--music-provider <name>", `Music provider: ${VALID_MUSIC_PROVIDERS.join("|")}`)
   .option("--quality <q>", "Image quality: standard|hd")
   .option("--image-size <s>", "Image size: 1024x1024|1536x1024|1024x1536")
-  .option("--composer <provider>", "Batch composer: claude|openai|gemini")
+  .option(
+    "--composer <name>",
+    `Deterministic composer the build will run: ${DETERMINISTIC_COMPOSERS.join("|")}. Omit it when your host agent authors each scene.`
+  )
   .option("--force", "Plan regeneration even when outputs already exist")
   .option("--max-cost <usd>", "Fail if estimated cost exceeds this USD cap")
   .action(async (projectDirArg: string, options) => {
@@ -64,7 +71,7 @@ export const planCommand = new Command("plan")
       VALID_IMAGE_PROVIDERS,
       "image"
     );
-    const composer = parseOptionalProvider(options.composer, VALID_COMPOSERS, "composer");
+    const composer = parseOptionalProvider(options.composer, DETERMINISTIC_COMPOSERS, "composer");
     const imageQuality = parseOptionalProvider(options.quality, VALID_IMAGE_QUALITIES, "quality");
     const maxCost =
       options.maxCost !== undefined ? Number.parseFloat(String(options.maxCost)) : undefined;

@@ -399,7 +399,7 @@ Cost tier: _not tagged_
 - `musicProvider` _(string)_ - Music provider: elevenlabs|replicate
 - `quality` _(string)_ - Image quality: standard|hd
 - `imageSize` _(string)_ - Image size: 1024x1024|1536x1024|1024x1536
-- `composer` _(string)_ - Batch composer: claude|openai|gemini
+- `composer` _(string)_ - Deterministic composer the build will run: template|footage. Omit it when your host agent authors each scene.
 - `force` _(boolean)_ - Plan regeneration even when outputs already exist
 - `maxCost` _(number)_ - Fail if estimated cost exceeds this USD cap
 

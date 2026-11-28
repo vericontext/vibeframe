@@ -14,6 +14,7 @@ import {
   type ScenePreset,
 } from "./scene-html-emit.js";
 import { buildEmptyRootHtml } from "./scene-project.js";
+import { lintBeatHtml } from "./scene-lint.js";
 
 // ── slugifySceneName ────────────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ describe("insertClipIntoRoot", () => {
   it("inserts a clip before the root closing div", () => {
     const root = buildEmptyRootHtml({ aspect: "16:9", duration: 10 });
     const updated = insertClipIntoRoot(root, { id: "intro", start: 0, duration: 4 });
-    expect(updated).toContain('<div class="clip" data-composition-id="scene-intro" data-composition-src="compositions/scene-intro.html"');
+    expect(updated).toContain('<div class="clip" id="scene-intro-clip" data-composition-id="scene-intro" data-composition-src="compositions/scene-intro.html"');
     // The new clip must appear *before* the root's closing </div>
     const clipIdx = updated.indexOf("compositions/scene-intro.html");
     const rootCloseIdx = updated.lastIndexOf("</div>\n\n    <script>");
@@ -723,5 +724,13 @@ describe("emitSceneHtml — Lottie overlay layer", () => {
     });
     expect(html).not.toContain("<script>alert(1)");
     expect(html).toContain("\\u003c/script>");
+  });
+});
+
+describe("emitSceneHtml passes scene lint", () => {
+  it.each(SCENE_PRESETS)("%s has no errors or warnings", async (preset) => {
+    const html = emitSceneHtml({ id: "pond", preset, headline: "Still Water", subhead: "Quiet", width: 1920, height: 1080, duration: 4 });
+    const lint = await lintBeatHtml(html, "pond");
+    expect(lint.findings.filter((f) => f.severity !== "info")).toEqual([]);
   });
 });
