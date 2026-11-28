@@ -296,6 +296,13 @@ export interface SceneBuildOptions {
   videoModel?: string;
   /** Video resolution for every beat (`--resolution`), under a beat's `resolution:` cue. */
   videoResolution?: string;
+  /**
+   * How many clips run at once (`--video-concurrency`, else
+   * `build.video.concurrency`, else 4). Clips submitted together can each
+   * bill past their estimate before the cost cap sees it, so this is also
+   * how far a build can overrun.
+   */
+  videoConcurrency?: number;
   /** Music provider for per-beat `music` cues. */
   musicProvider?: BuildMusicProvider;
   /** Skip AI video generation even when beats declare video cues. */
@@ -702,6 +709,22 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     "openai") as BuildImageProvider;
   // The plan already refused an unset tier; here it only supplies settings.
   const videoTier = resolveVideoTier(opts.videoTier, buildPlan.config.config.build.video);
+  const videoConcurrency = opts.videoConcurrency ?? buildPlan.config.config.build.video?.concurrency ?? 4;
+  if (!Number.isInteger(videoConcurrency) || videoConcurrency < 1) {
+    return finishBuildResult({
+      success: false,
+      phase: "failed",
+      mode,
+      selectedStage,
+      code: "USAGE_ERROR",
+      error: `Invalid video concurrency ${String(videoConcurrency)}: use a whole number of 1 or more.`,
+      beats: [],
+      stageReports,
+      warnings,
+      retryWith,
+      totalLatencyMs: Date.now() - startedAt,
+    });
+  }
   const videoProvider = resolveBuildVideoProvider(
     opts.videoProvider ??
       videoTier.settings?.provider ??
@@ -764,11 +787,9 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
       }
     }
 
-    const primitiveResults = await mapWithConcurrency(
+    const primitiveResults = await buildAllBeatPrimitives(
       activeBeats,
-      BEAT_PRIMITIVES_CONCURRENCY,
-      (beat) =>
-        buildBeatPrimitives(beat, {
+      (beat) => ({
           projectDir,
           ttsProvider,
           voice: beat.cues?.voice ? String(beat.cues.voice) : voice,
@@ -792,7 +813,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           estimateUsd,
           onProgress,
           characterPaths,
-        })
+        }),
+      videoConcurrency
     );
     beatOutcomes = primitiveResults.map((result) => result.outcome);
     pendingJobs = primitiveResults.flatMap((result) => result.jobs);
@@ -1346,28 +1368,95 @@ interface BeatPrimitiveResult {
   jobs: JobRecord[];
 }
 
-async function buildBeatPrimitives(
+/** A beat's assets other than its clip. */
+interface BeatStills {
+  keyframe: PrimitiveOutcome;
+  narration: PrimitiveOutcome;
+  backdrop: PrimitiveOutcome;
+  music: PrimitiveOutcome;
+}
+
+/**
+ * A beat's assets other than its clip. The keyframe comes first, as a
+ * first-class asset: the clip animates it (image-to-video), and
+ * `--skip-video` lets the keyframe storyboard be reviewed before any paid
+ * video. `onKeyframe` hands it to the video pool as soon as it exists.
+ */
+async function buildBeatStills(
   beat: Beat,
-  ctx: BeatDispatchContext
-): Promise<BeatPrimitiveResult> {
-  // Keyframe is generated first as a first-class asset: the video step animates
-  // it (image-to-video), and `--skip-video` lets the keyframe storyboard be
-  // reviewed before any paid video is dispatched.
+  ctx: BeatDispatchContext,
+  onKeyframe: (keyframe: PrimitiveOutcome) => void
+): Promise<BeatStills> {
   const keyframe = ctx.skipKeyframe
     ? await skipped("keyframe", beat.id, "--skip-keyframe", ctx)
     : await dispatchKeyframe(beat, ctx);
-  const [narration, backdrop, video, music] = await Promise.all([
+  onKeyframe(keyframe);
+  const [narration, backdrop, music] = await Promise.all([
     ctx.skipNarration
       ? skipped("narration", beat.id, "--skip-narration", ctx)
       : dispatchNarration(beat, ctx),
     ctx.skipBackdrop
       ? skipped("backdrop", beat.id, "--skip-backdrop", ctx)
       : dispatchBackdrop(beat, ctx),
-    ctx.skipVideo
-      ? skipped("video", beat.id, "--skip-video", ctx)
-      : dispatchVideo(beat, ctx, keyframe),
     ctx.skipMusic ? skipped("music", beat.id, "--skip-music", ctx) : dispatchMusic(beat, ctx),
   ]);
+  return { keyframe, narration, backdrop, music };
+}
+
+/**
+ * Every beat's assets: stills `BEAT_PRIMITIVES_CONCURRENCY` beats at a time
+ * (an ElevenLabs account takes five concurrent requests), and clips in their
+ * own pool, `videoConcurrency` wide. A clip waits only for its own beat's
+ * keyframe, so a long film's clips start while later beats' narration and
+ * images are still being made.
+ */
+async function buildAllBeatPrimitives(
+  beats: Beat[],
+  ctxFor: (beat: Beat) => BeatDispatchContext,
+  videoConcurrency: number
+): Promise<BeatPrimitiveResult[]> {
+  const keyframes = new Map(beats.map((beat) => [beat.id, deferred<PrimitiveOutcome>()]));
+  const stillsRun = mapWithConcurrency(beats, BEAT_PRIMITIVES_CONCURRENCY, (beat) =>
+    buildBeatStills(beat, ctxFor(beat), (keyframe) => keyframes.get(beat.id)!.resolve(keyframe))
+  ).finally(() => {
+    // A stills run that stopped early must not leave clips waiting forever.
+    for (const pending of keyframes.values()) pending.reject(new Error("The beat's assets did not finish."));
+  });
+  const videosRun = mapWithConcurrency(beats, videoConcurrency, async (beat) => {
+    const ctx = ctxFor(beat);
+    const keyframe = await keyframes.get(beat.id)!.promise;
+    return ctx.skipVideo ? skipped("video", beat.id, "--skip-video", ctx) : dispatchVideo(beat, ctx, keyframe);
+  });
+  const [stills, videos] = await Promise.all([stillsRun, videosRun]);
+  return Promise.all(beats.map((beat, i) => beatPrimitiveResult(beat, ctxFor(beat), stills[i], videos[i])));
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: Error) => void } {
+  let settled = false;
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = (value) => {
+      if (!settled) res(value);
+      settled = true;
+    };
+    reject = (error) => {
+      if (!settled) rej(error);
+      settled = true;
+    };
+  });
+  // Rejection after every consumer is gone is expected; do not report it as unhandled.
+  promise.catch(() => undefined);
+  return { promise, resolve, reject };
+}
+
+async function beatPrimitiveResult(
+  beat: Beat,
+  ctx: BeatDispatchContext,
+  stills: BeatStills,
+  video: PrimitiveOutcome
+): Promise<BeatPrimitiveResult> {
+  const { keyframe, narration, backdrop, music } = stills;
   // Word-level transcript runs as its own stage (`--stage transcript`) after
   // the asset fan-out — see `runTranscriptStage` in `executeSceneBuild`.
   return {

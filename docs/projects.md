@@ -67,6 +67,15 @@ The model and resolution are the beat's `videoModel:` and `resolution:` cues, th
 A clip is cached under its settings, so the draft and the final of a beat are separate clips: switching a beat back to its draft costs nothing, and both stay in the take record.
 A model or resolution the provider does not offer, or a tier that is not set, fails `vibe plan` and `vibe build` before any request.
 
+## Many Clips
+
+A build makes clips in their own pool, `--video-concurrency` at a time (else `build.video.concurrency`, else 4).
+A clip waits only for its own beat's keyframe, so clips start while later beats' narration and images are still being made.
+Clips in flight together can each bill past their estimate before the cost cap sees it, so the pool width is also how far a build can overrun.
+
+Each clip is waited on for `--video-wait` minutes (default 15) before the build reports it pending.
+`--video-wait 0` submits every clip and returns at once; run the same `vibe build` again later to collect the finished clips, which costs nothing more.
+
 ## Aspect And Clip Freshness
 
 A build makes clips and stills at the project's aspect (`vibe init --ratio`, `aspect` in `vibe.config.json`).

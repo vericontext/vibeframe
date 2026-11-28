@@ -450,12 +450,20 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
         "description": "TTS provider: auto|elevenlabs|gemini|openai|kokoro",
         "type": "string",
       },
+      "videoConcurrency": {
+        "description": "Clips to run at once (default build.video.concurrency, else 4)",
+        "type": "number",
+      },
       "videoModel": {
         "description": "Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins",
         "type": "string",
       },
       "videoProvider": {
         "description": "Video provider: seedance|grok|kling|runway|omni",
+        "type": "string",
+      },
+      "videoWait": {
+        "description": "Minutes to wait for each clip before reporting it pending (default 15; 0 submits and returns)",
         "type": "string",
       },
       "voice": {

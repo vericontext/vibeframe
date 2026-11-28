@@ -600,6 +600,17 @@ const sceneBuildSchema = z.object({
     .string()
     .optional()
     .describe("Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins."),
+  videoConcurrency: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe("Clips to run at once (default build.video.concurrency, else 4). Clips in flight together can each bill past their estimate before the cost cap sees it."),
+  videoWaitMinutes: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("Minutes to wait for each clip before reporting it pending (default 15). 0 submits every clip and returns; build again to collect them."),
   resolution: z
     .string()
     .optional()
@@ -768,6 +779,8 @@ export const sceneBuildTool = defineTool({
         videoTier: args.videoTier,
         videoModel: args.videoModel,
         videoResolution: args.resolution,
+        videoConcurrency: args.videoConcurrency,
+        videoWaitMs: args.videoWaitMinutes === undefined ? undefined : args.videoWaitMinutes * 60_000,
         musicProvider: args.musicProvider,
         imageQuality: args.imageQuality,
         imageModel: args.imageModel,

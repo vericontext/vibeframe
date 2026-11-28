@@ -271,6 +271,8 @@ Cost tier: _not tagged_
 - `tier` _(string)_ - Video tier from build.video in vibe.config.json: draft|final
 - `videoModel` _(string)_ - Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins
 - `resolution` _(string)_ - Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins
+- `videoConcurrency` _(number)_ - Clips to run at once (default build.video.concurrency, else 4)
+- `videoWait` _(string)_ - Minutes to wait for each clip before reporting it pending (default 15; 0 submits and returns)
 - `musicProvider` _(string)_ - Music provider: elevenlabs|replicate
 - `quality` _(string)_ _(default: `"hd"`)_ - Image quality: standard|hd
 - `imageSize` _(string)_ _(default: `"1536x1024"`)_ - Image size: 1024x1024|1536x1024|1024x1536
