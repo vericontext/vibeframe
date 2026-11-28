@@ -25,7 +25,6 @@ import { dirname, join, resolve } from "node:path";
 
 import {
   createImageGenerator,
-  estimateSeedanceVideoCostUsd,
   type ImageOptions,
   type VideoJob,
 } from "@vibeframe/ai-providers";
@@ -59,7 +58,7 @@ import {
 import { loadStoryboardMarkdown } from "./storyboard-source.js";
 import { scaffoldSceneProject } from "./scene-project.js";
 import {
-  backdropCostUsd,
+  buildVideoCostUsd,
   createBuildPlan,
   narrationCostUsd,
   type BuildPlanResult,
@@ -100,6 +99,13 @@ import {
 import { augmentBackdropPrompt } from "./build-backdrop-prompt.js";
 import { executeVideoGenerate } from "../ai-video.js";
 import { executeMusic } from "../generate/music.js";
+import {
+  BuildBudget,
+  OVER_BUDGET,
+  describeRefusals,
+  resolveCostCap,
+  type BudgetedCall,
+} from "./build-budget.js";
 import {
   createAndWriteJobRecord,
   listJobRecords,
@@ -645,7 +651,9 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     });
   }
   const activeBeats = selectedBeat ? [selectedBeat] : parsed.beats;
-  if (opts.maxCostUsd !== undefined && buildPlan.estimatedCostUsd > opts.maxCostUsd) {
+  // The cost cap: `--max-cost`, else the project's `build.maxCostUsd`.
+  const costCap = resolveCostCap(opts.maxCostUsd, buildPlan.config.config.build.maxCostUsd);
+  if (costCap && buildPlan.estimatedCostUsd > costCap.usd) {
     retryWith.push(
       `vibe build ${projectDir} --stage ${selectedStage} --skip-backdrop --json`,
       `vibe build ${projectDir} --stage ${selectedStage} --max-cost ${buildPlan.estimatedCostUsd} --json`
@@ -655,7 +663,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
       phase: "failed",
       mode,
       selectedStage,
-      error: `Estimated cost $${buildPlan.estimatedCostUsd.toFixed(2)} exceeds --max-cost $${opts.maxCostUsd.toFixed(2)}.`,
+      code: "COST_CAP_EXCEEDED",
+      error: `Estimated cost $${buildPlan.estimatedCostUsd.toFixed(2)} exceeds ${costCap.source} $${costCap.usd.toFixed(2)}.`,
       beats: [],
       estimatedCostUsd: buildPlan.estimatedCostUsd,
       costUsd: 0,
@@ -691,10 +700,17 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
 
   let beatOutcomes: BeatBuildOutcome[] = collectExistingBeatOutcomes(parsed.beats, projectDir);
   let pendingJobs: JobRecord[] = [];
-  let characterCostUsd = 0;
+  const budget = new BuildBudget(costCap?.usd);
   if (shouldRunStage(selectedStage, "assets")) {
     onProgress({ type: "phase-start", phase: "primitives" });
     const assetsStartedAt = new Date();
+    const planned = new Map<string, number>();
+    for (const beat of buildPlan.beats) {
+      for (const asset of Object.values(beat.assets)) {
+        if (asset) planned.set(`${beat.id}:${asset.kind}`, asset.estimatedCostUsd);
+      }
+    }
+    const estimateUsd = (beatId: string, kind: string) => planned.get(`${beatId}:${kind}`) ?? 0;
 
     // Generate the character sheets referenced by any beat once, up front, so
     // both reference-to-video (dispatchVideo) and keyframe edits
@@ -716,11 +732,11 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
             imageQuality: opts.imageQuality ?? "hd",
             imageModel: opts.imageModel,
             force: opts.force ?? false,
+            budget,
             onProgress,
           }
         );
         for (const [name, path] of charResult.paths) characterPaths.set(name, path);
-        characterCostUsd = charResult.costUsd;
         warnings.push(...charResult.failures);
       }
     }
@@ -746,6 +762,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           skipMusic: opts.skipMusic ?? false,
           force: opts.force ?? false,
           videoWaitMs: opts.videoWaitMs,
+          budget,
+          estimateUsd,
           onProgress,
           characterPaths,
         })
@@ -767,8 +785,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
     // What this run's generations cost is what their takes recorded: the
     // provider's charge where it reported one, else the take's estimate.
     const spent = await buildSpend(projectDir, assetsStartedAt);
-    stageReports.assets.costUsd =
-      spent?.usd ?? estimateActualAssetCost(beatOutcomes, opts.imageQuality ?? "hd") + characterCostUsd;
+    // With takes off, the budget's own measure: billed where metered, else the estimate.
+    stageReports.assets.costUsd = spent?.usd ?? Number(budget.committedUsd.toFixed(4));
     stageReports.assets.costEstimated = spent ? spent.estimated : true;
     stageReports.assets.retryWith = pendingJobs.map(
       (job) => `vibe status job ${job.id} --project ${projectDir} --json`
@@ -796,6 +814,34 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
       stageReports,
       warnings,
       retryWith: statusRetry,
+      totalLatencyMs: Date.now() - startedAt,
+    });
+  }
+
+  const refused = describeRefusals(budget);
+  if (refused && costCap) {
+    // Calls the cap stopped are not provider failures: say so, and how to go on.
+    stageReports.assets.status = "failed";
+    const raise = `vibe build ${projectDir} --stage ${selectedStage} --max-cost ${(costCap.usd + budget.refusals.reduce((sum, r) => sum + r.estimateUsd, 0)).toFixed(2)} --json`;
+    return finishBuildResult({
+      success: false,
+      phase: "failed",
+      mode,
+      selectedStage,
+      code: "COST_CAP_EXCEEDED",
+      error: refused,
+      message: refused,
+      suggestion: `Raise ${costCap.source}, or build fewer beats with --beat.`,
+      recoverable: true,
+      beats: beatOutcomes,
+      jobs: pendingJobs,
+      estimatedCostUsd: buildPlan.estimatedCostUsd,
+      costUsd: stageReports.assets.costUsd,
+      stageReports,
+      warnings,
+      retryWith: unique([...retryWith, raise]),
+      status: "failed",
+      currentStage: "assets",
       totalLatencyMs: Date.now() - startedAt,
     });
   }
@@ -1254,6 +1300,10 @@ interface BeatDispatchContext {
   skipMusic: boolean;
   force: boolean;
   videoWaitMs?: number;
+  /** The build's spend ceiling; every paid call reserves its estimate here. */
+  budget: BuildBudget;
+  /** The plan's estimate for one beat asset, in USD. */
+  estimateUsd: (beatId: string, kind: "narration" | "video" | "music") => number;
   onProgress: (e: SceneBuildProgressEvent) => void;
   /** name → relative path of generated/supplied character reference images. */
   characterPaths?: Map<string, string>;
@@ -1563,7 +1613,7 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
     };
   }
 
-  const result = await withTake(
+  const speak = () => withTake(
     buildTake(ctx.projectDir, beat.id, "narration"),
     { kind: "audio", operation: "generate", prompt: text, params: { voice }, inputs: [] },
     async () => {
@@ -1584,6 +1634,17 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
       fallbackCost: () => ({ usd: narrationCostUsd(resolution.provider), basis: "estimate" }),
     }),
   );
+  const paid = { beatId: beat.id, asset: "narration" };
+  const result = await ctx.budget.spend(
+    { ...paid, estimateUsd: narrationCostUsd(resolution.provider) },
+    speak,
+    (spoken) => !spoken.success
+  );
+  if (result === OVER_BUDGET) {
+    const error = overBudgetError(paid, ctx.budget);
+    ctx.onProgress({ type: "narration-failed", beatId: beat.id, error });
+    return { status: "failed", error };
+  }
   if (!result.success || !result.audioBuffer) {
     const error = result.error ?? "unknown TTS failure";
     ctx.onProgress({ type: "narration-failed", beatId: beat.id, error });
@@ -1737,7 +1798,6 @@ async function runTranscriptStage(
 interface CharacterBuildResult {
   /** name → relative path of the resolved reference image. */
   paths: Map<string, string>;
-  costUsd: number;
   failures: string[];
 }
 
@@ -1768,7 +1828,6 @@ async function buildCharacters(
 ): Promise<CharacterBuildResult> {
   const paths = new Map<string, string>();
   const failures: string[] = [];
-  let costUsd = 0;
   const size = ctx.imageSize ?? "1536x1024";
 
   for (const character of characters) {
@@ -1846,9 +1905,11 @@ async function buildCharacters(
         imageSize: size,
         imageQuality: ctx.imageQuality,
         imageModel: ctx.imageModel,
+        budget: ctx.budget,
       },
       ratio: imageRatioForSize(size),
       output: abs,
+      paid: { asset: `character:${character.name}` },
       take: buildTake(ctx.projectDir, undefined, undefined),
     });
     if (!generated.success) {
@@ -1870,7 +1931,6 @@ async function buildCharacters(
       cachePath: cache.path,
       takeId: generated.takeId,
     });
-    costUsd += backdropCostUsd(ctx.imageQuality);
     paths.set(character.name, rel);
     ctx.onProgress({
       type: "character-generated",
@@ -1880,7 +1940,7 @@ async function buildCharacters(
     });
   }
 
-  return { paths, costUsd: Number(costUsd.toFixed(2)), failures };
+  return { paths, failures };
 }
 
 async function dispatchBackdrop(beat: Beat, ctx: BeatDispatchContext): Promise<PrimitiveOutcome> {
@@ -1967,6 +2027,7 @@ async function dispatchBackdrop(beat: Beat, ctx: BeatDispatchContext): Promise<P
     ratio,
     output: abs,
     take: buildTake(ctx.projectDir, beat.id, "backdrop"),
+    paid: { beatId: beat.id, asset: "backdrop" },
   });
   if (!generated.success) {
     const error = generated.error;
@@ -2016,6 +2077,7 @@ interface ImageGenContext {
   imageSize: ImageOptions["size"];
   imageQuality: "standard" | "hd";
   imageModel?: string;
+  budget?: BuildBudget;
 }
 
 /** The take a build records for one beat slot (or a character sheet, which fills no slot). */
@@ -2041,6 +2103,8 @@ async function buildImage(opts: {
   output: string;
   take: TakeContext;
   sheets?: string[];
+  /** What this image is, for the build's cost cap (it is priced from the catalog). */
+  paid: Omit<BudgetedCall, "estimateUsd">;
 }): Promise<GeneratedImageResult> {
   const { prompt, ctx, ratio, output } = opts;
   loadEnv(ctx.projectDir);
@@ -2062,7 +2126,7 @@ async function buildImage(opts: {
     return { success: false, error: error instanceof Error ? error.message : String(error) };
   }
   const sheets = opts.sheets?.slice(0, opts.sheets ? generator.maxEditImages(ctx.imageModel) : 0) ?? [];
-  const result = await withTake(
+  const generate = () => withTake(
     opts.take,
     {
       kind: "image",
@@ -2101,8 +2165,19 @@ async function buildImage(opts: {
       },
     }),
   );
+  const estimateUsd = estimateImageCostUsd(ctx.imageProvider, ctx.imageModel, 1, undefined, ctx.imageSize).costUsd;
+  const result = ctx.budget
+    ? await ctx.budget.spend({ ...opts.paid, estimateUsd }, generate, (r) => !r.success)
+    : await generate();
+  if (result === OVER_BUDGET) return { success: false, error: overBudgetError(opts.paid, ctx.budget) };
   if (!result.success) return { success: false, error: result.error };
   return { success: true, ...(result.takeId ? { takeId: result.takeId } : {}) };
+}
+
+/** Why a paid call was not made: the build's cost cap. */
+function overBudgetError(paid: Omit<BudgetedCall, "estimateUsd">, budget: BuildBudget | undefined): string {
+  const cap = budget?.capUsd !== undefined ? `$${budget.capUsd.toFixed(2)}` : "the";
+  return `Not generated: ${paid.asset} would take this build past ${cap} cost cap.`;
 }
 
 /**
@@ -2176,6 +2251,7 @@ async function ensureKeyframe(
     imageSize: size,
     imageQuality: ctx.imageQuality,
     imageModel: ctx.imageModel,
+    budget: ctx.budget,
   };
   // Identity-lock prefix: editing a scene from the character sheet drifts the
   // face unless we explicitly pin the facial features. Only applies when we have
@@ -2188,6 +2264,7 @@ async function ensureKeyframe(
     ratio,
     output: abs,
     take: buildTake(ctx.projectDir, beat.id, "keyframe"),
+    paid: { beatId: beat.id, asset: "keyframe" },
     ...(sheets.length > 0 ? { sheets } : {}),
   });
   if (!generated.success) return { status: "failed", error: generated.error };
@@ -2436,11 +2513,24 @@ async function dispatchVideo(
       generateAudio: false,
       apiKey,
     });
+  // Each submission reserves its estimate against the build's cost cap; a
+  // job that failed without a charge gives it back.
+  const paid = { beatId: beat.id, asset: "video" };
+  const overBudget = () => {
+    const error = overBudgetError(paid, ctx.budget);
+    ctx.onProgress({ type: "video-failed", beatId: beat.id, error });
+    return { status: "failed" as const, error };
+  };
+  const submit = async (provider: BuildVideoProvider, apiKey: string | undefined, estimateUsd: number) =>
+    ctx.budget.spend({ ...paid, estimateUsd }, () => generateWith(provider, apiKey), (r) => !r.success);
   let activeProvider = requestedProvider;
-  let result = await generateWith(
+  const first = await submit(
     activeProvider,
-    await apiKeyForVideoProvider(activeProvider, ctx.projectDir)
+    await apiKeyForVideoProvider(activeProvider, ctx.projectDir),
+    ctx.estimateUsd(beat.id, "video")
   );
+  if (first === OVER_BUDGET) return overBudget();
+  let result = first;
   if (!result.success || !result.taskId) {
     const error = result.error ?? "video generation did not return a task id";
     await settleJob("failed", error);
@@ -2464,7 +2554,17 @@ async function dispatchVideo(
       reason: error,
     });
     activeProvider = "runway";
-    result = await generateWith(activeProvider, runwayKey);
+    const fallback = await submit(
+      activeProvider,
+      runwayKey,
+      await buildVideoCostUsd("runway", {
+        prompt,
+        durationSec: normalizeVideoDuration(beat.duration),
+        fromKeyframe: Boolean(keyframeImageAbs),
+      })
+    );
+    if (fallback === OVER_BUDGET) return overBudget();
+    result = fallback;
     if (!result.success || !result.taskId) {
       const fallbackError = result.error ?? "video generation did not return a task id";
       await settleJob("failed", fallbackError);
@@ -2617,14 +2717,25 @@ async function dispatchMusic(beat: Beat, ctx: BeatDispatchContext): Promise<Prim
   }
 
   loadEnv(ctx.projectDir);
-  const result = await executeMusic({
-    take: buildTake(ctx.projectDir, beat.id, "music"),
-    prompt,
-    provider: ctx.musicProvider,
-    duration,
-    output: abs,
-    wait: ctx.musicProvider === "replicate" ? false : true,
-  });
+  const paid = { beatId: beat.id, asset: "music" };
+  const result = await ctx.budget.spend(
+    { ...paid, estimateUsd: ctx.estimateUsd(beat.id, "music") },
+    () =>
+      executeMusic({
+        take: buildTake(ctx.projectDir, beat.id, "music"),
+        prompt,
+        provider: ctx.musicProvider,
+        duration,
+        output: abs,
+        wait: ctx.musicProvider === "replicate" ? false : true,
+      }),
+    (r) => !r.success
+  );
+  if (result === OVER_BUDGET) {
+    const error = overBudgetError(paid, ctx.budget);
+    ctx.onProgress({ type: "music-failed", beatId: beat.id, error });
+    return { status: "failed", error };
+  }
   if (!result.success) {
     const error = result.error ?? "music generation failed";
     ctx.onProgress({ type: "music-failed", beatId: beat.id, error });
@@ -2878,30 +2989,6 @@ function unique(items: Array<string | undefined | null>): string[] {
 function shouldRunStage(selected: BuildStage, stage: Exclude<BuildStage, "all">): boolean {
   if (selected === "all") return true;
   return selected === stage;
-}
-
-function estimateActualAssetCost(
-  outcomes: BeatBuildOutcome[],
-  imageQuality: "standard" | "hd"
-): number {
-  let cost = 0;
-  for (const outcome of outcomes) {
-    if (outcome.narrationStatus === "generated") cost += narrationCostUsd(outcome.narrationProvider);
-    if (outcome.backdropStatus === "generated") cost += backdropCostUsd(imageQuality);
-    if (outcome.keyframeStatus === "generated") cost += backdropCostUsd(imageQuality);
-    if (outcome.videoStatus === "generated" || outcome.videoStatus === "pending") {
-      cost +=
-        outcome.videoProvider === "seedance"
-          ? estimateSeedanceVideoCostUsd({
-              durationSec: normalizeVideoDuration(outcome.sceneDurationSec),
-              resolution: "720p",
-              aspectRatio: "16:9",
-            })
-          : 5;
-    }
-    if (outcome.musicStatus === "generated" || outcome.musicStatus === "pending") cost += 0.5;
-  }
-  return Number(cost.toFixed(2));
 }
 
 function collectExistingBeatOutcomes(beats: Beat[], projectDir: string): BeatBuildOutcome[] {

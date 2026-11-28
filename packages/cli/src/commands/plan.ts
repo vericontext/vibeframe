@@ -9,6 +9,7 @@ import {
   type BuildStage,
 } from "./_shared/build-plan.js";
 import { costCapError, exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
+import { resolveCostCap } from "./_shared/build-budget.js";
 import { BUILD_VIDEO_PROVIDERS } from "./_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "./_shared/tts-providers.js";
 
@@ -122,7 +123,8 @@ export const planCommand = new Command("plan")
       return;
     }
 
-    if (maxCost !== undefined && plan.estimatedCostUsd > maxCost) {
+    const costCap = resolveCostCap(maxCost, plan.config.config.build.maxCostUsd);
+    if (costCap && plan.estimatedCostUsd > costCap.usd) {
       // One refusal contract regardless of output mode. This used to emit a
       // success envelope with exit 1 under --json but a USAGE_ERROR with exit
       // 2 without it, so the same condition reported two different codes and
@@ -130,13 +132,14 @@ export const planCommand = new Command("plan")
       exitWithError(
         costCapError({
           estimatedCostUsd: plan.estimatedCostUsd,
-          maxCostUsd: maxCost,
+          maxCostUsd: costCap.usd,
+          capSource: costCap.source,
           retryWith: [
             ...plan.retryWith,
             `vibe plan ${projectDirArg} --stage ${stage} --skip-backdrop --json`,
             `vibe build ${projectDirArg} --stage ${stage} --max-cost ${plan.estimatedCostUsd} --json`,
           ].filter((value, index, all) => value.length > 0 && all.indexOf(value) === index),
-          data: { ...plan, costCapUsd: maxCost },
+          data: { ...plan, costCapUsd: costCap.usd },
         })
       );
     }

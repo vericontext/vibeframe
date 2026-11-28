@@ -20,6 +20,7 @@ import {
   type BuildStage,
 } from "./_shared/build-plan.js";
 import { parseStoryboard } from "./_shared/storyboard-parse.js";
+import { resolveCostCap } from "./_shared/build-budget.js";
 import {
   costCapError,
   exitWithError,
@@ -54,7 +55,10 @@ export const buildCommand = new Command("build")
     "--composer <provider>",
     "Set to `template` for the deterministic AI-video composer (concat bg + lower-thirds, no model) or `footage` for the crossfade footage cut (clips + narration + music, no HTML render). Omit to let the host agent author each scene."
   )
-  .option("--max-cost <usd>", "Fail before provider spend when estimated cost exceeds this USD cap")
+  .option(
+    "--max-cost <usd>",
+    "USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it (default: build.maxCostUsd in vibe.config.json)"
+  )
   .option("--skip-narration", "Don't dispatch TTS even when beats declare narration cues")
   .option("--skip-backdrop", "Don't dispatch image-gen even when beats declare backdrop cues")
   .option("--skip-video", "Don't dispatch video generation even when beats declare video cues")
@@ -210,7 +214,8 @@ Advanced equivalent: \`vibe scene build\`.`
         process.exitCode = 1;
         return;
       }
-      if (maxCostUsd !== undefined && plan.estimatedCostUsd > maxCostUsd) {
+      const costCap = resolveCostCap(maxCostUsd, plan.config.config.build.maxCostUsd);
+      if (costCap && plan.estimatedCostUsd > costCap.usd) {
         // A refused build is a failure, not a success carrying a warning, so
         // it takes the same structured-error path as every other refusal:
         // `success:false` on stderr, exit 1. The priced plan rides along in
@@ -218,13 +223,14 @@ Advanced equivalent: \`vibe scene build\`.`
         exitWithError(
           costCapError({
             estimatedCostUsd: plan.estimatedCostUsd,
-            maxCostUsd,
+            maxCostUsd: costCap.usd,
+            capSource: costCap.source,
             retryWith: unique([
               ...plan.retryWith,
               `vibe build ${projectDirArg} --stage ${stage} --skip-backdrop --json`,
               `vibe build ${projectDirArg} --stage ${stage} --max-cost ${plan.estimatedCostUsd} --json`,
             ]),
-            data: { params, plan, costCapUsd: maxCostUsd },
+            data: { params, plan, costCapUsd: costCap.usd },
           })
         );
       }

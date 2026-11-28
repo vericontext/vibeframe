@@ -616,7 +616,9 @@ const sceneBuildSchema = z.object({
   maxCostUsd: z
     .number()
     .optional()
-    .describe("Fail before provider spend when estimated cost exceeds this USD cap."),
+    .describe(
+      "USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it. Default: build.maxCostUsd in vibe.config.json."
+    ),
   force: z.boolean().optional().describe("Re-dispatch primitives even when cached assets exist."),
 });
 

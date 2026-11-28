@@ -5,7 +5,10 @@ import { dirname, join, resolve } from "node:path";
 
 import { estimateSeedanceVideoCostUsd } from "@vibeframe/ai-providers";
 
-import { createBuildPlan, narrationCostUsd } from "./build-plan.js";
+import { buildImageCostUsd, createBuildPlan, narrationCostUsd } from "./build-plan.js";
+
+/** One hd 1536x1024 OpenAI image, the default build image, at its catalog price. */
+const IMAGE_USD = buildImageCostUsd("openai", undefined, "1536x1024");
 import { augmentBackdropPrompt } from "./build-backdrop-prompt.js";
 import { backdropCacheDescriptor, narrationCacheDescriptor } from "./build-cache.js";
 import { writeAssetMetadata } from "./build-asset-metadata.js";
@@ -68,6 +71,14 @@ describe("createBuildPlan", () => {
     }
   });
 
+  it("rounds the total up to whole cents, so a cap it passes covers every reservation", async () => {
+    const dir = await makeProject();
+    const plan = await createBuildPlan({ projectDir: dir, stage: "assets", skipNarration: true });
+    // One image at the catalog price, 0.317, is planned as 0.32, never 0.31.
+    expect(IMAGE_USD).toBeCloseTo(0.317, 6);
+    expect(plan.estimatedCostUsd).toBe(0.32);
+  });
+
   it("prices composition as the build runs it: no model, no key, no cost", async () => {
     const dir = await makeProject();
     const hostAuthored = await createBuildPlan({ projectDir: dir, stage: "compose" });
@@ -97,10 +108,10 @@ describe("createBuildPlan", () => {
     expect(plan.missing).toContain("assets");
     expect(plan.providers).toContain("kokoro");
     expect(plan.providers).toContain("openai");
-    expect(plan.estimatedCostUsd).toBe(0.2);
+    expect(plan.estimatedCostUsd).toBe(Math.ceil(IMAGE_USD * 100) / 100);
     expect(plan.summary).toMatchObject({
       beats: 1,
-      estimatedCostUsd: 0.2,
+      estimatedCostUsd: Math.ceil(IMAGE_USD * 100) / 100,
       validationErrors: 0,
       validationWarnings: 0,
     });
@@ -189,14 +200,14 @@ describe("createBuildPlan", () => {
       resolution: "720p",
       aspectRatio: "16:9",
     });
-    // total = keyframe still (hd image, 0.2) + image-to-video clip
-    expect(plan.estimatedCostUsd).toBeCloseTo(0.2 + videoCost, 2);
+    // total = keyframe still (hd image) + image-to-video clip
+    expect(plan.estimatedCostUsd).toBeCloseTo(IMAGE_USD + videoCost, 2);
 
     // Review-before-spend: --skip-video plans the keyframe still but no clip.
     const stills = await createBuildPlan({ projectDir: dir, stage: "assets", skipVideo: true });
     expect(stills.beats[0].assets.keyframe?.willGenerate).toBe(true);
     expect(stills.beats[0].assets.video).toBeNull();
-    expect(stills.estimatedCostUsd).toBeCloseTo(0.2, 2); // image only, no paid video
+    expect(stills.estimatedCostUsd).toBeCloseTo(IMAGE_USD, 2); // image only, no paid video
   });
 
   it("does not estimate cost for cached assets", async () => {
@@ -492,7 +503,7 @@ backdrop: "../outside.png"
       willGenerate: true,
       reason: "force",
     });
-    expect(plan.estimatedCostUsd).toBe(0.2);
+    expect(plan.estimatedCostUsd).toBe(Math.ceil(IMAGE_USD * 100) / 100);
   });
 
   it("plans video and music cue assets with provider overrides", async () => {

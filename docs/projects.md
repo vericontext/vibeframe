@@ -32,6 +32,14 @@ vibe build my-video --max-cost 5
 vibe render my-video -o renders/final.mp4
 ```
 
+## Cost Cap
+
+`--max-cost <usd>` caps what one `vibe build` may spend; without it, the build uses `build.maxCostUsd` from `vibe.config.json`.
+The build refuses before any request when the plan's estimate is over the cap.
+While it runs, each paid call first reserves its estimate, and the reservation is replaced by what the provider billed once the call returns.
+The build stops submitting when the next call would take that total past the cap, and reports `COST_CAP_EXCEEDED` with the calls it did not make.
+Calls already in flight together can each bill more than their estimate; the cap stops the next submission, it cannot recall those.
+
 ## Host Agent Loop
 
 Use your host's agent loop (Claude Code, Codex, Cursor, or another coding-agent

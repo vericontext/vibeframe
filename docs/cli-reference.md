@@ -255,7 +255,7 @@ Cost tier: _not tagged_
 - `beat` _(string)_ - Restrict asset/compose work to one beat id
 - `mode` _(string)_ _(default: `"auto"`)_ - Retained for compatibility; scene HTML is always authored by your host agent unless --composer template is set
 - `composer` _(string)_ - Set to `template` for the deterministic AI-video composer (concat bg + lower-thirds, no model) or `footage` for the crossfade footage cut (clips + narration + music, no HTML render). Omit to let the host agent author each scene.
-- `maxCost` _(number)_ - Fail before provider spend when estimated cost exceeds this USD cap
+- `maxCost` _(number)_ - USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it (default: build.maxCostUsd in vibe.config.json)
 - `skipNarration` _(boolean)_ - Don't dispatch TTS even when beats declare narration cues
 - `skipBackdrop` _(boolean)_ - Don't dispatch image-gen even when beats declare backdrop cues
 - `skipVideo` _(boolean)_ - Don't dispatch video generation even when beats declare video cues
