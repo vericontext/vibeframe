@@ -10,6 +10,7 @@ import {
 } from "./_shared/build-plan.js";
 import { costCapError, exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
 import { resolveCostCap } from "./_shared/build-budget.js";
+import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import { BUILD_VIDEO_PROVIDERS } from "./_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "./_shared/tts-providers.js";
 
@@ -25,7 +26,7 @@ export const planCommand = new Command("plan")
   .description("Read STORYBOARD.md and show build plan, costs, missing cues, and provider needs")
   .argument("[project-dir]", "Video project directory", ".")
   .option("--stage <stage>", `Stage to plan: ${VALID_STAGES.join("|")}`, "all")
-  .option("--beat <id>", "Restrict the plan to one beat")
+  .option("--beat <ids>", BEAT_SELECTION_HELP)
   .option("--mode <mode>", "Build mode: agent|batch|auto", "auto")
   .option("--skip-narration", "Don't include narration generation in the plan")
   .option("--skip-backdrop", "Don't include backdrop image generation in the plan")

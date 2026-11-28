@@ -31,6 +31,7 @@ import { executeSceneRepair } from "../../commands/_shared/scene-repair.js";
 import { executeSceneSubmit } from "../../commands/_shared/scene-submit.js";
 import { BUILD_VIDEO_PROVIDERS } from "../../commands/_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "../../commands/_shared/tts-providers.js";
+import { BEAT_SELECTION_HELP } from "../../commands/_shared/beat-selection.js";
 
 const SCENE_PRESETS = [
   "simple",
@@ -547,7 +548,7 @@ const sceneBuildSchema = z.object({
     .enum(["assets", "compose", "sync", "render", "all"])
     .optional()
     .describe("Build stage to run. Default all."),
-  beat: z.string().optional().describe("Restrict asset/compose work to one beat id."),
+  beat: z.string().optional().describe(`${BEAT_SELECTION_HELP}.`),
   mode: z
     .enum(["agent", "batch", "auto"])
     .optional()
@@ -867,7 +868,7 @@ const sceneComposePromptsSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Restrict the plan to a single beat by id (e.g. 'hook', '1'). Omit to emit every beat in the storyboard."
+      `${BEAT_SELECTION_HELP}. Omit to emit every beat in the storyboard.`
     ),
 });
 

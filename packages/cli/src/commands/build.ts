@@ -21,6 +21,7 @@ import {
 } from "./_shared/build-plan.js";
 import { parseStoryboard } from "./_shared/storyboard-parse.js";
 import { resolveCostCap } from "./_shared/build-budget.js";
+import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import {
   costCapError,
   exitWithError,
@@ -49,7 +50,7 @@ export const buildCommand = new Command("build")
   .description("Build a VibeFrame video project from STORYBOARD.md")
   .argument("[project-dir]", "Video project directory", ".")
   .option("--stage <stage>", `Build stage: ${VALID_STAGES.join("|")}`, "all")
-  .option("--beat <id>", "Restrict asset/compose work to one beat id")
+  .option("--beat <ids>", BEAT_SELECTION_HELP)
   .option("--mode <mode>", "Retained for compatibility; scene HTML is always authored by your host agent unless --composer template is set", "auto")
   .option(
     "--composer <provider>",

@@ -56,6 +56,7 @@ import {
   type ResolvedCharacter,
 } from "./storyboard-parse.js";
 import { loadStoryboardMarkdown } from "./storyboard-source.js";
+import { selectBeats } from "./beat-selection.js";
 import { scaffoldSceneProject } from "./scene-project.js";
 import {
   buildVideoCostUsd,
@@ -317,7 +318,7 @@ export interface SceneBuildOptions {
   force?: boolean;
   /** Stage to run. `all` preserves the historical full build behavior. */
   stage?: BuildStage;
-  /** Restrict asset/compose work to one beat id where supported. */
+  /** Restrict asset/compose work to these beats: ids and first..last ranges, comma separated. */
   beatId?: string;
   /** Hard USD cap checked before provider spend. */
   maxCostUsd?: number;
@@ -637,16 +638,14 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
       totalLatencyMs: Date.now() - startedAt,
     });
   }
-  const selectedBeat = opts.beatId
-    ? parsed.beats.find((beat) => beat.id === opts.beatId)
-    : undefined;
-  if (opts.beatId && !selectedBeat) {
+  const selection = selectBeats(parsed.beats, opts.beatId);
+  if (selection.error) {
     return finishBuildResult({
       success: false,
       phase: "failed",
       mode,
       selectedStage,
-      error: `Beat "${opts.beatId}" not found. Available: ${parsed.beats.map((beat) => beat.id).join(", ")}`,
+      error: selection.error,
       beats: [],
       stageReports,
       warnings,
@@ -654,7 +653,7 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
       totalLatencyMs: Date.now() - startedAt,
     });
   }
-  const activeBeats = selectedBeat ? [selectedBeat] : parsed.beats;
+  const activeBeats = selection.beats;
   // The cost cap: `--max-cost`, else the project's `build.maxCostUsd`.
   const costCap = resolveCostCap(opts.maxCostUsd, buildPlan.config.config.build.maxCostUsd);
   if (costCap && buildPlan.estimatedCostUsd > costCap.usd) {

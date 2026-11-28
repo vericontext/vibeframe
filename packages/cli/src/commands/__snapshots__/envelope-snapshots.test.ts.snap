@@ -355,7 +355,7 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
   "parameters": {
     "properties": {
       "beat": {
-        "description": "Restrict asset/compose work to one beat id",
+        "description": "Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)",
         "type": "string",
       },
       "composer": {
@@ -2459,7 +2459,7 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
   "parameters": {
     "properties": {
       "beat": {
-        "description": "Restrict the plan to one beat",
+        "description": "Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)",
         "type": "string",
       },
       "composer": {
@@ -3131,7 +3131,7 @@ exports[`CLI --describe schemas (drift detection) > vibe scene compose-prompts -
   "parameters": {
     "properties": {
       "beat": {
-        "description": "Restrict the plan to a single beat by id (e.g. 'hook', '1')",
+        "description": "Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)",
         "type": "string",
       },
       "project-dir": {

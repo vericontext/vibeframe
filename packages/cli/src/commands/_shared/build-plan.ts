@@ -5,6 +5,7 @@ import { getApiKeyFromConfig } from "../../config/index.js";
 import { PROVIDER_ENV_VARS } from "../../config/schema.js";
 import { loadEnv } from "../../utils/api-key.js";
 import { estimateImageCostUsd } from "./image-cost.js";
+import { selectBeats } from "./beat-selection.js";
 import { expectedVideoCostUsd } from "./video-jobs.js";
 import {
   isReadyAssetReference,
@@ -333,19 +334,12 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
     ...validation.issues,
   ];
   const parsed = parseStoryboard(storyboardMd);
-  let sourceBeats = parsed.beats;
-  if (opts.beat) {
-    const selected = sourceBeats.find((beat) => beat.id === opts.beat);
-    if (!selected) {
-      warnings.push(
-        `Beat "${opts.beat}" not found. Available: ${sourceBeats.map((beat) => beat.id).join(", ")}`
-      );
-      retryWith.push(`vibe storyboard list ${projectDir} --json`);
-      sourceBeats = [];
-    } else {
-      sourceBeats = [selected];
-    }
+  const selection = selectBeats(parsed.beats, opts.beat);
+  if (selection.error) {
+    warnings.push(selection.error);
+    retryWith.push(`vibe storyboard list ${projectDir} --json`);
   }
+  const sourceBeats = selection.beats;
 
   const providers = new Set<string>();
   const missing = new Set<string>();
