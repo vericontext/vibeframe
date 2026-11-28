@@ -268,6 +268,9 @@ Cost tier: _not tagged_
 - `imageProvider` _(string)_ - Image provider: openai|gemini|grok
 - `imageModel` _(string)_ - Image model for keyframes/backdrops/character sheets (gemini: flash|lite|pro, openai: gpt-image-2.5-sunburst|gpt-image-2.5-flare|gpt-image-2). Provider default when omitted.
 - `videoProvider` _(string)_ - Video provider: seedance|grok|kling|runway|omni
+- `tier` _(string)_ - Video tier from build.video in vibe.config.json: draft|final
+- `videoModel` _(string)_ - Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins
+- `resolution` _(string)_ - Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins
 - `musicProvider` _(string)_ - Music provider: elevenlabs|replicate
 - `quality` _(string)_ _(default: `"hd"`)_ - Image quality: standard|hd
 - `imageSize` _(string)_ _(default: `"1536x1024"`)_ - Image size: 1024x1024|1536x1024|1024x1536
@@ -396,6 +399,9 @@ Cost tier: _not tagged_
 - `voice` _(string)_ - Voice id
 - `imageProvider` _(string)_ - Image provider: openai|gemini|grok
 - `videoProvider` _(string)_ - Video provider: seedance|grok|kling|runway|omni
+- `tier` _(string)_ - Video tier from build.video in vibe.config.json: draft|final
+- `videoModel` _(string)_ - Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins
+- `resolution` _(string)_ - Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins
 - `musicProvider` _(string)_ - Music provider: elevenlabs|replicate
 - `quality` _(string)_ - Image quality: standard|hd
 - `imageSize` _(string)_ - Image size: 1024x1024|1536x1024|1024x1536
@@ -1495,7 +1501,7 @@ Cost tier: `free`
 
 - `project-dir` _(string)_ **required** - Project directory
 - `beat` _(string)_ **required** - Beat id
-- `key` _(string)_ **required** - Cue key: duration | narration | backdrop | video | keyframe | provider | motion | voice | music | asset | characters | eyebrow | title | caption | kicker | sub
+- `key` _(string)_ **required** - Cue key: duration | narration | backdrop | video | keyframe | provider | videoModel | resolution | motion | voice | music | asset | characters | eyebrow | title | caption | kicker | sub
 - `value` _(array)_ - Cue value. Use --json-value to pass a JSON scalar/object.
 - `jsonValue` _(boolean)_ - Parse value as JSON instead of a string
 - `unset` _(boolean)_ - Remove the cue key from the beat

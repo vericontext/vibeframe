@@ -405,6 +405,10 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
         "description": "Image quality: standard|hd",
         "type": "string",
       },
+      "resolution": {
+        "description": "Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins",
+        "type": "string",
+      },
       "skipBackdrop": {
         "description": "Don't dispatch image-gen even when beats declare backdrop cues",
         "type": "boolean",
@@ -438,8 +442,16 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
         "description": "Build stage: assets|transcript|compose|sync|render|all",
         "type": "string",
       },
+      "tier": {
+        "description": "Video tier from build.video in vibe.config.json: draft|final",
+        "type": "string",
+      },
       "tts": {
         "description": "TTS provider: auto|elevenlabs|gemini|openai|kokoro",
+        "type": "string",
+      },
+      "videoModel": {
+        "description": "Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins",
         "type": "string",
       },
       "videoProvider": {
@@ -2499,6 +2511,10 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
         "description": "Image quality: standard|hd",
         "type": "string",
       },
+      "resolution": {
+        "description": "Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins",
+        "type": "string",
+      },
       "skipBackdrop": {
         "description": "Don't include backdrop image generation in the plan",
         "type": "boolean",
@@ -2520,8 +2536,16 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
         "description": "Stage to plan: assets|transcript|compose|sync|render|all",
         "type": "string",
       },
+      "tier": {
+        "description": "Video tier from build.video in vibe.config.json: draft|final",
+        "type": "string",
+      },
       "tts": {
         "description": "TTS provider: auto|elevenlabs|gemini|openai|kokoro",
+        "type": "string",
+      },
+      "videoModel": {
+        "description": "Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins",
         "type": "string",
       },
       "videoProvider": {
@@ -3540,7 +3564,7 @@ exports[`CLI --describe schemas (drift detection) > vibe storyboard set --descri
         "type": "boolean",
       },
       "key": {
-        "description": "Cue key: duration | narration | backdrop | video | keyframe | provider | motion | voice | music | asset | characters | eyebrow | title | caption | kicker | sub",
+        "description": "Cue key: duration | narration | backdrop | video | keyframe | provider | videoModel | resolution | motion | voice | music | asset | characters | eyebrow | title | caption | kicker | sub",
         "type": "string",
       },
       "project-dir": {

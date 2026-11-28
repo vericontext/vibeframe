@@ -100,3 +100,9 @@ export function retiringModelWarnings(spec: ModelSpec | undefined, now: Date = n
   const lifecycle = modelLifecycle(spec, now);
   return lifecycle.state === "retiring" ? [lifecycle.message] : [];
 }
+
+/** The `generate video` model flags that select `model` for `provider` (none for a provider without one). */
+export function videoModelFlagsFor(provider: string, model: string | undefined): VideoModelFlags {
+  const flag = VIDEO_MODEL_FLAG[provider];
+  return flag && model ? { [flag]: model } : {};
+}

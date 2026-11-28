@@ -40,6 +40,33 @@ While it runs, each paid call first reserves its estimate, and the reservation i
 The build stops submitting when the next call would take that total past the cap, and reports `COST_CAP_EXCEEDED` with the calls it did not make.
 Calls already in flight together can each bill more than their estimate; the cap stops the next submission, it cannot recall those.
 
+## Draft And Final Clips
+
+A long film is cheaper to draft at a low tier and finish on the shots that made the cut.
+Name the tiers in `vibe.config.json`:
+
+```json
+"build": {
+  "video": {
+    "tier": "draft",
+    "draft": { "provider": "grok", "model": "lite", "resolution": "480p" },
+    "final": { "provider": "grok", "model": "1.5", "resolution": "720p" }
+  }
+}
+```
+
+```bash
+vibe build my-film --dry-run                              # every clip at the draft tier
+vibe build my-film --tier final --beat b3,b7..b9 --dry-run # price the shots you chose
+vibe build my-film --tier final --beat b3,b7..b9
+```
+
+`--tier` picks a tier (default `build.video.tier`), and `--beat` takes ids and `first..last` ranges.
+For each beat the provider is its `provider:` cue, then `--video-provider`, then the tier's, then the storyboard and project config.
+The model and resolution are the beat's `videoModel:` and `resolution:` cues, then `--video-model` and `--resolution`, then the tier's; a tier's settings apply only to beats on its provider.
+A clip is cached under its settings, so the draft and the final of a beat are separate clips: switching a beat back to its draft costs nothing, and both stay in the take record.
+A model or resolution the provider does not offer, or a tier that is not set, fails `vibe plan` and `vibe build` before any request.
+
 ## Aspect And Clip Freshness
 
 A build makes clips and stills at the project's aspect (`vibe init --ratio`, `aspect` in `vibe.config.json`).

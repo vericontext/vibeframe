@@ -444,6 +444,8 @@ describe("cue vocabulary is one list", () => {
       video: "v",
       keyframe: "k",
       provider: "runway",
+      videoModel: "lite",
+      resolution: "480p",
       motion: "m",
       voice: "alloy",
       music: "mu",
