@@ -48,6 +48,8 @@ export interface VideoTierSettings {
 export interface ProjectVideoSettings {
   /** The tier a build uses when `--tier` is not given. */
   tier?: VideoTier;
+  /** How many clips a build runs at once (`--video-concurrency`). Default 4. */
+  concurrency?: number;
   draft?: VideoTierSettings;
   final?: VideoTierSettings;
 }

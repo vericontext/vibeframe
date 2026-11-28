@@ -84,6 +84,8 @@ export const buildCommand = new Command("build")
   .option("--tier <tier>", "Video tier from build.video in vibe.config.json: draft|final")
   .option("--video-model <model>", "Video model for every beat (catalog ID or alias, e.g. lite); a beat's videoModel cue wins")
   .option("--resolution <res>", "Video resolution for every beat (e.g. 480p, 720p); a beat's resolution cue wins")
+  .option("--video-concurrency <n>", "Clips to run at once (default build.video.concurrency, else 4)")
+  .option("--video-wait <minutes>", "Minutes to wait for each clip before reporting it pending (default 15; 0 submits and returns)")
   .option("--music-provider <name>", `Music provider: ${VALID_MUSIC_PROVIDERS.join("|")}`)
   .option("--quality <q>", "Image quality: standard|hd", "hd")
   .option("--image-size <s>", "Image size: 1024x1024|1536x1024|1024x1536", "1536x1024")
@@ -123,6 +125,17 @@ Advanced equivalent: \`vibe scene build\`.`
           "Must be a non-negative USD amount."
         )
       );
+    }
+    const videoConcurrency =
+      options.videoConcurrency === undefined ? undefined : Number(options.videoConcurrency);
+    if (videoConcurrency !== undefined && (!Number.isInteger(videoConcurrency) || videoConcurrency < 1)) {
+      exitWithError(
+        usageError(`Invalid --video-concurrency: ${String(options.videoConcurrency)}`, "Use a whole number of 1 or more.")
+      );
+    }
+    const videoWaitMinutes = options.videoWait === undefined ? undefined : Number(options.videoWait);
+    if (videoWaitMinutes !== undefined && (!Number.isFinite(videoWaitMinutes) || videoWaitMinutes < 0)) {
+      exitWithError(usageError(`Invalid --video-wait: ${String(options.videoWait)}`, "Use a number of minutes, 0 or more."));
     }
     const composer = options.composer === undefined ? undefined : String(options.composer).toLowerCase();
     if (composer !== undefined && !DETERMINISTIC_COMPOSERS.includes(composer as "template")) {
@@ -279,6 +292,8 @@ Advanced equivalent: \`vibe scene build\`.`
       videoTier: options.tier,
       videoModel: options.videoModel,
       videoResolution: options.resolution,
+      videoConcurrency,
+      videoWaitMs: videoWaitMinutes === undefined ? undefined : videoWaitMinutes * 60_000,
       musicProvider,
       imageQuality: options.quality,
       imageModel: options.imageModel,
