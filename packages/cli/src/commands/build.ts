@@ -20,7 +20,7 @@ import {
   type BuildStage,
 } from "./_shared/build-plan.js";
 import { parseStoryboard } from "./_shared/storyboard-parse.js";
-import { resolveCostCap } from "./_shared/build-budget.js";
+import { costCapRetries, resolveCostCap } from "./_shared/build-budget.js";
 import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import {
   costCapError,
@@ -250,8 +250,21 @@ Advanced equivalent: \`vibe scene build\`.`
             capSource: costCap.source,
             retryWith: unique([
               ...plan.retryWith,
-              `vibe build ${projectDirArg} --stage ${stage} --skip-backdrop --json`,
-              `vibe build ${projectDirArg} --stage ${stage} --max-cost ${plan.estimatedCostUsd} --json`,
+              ...costCapRetries({
+                command: "build",
+                projectDir: projectDirArg,
+                stage,
+                selection: {
+                  beat: options.beat,
+                  tier: options.tier,
+                  videoModel: options.videoModel,
+                  resolution: options.resolution,
+                  videoProvider,
+                  composer,
+                },
+                estimateUsd: plan.estimatedCostUsd,
+                makesBackdrops: plan.beats.some((beat) => beat.assets.backdrop?.willGenerate === true),
+              }),
             ]),
             data: { params, plan, costCapUsd: costCap.usd },
           })

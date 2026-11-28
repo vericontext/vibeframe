@@ -155,3 +155,15 @@ describe("settings a provider does not offer are refused before any request", ()
     expect(net.requests.filter((r) => r.method === "POST")).toEqual([]);
   });
 });
+
+describe("a refusal at the cost cap", () => {
+  it("suggests retries that build the same beats at the same tier", async () => {
+    project();
+    const report = await build({ videoTier: "final", beatId: "b2", maxCostUsd: 0.1 });
+    expect(report).toMatchObject({ success: false, code: "COST_CAP_EXCEEDED" });
+    const raise = report.retryWith?.find((cmd) => cmd.includes("--max-cost"));
+    expect(raise).toBe(`vibe build ${projectDir} --stage assets --beat b2 --tier final --max-cost 0.7 --json`);
+    // There are no backdrops to skip, so skipping them is not offered.
+    expect(report.retryWith?.some((cmd) => cmd.includes("--skip-backdrop"))).toBe(false);
+  });
+});

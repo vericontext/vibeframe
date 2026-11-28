@@ -9,7 +9,7 @@ import {
   type BuildStage,
 } from "./_shared/build-plan.js";
 import { costCapError, exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
-import { resolveCostCap } from "./_shared/build-budget.js";
+import { costCapRetries, resolveCostCap } from "./_shared/build-budget.js";
 import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import { BUILD_VIDEO_PROVIDERS } from "./_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "./_shared/tts-providers.js";
@@ -143,8 +143,21 @@ export const planCommand = new Command("plan")
           capSource: costCap.source,
           retryWith: [
             ...plan.retryWith,
-            `vibe plan ${projectDirArg} --stage ${stage} --skip-backdrop --json`,
-            `vibe build ${projectDirArg} --stage ${stage} --max-cost ${plan.estimatedCostUsd} --json`,
+            ...costCapRetries({
+              command: "plan",
+              projectDir: projectDirArg,
+              stage,
+              selection: {
+                beat: options.beat,
+                tier: options.tier,
+                videoModel: options.videoModel,
+                resolution: options.resolution,
+                videoProvider,
+                composer,
+              },
+              estimateUsd: plan.estimatedCostUsd,
+              makesBackdrops: plan.beats.some((beat) => beat.assets.backdrop?.willGenerate === true),
+            }),
           ].filter((value, index, all) => value.length > 0 && all.indexOf(value) === index),
           data: { ...plan, costCapUsd: costCap.usd },
         })

@@ -106,3 +106,48 @@ export function resolveCostCap(
   }
   return undefined;
 }
+
+/** What a build or plan was asked to make, so a retry makes the same thing. */
+export interface BuildSelection {
+  beat?: string;
+  tier?: string;
+  videoModel?: string;
+  resolution?: string;
+  videoProvider?: string;
+  composer?: string;
+}
+
+/** The selection as command flags, each value quoted when the shell would split it. */
+export function selectionFlags(selection: BuildSelection): string {
+  const quote = (value: string) => (/^[\w.,:/@-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+  const pairs: Array<[string, string | undefined]> = [
+    ["--beat", selection.beat],
+    ["--tier", selection.tier],
+    ["--video-model", selection.videoModel],
+    ["--resolution", selection.resolution],
+    ["--video-provider", selection.videoProvider],
+    ["--composer", selection.composer],
+  ];
+  return pairs.map(([flag, value]) => (value ? ` ${flag} ${quote(value)}` : "")).join("");
+}
+
+/**
+ * The retries for a run refused at its cost cap: skip backdrops (when the
+ * plan makes any), or raise the cap to the estimate. Both keep the beats,
+ * tier, and video settings asked for, so a retry never builds something else.
+ */
+export function costCapRetries(opts: {
+  command: "build" | "plan";
+  projectDir: string;
+  stage: string;
+  selection: BuildSelection;
+  estimateUsd: number;
+  makesBackdrops: boolean;
+}): string[] {
+  const flags = selectionFlags(opts.selection);
+  const base = `--stage ${opts.stage}${flags}`;
+  return [
+    ...(opts.makesBackdrops ? [`vibe ${opts.command} ${opts.projectDir} ${base} --skip-backdrop --json`] : []),
+    `vibe build ${opts.projectDir} ${base} --max-cost ${opts.estimateUsd} --json`,
+  ];
+}
