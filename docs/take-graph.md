@@ -143,6 +143,23 @@ A take made outside a build, such as a `vibe generate narration` run inside the 
 The take kind must match the slot, and the beat must have a cue for that slot.
 A beat whose cue names a file (`backdrop: assets/photo.png`) uses that file, not a take, and cannot be promoted into.
 
+## Choosing takes on a contact sheet
+
+`vibe take sheet` draws a project's completed video takes on one PNG: a row per take, three frames each (at 10%, 50%, and 90%), beats in storyboard order.
+The take that fills a beat's video slot now has a green border; the rest are grey.
+The image has no text, so the result names every row (take id, provider, model, resolution, cost, whether it is in the slot), and `--json` or MCP `take_sheet` gives the same as data.
+`--beat` narrows it (`b3,b7..b9`), and more than 20 takes go on further pages (`takes-2.png`).
+A take whose media copy was pruned and whose output file was overwritten gets a blank row.
+
+With draft and final tiers (see `docs/projects.md`), finishing a film is:
+
+```bash
+vibe build film --tier draft                      # every clip, cheap
+vibe take sheet --project film                    # look at them
+vibe take promote <take id>                       # keep the draft you like for a beat
+vibe build film --tier final --beat b3,b7..b9     # remake the chosen beats at the final tier
+```
+
 ## Extending and editing a video take
 
 A video take keeps its provider job handle (`session`), and that handle is enough to continue the video.
@@ -180,7 +197,7 @@ A project with no takes reviews exactly as before.
 
 ## Commands
 
-`list`, `show`, `log`, `promote`, and `prune` are free and make no provider calls.
+`list`, `show`, `log`, `sheet`, `promote`, and `prune` are free and make no provider calls.
 `extend` and `edit` call the take's provider.
 
 ```bash
@@ -194,6 +211,7 @@ vibe take promote take_mh2k1x0a_1f2e3d4c --dry-run --json
 vibe take promote take_mh2k1x0a_1f2e3d4c    # put it back into its beat slot
 vibe take prune --dry-run                   # media copies no take refers to
 vibe take prune --slots-only --json         # also copies of takes not in a slot
+vibe take sheet --beat b3..b7 --json        # contact sheet of those beats' video takes
 vibe take extend take_mh2k1x0a_1f2e3d4c --duration 6 --dry-run --json
 vibe take edit take_mh2k1x0a_1f2e3d4c --prompt "make it dusk" --max-cost 2
 ```
