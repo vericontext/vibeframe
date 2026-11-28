@@ -18,11 +18,11 @@ function countCliCommands() {
   } catch {
     // Fallback below covers Vercel/source-only builds where dist is absent.
   }
-  return 93;
+  return 81;
 }
 
 // Matches scripts/print-counts.mts; used when the manifest sources are absent.
-const MCP_TOOLS_FALLBACK = 77;
+const MCP_TOOLS_FALLBACK = 68;
 
 function countManifestTools() {
   const manifestDir = path.resolve(__dirname, "../../packages/cli/src/tools/manifest");

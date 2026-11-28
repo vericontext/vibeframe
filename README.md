@@ -15,7 +15,7 @@ When a step fails, the agent gets JSON recovery actions it can run next.
 
 One photographer across a single arctic night: four keyframe stills from one character sheet, animated with Grok image-to-video, cut with `vibe assemble` over a generated score.
 It cost about $4.50: $2.84 billed by xAI for the four clips, an estimated $1.59 for the character sheet and stills, and $0.05 metered for the score.
-[Watch the full cut](https://github.com/vericontext/vibeframe/releases/download/v0.116.4/vibeframe-showcase-v2.mp4).
+[Watch the full cut](https://vibeframe.ai/media/vibeframe-showcase-v2.mp4).
 
 ## Know the price before anything is spent
 
