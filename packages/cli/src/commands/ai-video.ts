@@ -65,10 +65,16 @@ function failure(error: unknown, prefix: string): { success: false; error: strin
 async function settle(
   generator: VideoGenerator,
   job: VideoJob,
-  opts: { wait: boolean; output?: string; onProgress?: (state: VideoJobState) => void; recordUsage?: boolean }
+  opts: {
+    wait: boolean;
+    waitTimeoutMs?: number;
+    output?: string;
+    onProgress?: (state: VideoJobState) => void;
+    recordUsage?: boolean;
+  }
 ): Promise<{ state: VideoJobState; outputPath?: string }> {
   const state = opts.wait
-    ? await waitForVideoJob(generator, job, { timeoutMs: WAIT_TIMEOUT_MS, onProgress: opts.onProgress })
+    ? await waitForVideoJob(generator, job, { timeoutMs: opts.waitTimeoutMs ?? WAIT_TIMEOUT_MS, onProgress: opts.onProgress })
     : await generator.getVideoJob(job);
   if (opts.recordUsage && state.usage) recordUsage(state.usage);
   const outputPath =
@@ -105,6 +111,8 @@ export interface VideoGenerateOptions {
   generateAudio?: boolean;
   output?: string;
   wait?: boolean;
+  /** How long a waiting call polls before handing the job back. Default 15 minutes. */
+  waitTimeoutMs?: number;
   apiKey?: string;
   /**
    * Called as soon as the provider accepts the job, before waiting, so the
@@ -248,7 +256,13 @@ async function runVideoGenerate(options: VideoGenerateOptions): Promise<VideoGen
     }
     let settled: Awaited<ReturnType<typeof settle>>;
     try {
-      settled = await settle(generator, job, { wait: true, output: options.output, onProgress: options.onProgress, recordUsage: true });
+      settled = await settle(generator, job, {
+        wait: true,
+        waitTimeoutMs: options.waitTimeoutMs,
+        output: options.output,
+        onProgress: options.onProgress,
+        recordUsage: true,
+      });
     } catch (error) {
       // Running out of wait time is not a failure: the job may still finish.
       if (isProviderError(error) && error.kind === "timeout") {

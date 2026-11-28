@@ -100,7 +100,13 @@ import {
 import { augmentBackdropPrompt } from "./build-backdrop-prompt.js";
 import { executeVideoGenerate } from "../ai-video.js";
 import { executeMusic } from "../generate/music.js";
-import { createAndWriteJobRecord, writeJobRecord, type JobRecord } from "./status-jobs.js";
+import {
+  createAndWriteJobRecord,
+  listJobRecords,
+  refreshJobRecord,
+  writeJobRecord,
+  type JobRecord,
+} from "./status-jobs.js";
 import { contractQuality } from "./image-jobs.js";
 import { executeSceneRepair, type SceneRepairResult } from "./scene-repair.js";
 import { resolveTtsProvider, TtsKeyMissingError, type TtsProviderName } from "./tts-resolve.js";
@@ -305,6 +311,8 @@ export interface SceneBuildOptions {
   beatId?: string;
   /** Hard USD cap checked before provider spend. */
   maxCostUsd?: number;
+  /** How long each video job is waited on before the build reports it pending. Default 15 minutes. */
+  videoWaitMs?: number;
   /** Compose-scenes cache override (tests). */
   cacheDir?: string;
   /** Progress callback. */
@@ -737,6 +745,7 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           skipKeyframe,
           skipMusic: opts.skipMusic ?? false,
           force: opts.force ?? false,
+          videoWaitMs: opts.videoWaitMs,
           onProgress,
           characterPaths,
         })
@@ -1244,6 +1253,7 @@ interface BeatDispatchContext {
   skipKeyframe: boolean;
   skipMusic: boolean;
   force: boolean;
+  videoWaitMs?: number;
   onProgress: (e: SceneBuildProgressEvent) => void;
   /** name → relative path of generated/supplied character reference images. */
   characterPaths?: Map<string, string>;
@@ -2330,6 +2340,28 @@ async function dispatchVideo(
     };
   }
 
+  // A job this beat already submitted for the same clip may still be running:
+  // a build whose wait ran out, or one that stopped. Poll it instead of paying
+  // for the clip again. Only a job that ended without a clip is submitted anew.
+  const earlier = ctx.force ? undefined : await runningVideoJob(ctx.projectDir, beat.id, cache.key);
+  if (earlier) {
+    const { job: polled } = await refreshJobRecord(earlier);
+    const where = { path: rel, provider: polled.provider, cachePath: cache.path, cacheKey: cache.key, metadataPath };
+    if (polled.status === "completed" && existsSync(abs)) {
+      ctx.onProgress({ type: "video-generated", beatId: beat.id, path: rel, provider: polled.provider });
+      return { status: "generated", ...where, freshness: "fresh" };
+    }
+    if (polled.status === "completed") {
+      const error = `Job ${polled.id} finished but its clip was not saved; run \`vibe status job ${polled.id}\` to download it.`;
+      ctx.onProgress({ type: "video-failed", beatId: beat.id, error });
+      return { status: "failed", error };
+    }
+    if (polled.status === "running" || polled.status === "queued") {
+      ctx.onProgress({ type: "video-pending", beatId: beat.id, jobId: polled.id, provider: polled.provider });
+      return { status: "pending", ...where, job: polled };
+    }
+  }
+
   // Keyframe → image-to-video: the still is produced up front by
   // dispatchKeyframe. It must be ready to animate; if it was skipped
   // (--skip-keyframe) or failed, we can't run image-to-video for this beat.
@@ -2388,6 +2420,7 @@ async function dispatchVideo(
       ratio: "16:9",
       output: abs,
       wait: true,
+      waitTimeoutMs: ctx.videoWaitMs,
       onSubmitted: (submitted) => recordJob(provider, submitted),
       // Keyframe mode → single init frame (image-to-video); otherwise character
       // reference-to-video.
@@ -2493,6 +2526,21 @@ async function dispatchVideo(
     cacheKey: cache.key,
     metadataPath,
   };
+}
+
+/** This beat's latest video job for the same clip (cache key) that has not finished. */
+async function runningVideoJob(
+  projectDir: string,
+  beatId: string,
+  cacheKey: string
+): Promise<JobRecord | undefined> {
+  return (await listJobRecords(projectDir)).find(
+    (job) =>
+      job.jobType === "generate-video" &&
+      job.beatId === beatId &&
+      job.cacheKey === cacheKey &&
+      (job.status === "running" || job.status === "queued")
+  );
 }
 
 async function dispatchMusic(beat: Beat, ctx: BeatDispatchContext): Promise<PrimitiveOutcome> {
