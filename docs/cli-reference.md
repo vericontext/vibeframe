@@ -1687,7 +1687,7 @@ Cost tier: _not tagged_
 
 - `project` _(string)_ - Project to read (default: the one around the current directory)
 - `beat` _(string)_ - Beats to work on: ids separated by commas, or a range first..last in storyboard order (e.g. hook,b3..b5)
-- `output` _(string)_ - Sheet image (default .vibeframe/sheets/takes.png; later pages add -2, -3)
+- `output` _(string)_ - Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)
 
 #### `vibe take show`
 

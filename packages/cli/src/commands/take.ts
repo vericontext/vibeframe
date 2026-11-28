@@ -280,7 +280,7 @@ takeCommand
   .description("Contact sheet of a project's video takes: three frames a take, the one in each slot marked, to choose what to promote")
   .option("--project <dir>", "Project to read (default: the one around the current directory)")
   .option("--beat <ids>", BEAT_SELECTION_HELP)
-  .option("-o, --output <path>", "Sheet image (default .vibeframe/sheets/takes.png; later pages add -2, -3)")
+  .option("-o, --output <path>", "Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)")
   .action(async (options) => {
     const startedAt = Date.now();
     try {

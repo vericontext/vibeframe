@@ -161,7 +161,7 @@ export const takeSheetTool = defineTool({
   schema: z.object({
     projectDir: z.string().optional().describe("Project to read. Defaults to the project around the workspace."),
     beat: z.string().optional().describe(`${BEAT_SELECTION_HELP}.`),
-    output: z.string().optional().describe("Sheet image path, relative to the project. Default .vibeframe/sheets/takes.png; later pages add -2, -3."),
+    output: z.string().optional().describe("Sheet image: a .png path inside the project. Default .vibeframe/sheets/takes.png; later pages add -2, -3."),
   }),
   async execute(args, ctx) {
     const result = await executeTakeSheet({ ...args, cwd: ctx.workingDirectory });

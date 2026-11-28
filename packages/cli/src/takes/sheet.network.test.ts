@@ -133,6 +133,10 @@ describe.skipIf(!hasFfmpeg)("take sheet", () => {
 
   it("refuses an unknown beat and reports no takes as an empty sheet", async () => {
     expect((await executeTakeSheet({ cwd: projectDir, beat: "nope" })).success).toBe(false);
+    // The sheet is written only as a .png inside the project.
+    for (const output of ["../outside.png", "/tmp/elsewhere.png", "picks/sheet.jpg", "."]) {
+      expect((await executeTakeSheet({ cwd: projectDir, output })).success, output).toBe(false);
+    }
     expect(await executeTakeSheet({ cwd: projectDir })).toMatchObject({ success: true, pages: [], takes: 0 });
   });
 

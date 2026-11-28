@@ -3889,7 +3889,7 @@ exports[`CLI --describe schemas (drift detection) > vibe take sheet --describe 1
         "type": "string",
       },
       "output": {
-        "description": "Sheet image (default .vibeframe/sheets/takes.png; later pages add -2, -3)",
+        "description": "Sheet image, a .png inside the project (default .vibeframe/sheets/takes.png; later pages add -2, -3)",
         "type": "string",
       },
       "project": {

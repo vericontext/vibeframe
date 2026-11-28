@@ -19,7 +19,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { execSafe } from "../utils/exec-safe.js";
 import { executorFailure, usageError, type ExecutorFailure } from "../commands/output.js";
@@ -37,7 +37,7 @@ export interface TakeSheetOptions {
   projectDir?: string;
   /** Beats to show: ids and first..last ranges (see `selectBeats`). Default every beat. */
   beat?: string;
-  /** The sheet image. Later pages get `-2`, `-3`, ... before the extension. Default `.vibeframe/sheets/takes.png`. */
+  /** The sheet image, a .png inside the project. Later pages get `-2`, `-3`, ... before the extension. Default `.vibeframe/sheets/takes.png`. */
   output?: string;
 }
 
@@ -96,6 +96,13 @@ export async function executeTakeSheet(options: TakeSheetOptions): Promise<TakeS
     .sort((a, b) => order.get(a.origin.beatId!)! - order.get(b.origin.beatId!)! || a.createdAt.localeCompare(b.createdAt));
   const slots = projectSlots(projectDir);
   const output = resolve(projectDir, options.output ?? join(".vibeframe", "sheets", "takes.png"));
+  // The sheet is a project file: never write (with ffmpeg -y) outside the project or to anything but a PNG.
+  const inside = relative(projectDir, output);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside) || extname(output).toLowerCase() !== ".png") {
+    return executorFailure(
+      usageError(`Invalid sheet output "${options.output}": use a .png path inside the project.`, "For example: -o .vibeframe/sheets/b3.png")
+    );
+  }
   const cell = { width: FRAME_W + 2 * BORDER, height: FRAME_H + 2 * BORDER };
   if (takes.length === 0) return { success: true, projectDir, pages: [], cell, takes: 0 };
 
@@ -137,7 +144,7 @@ export async function executeTakeSheet(options: TakeSheetOptions): Promise<TakeS
           ...(source ? {} : { missing: true }),
         });
       }
-      const path = pages.length === 0 ? output : output.replace(/(\.[^./]+)?$/, (ext) => `-${pages.length + 1}${ext || ".png"}`);
+      const path = pages.length === 0 ? output : output.replace(/\.png$/i, `-${pages.length + 1}.png`);
       await mkdir(dirname(path), { recursive: true });
       await execSafe("ffmpeg", [
         "-v", "error", "-y",
