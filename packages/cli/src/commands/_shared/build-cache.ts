@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export type BuildAssetKind =
   | "narration"
@@ -133,23 +135,71 @@ export function videoCacheDescriptor(opts: {
   /** Character reference image paths — changing them must invalidate the clip. */
   characters?: string[];
   /**
-   * Keyframe still path for image-to-video mode — changing the keyframe must
+   * Keyframe prompt for image-to-video mode — changing the keyframe must
    * invalidate the clip. Omitted for text/reference-to-video clips.
    */
   keyframe?: string;
+  /**
+   * The keyframe still's content hash: a different still with the same
+   * prompt (a promoted take, a regenerated image) is a different clip.
+   */
+  keyframeSha256?: string;
+  /** The clip's aspect ratio. Default 16:9. */
+  ratio?: VideoAspectRatio;
 }): CacheAssetDescriptor {
   return cacheAssetDescriptor("video", {
     beatId: opts.beatId,
     cue: opts.cue,
     provider: opts.provider,
     duration: normalizeVideoDuration(opts.duration),
-    ratio: "16:9",
+    ratio: opts.ratio ?? "16:9",
     // Omit when empty so existing (character-less) clips keep their cache key.
     characters: opts.characters && opts.characters.length > 0 ? opts.characters : undefined,
     // Omit when absent so existing (non-keyframe) clips keep their cache key.
     keyframe: opts.keyframe || undefined,
+    keyframeSha256: opts.keyframeSha256,
     ext: "mp4",
   });
+}
+
+/**
+ * A keyframe clip's cache key, and the key a build wrote before clips were
+ * tied to their keyframe's bytes (prompt only). A slot whose metadata has
+ * that older key is kept: it was made from whatever still was there then.
+ */
+export function videoCacheKeys(
+  opts: Parameters<typeof videoCacheDescriptor>[0]
+): { descriptor: CacheAssetDescriptor; legacyKey?: string } {
+  const descriptor = videoCacheDescriptor(opts);
+  if (!opts.keyframeSha256) return { descriptor };
+  return { descriptor, legacyKey: videoCacheDescriptor({ ...opts, keyframeSha256: undefined }).key };
+}
+
+/** The ratios every build video provider accepts. */
+export type VideoAspectRatio = "16:9" | "9:16" | "1:1";
+
+/**
+ * The clip ratio for a project aspect. 4:5 has no provider-wide ratio, so it
+ * is generated 9:16 (the portrait ratio every provider takes) and cropped.
+ */
+export function videoAspectRatio(aspect: string | undefined): VideoAspectRatio {
+  if (aspect === "9:16" || aspect === "4:5") return "9:16";
+  if (aspect === "1:1") return "1:1";
+  return "16:9";
+}
+
+/** The still size that matches a project aspect. */
+export function defaultImageSize(aspect: string | undefined): "1024x1024" | "1536x1024" | "1024x1536" {
+  if (aspect === "9:16" || aspect === "4:5") return "1024x1536";
+  if (aspect === "1:1") return "1024x1024";
+  return "1536x1024";
+}
+
+/** The content hash of a beat's keyframe still, when it is on disk. */
+export function keyframeSha256(projectDir: string, beatId: string): string | undefined {
+  const path = join(projectDir, `assets/keyframe-${beatId}.png`);
+  if (!existsSync(path)) return undefined;
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 export function musicCacheDescriptor(opts: {

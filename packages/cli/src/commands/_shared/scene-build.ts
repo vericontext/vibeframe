@@ -84,8 +84,12 @@ import {
   musicCacheDescriptor,
   narrationCacheDescriptor,
   normalizeMusicDuration,
+  defaultImageSize,
+  keyframeSha256,
   normalizeVideoDuration,
-  videoCacheDescriptor,
+  videoAspectRatio,
+  videoCacheKeys,
+  type VideoAspectRatio,
 } from "./build-cache.js";
 import {
   assetMetadataPath,
@@ -701,6 +705,12 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
   let beatOutcomes: BeatBuildOutcome[] = collectExistingBeatOutcomes(parsed.beats, projectDir);
   let pendingJobs: JobRecord[] = [];
   const budget = new BuildBudget(costCap?.usd);
+  // Stills and clips follow the project: flags first, then vibe.config.json,
+  // then what the project's aspect implies.
+  const projectSettings = buildPlan.config.config;
+  const imageSize = opts.imageSize ?? projectSettings.build.imageSize ?? defaultImageSize(projectSettings.aspect);
+  const imageQuality = opts.imageQuality ?? projectSettings.build.imageQuality ?? "hd";
+  const videoRatio = videoAspectRatio(projectSettings.aspect);
   if (shouldRunStage(selectedStage, "assets")) {
     onProgress({ type: "phase-start", phase: "primitives" });
     const assetsStartedAt = new Date();
@@ -728,8 +738,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           {
             projectDir,
             imageProvider,
-            imageSize: opts.imageSize ?? "1536x1024",
-            imageQuality: opts.imageQuality ?? "hd",
+            imageSize,
+            imageQuality,
             imageModel: opts.imageModel,
             force: opts.force ?? false,
             budget,
@@ -752,8 +762,9 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
           imageProvider,
           videoProvider,
           musicProvider,
-          imageQuality: opts.imageQuality ?? "hd",
-          imageSize: opts.imageSize ?? "1536x1024",
+          imageQuality,
+          imageSize,
+          videoRatio,
           imageModel: opts.imageModel,
           skipNarration: opts.skipNarration ?? false,
           skipBackdrop,
@@ -1299,6 +1310,8 @@ interface BeatDispatchContext {
   skipKeyframe: boolean;
   skipMusic: boolean;
   force: boolean;
+  /** The clip ratio the project's aspect calls for. */
+  videoRatio: VideoAspectRatio;
   videoWaitMs?: number;
   /** The build's spend ceiling; every paid call reserves its estimate here. */
   budget: BuildBudget;
@@ -2353,16 +2366,20 @@ async function dispatchVideo(
 
   const rel = `assets/video-${beat.id}.mp4`;
   const abs = join(ctx.projectDir, rel);
-  const cache = videoCacheDescriptor({
+  // Keyframe mode keys the clip to the keyframe (its prompt and its bytes,
+  // already on disk: the keyframe is dispatched first); refs feed the
+  // keyframe, not the clip directly.
+  const { descriptor: cache, legacyKey } = videoCacheKeys({
     beatId: beat.id,
     cue: prompt,
     provider: requestedProvider,
     duration: normalizeVideoDuration(beat.duration),
-    // Keyframe mode keys the clip to the keyframe prompt; refs feed the keyframe,
-    // not the clip directly.
     characters: keyframeCue ? undefined : characterRefsRel,
     keyframe: keyframeCue,
+    keyframeSha256: keyframeCue ? keyframeSha256(ctx.projectDir, beat.id) : undefined,
+    ratio: ctx.videoRatio,
   });
+  const videoOptions = { duration: normalizeVideoDuration(beat.duration), ratio: ctx.videoRatio };
   const metadataPath = assetMetadataPath("video", beat.id);
   if (existsSync(abs) && !ctx.force) {
     const metadata = readAssetMetadata(ctx.projectDir, "video", beat.id);
@@ -2374,8 +2391,9 @@ async function dispatchVideo(
         beatId: beat.id,
         cue: prompt,
         provider: requestedProvider,
-        options: { duration: normalizeVideoDuration(beat.duration), ratio: "16:9" },
+        options: videoOptions,
         cacheKey: cache.key,
+        legacyCacheKey: legacyKey,
       })
     ) {
       ctx.onProgress({ type: "video-cached", beatId: beat.id, path: rel });
@@ -2400,7 +2418,7 @@ async function dispatchVideo(
       beatId: beat.id,
       cue: prompt,
       provider: requestedProvider,
-      options: { duration: normalizeVideoDuration(beat.duration), ratio: "16:9" },
+      options: videoOptions,
       cacheKey: cache.key,
       canonicalPath: rel,
       cachePath: cache.path,
@@ -2477,7 +2495,7 @@ async function dispatchVideo(
       cachePath: cacheAbs,
       assetKind: "video",
       assetCue: prompt,
-      assetOptions: { duration: normalizeVideoDuration(beat.duration), ratio: "16:9" },
+      assetOptions: videoOptions,
       cacheKey: cache.key,
       canonicalPath: rel,
       metadataPath,
@@ -2494,7 +2512,7 @@ async function dispatchVideo(
       prompt,
       provider,
       duration: normalizeVideoDuration(beat.duration),
-      ratio: "16:9",
+      ratio: ctx.videoRatio,
       output: abs,
       wait: true,
       waitTimeoutMs: ctx.videoWaitMs,
@@ -2583,7 +2601,7 @@ async function dispatchVideo(
       beatId: beat.id,
       cue: prompt,
       provider: result.provider ?? activeProvider,
-      options: { duration: normalizeVideoDuration(beat.duration), ratio: "16:9" },
+      options: videoOptions,
       cacheKey: cache.key,
       canonicalPath: rel,
       cachePath: cache.path,

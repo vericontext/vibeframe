@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import type { SceneAspect, SceneKind, VibeProjectConfig as LegacyVibeProjectConfig } from "./scene-project.js";
+import { defaultImageSize } from "./build-cache.js";
 import type { BuildVideoProvider } from "./build-video-providers.js";
 
 export const VIBE_CONFIG_FILENAME = "vibe.config.json";
@@ -88,7 +89,7 @@ export function defaultProjectConfig(opts: {
       stage: "all",
       maxCostUsd: null,
       imageQuality: "hd",
-      imageSize: "1536x1024",
+      imageSize: defaultImageSize(opts.aspect),
     },
     composition: {
       engine: "hyperframes",

@@ -40,6 +40,15 @@ While it runs, each paid call first reserves its estimate, and the reservation i
 The build stops submitting when the next call would take that total past the cap, and reports `COST_CAP_EXCEEDED` with the calls it did not make.
 Calls already in flight together can each bill more than their estimate; the cap stops the next submission, it cannot recall those.
 
+## Aspect And Clip Freshness
+
+A build makes clips and stills at the project's aspect (`vibe init --ratio`, `aspect` in `vibe.config.json`).
+Clips are 16:9, 9:16, or 1:1; a 4:5 project gets 9:16 clips, cropped in the composition.
+Stills use `build.imageSize`, which a new project sets to match its aspect; `--image-size` overrides it.
+
+A clip animated from a keyframe is tied to that keyframe's bytes as well as its prompt.
+Putting a different still in the keyframe slot (`vibe take promote`, or a keyframe made again) makes the clip again, and putting back a still a clip was made from restores that clip from the cache for free.
+
 ## Host Agent Loop
 
 Use your host's agent loop (Claude Code, Codex, Cursor, or another coding-agent
