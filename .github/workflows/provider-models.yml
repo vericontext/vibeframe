@@ -20,7 +20,10 @@ permissions:
   contents: read
   issues: write
 
+# onnxruntime-node downloads optional CUDA binaries on Linux x64 during
+# postinstall; we use only its bundled CPU binaries.
 env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
   TITLE: "Provider model check: a model in use is no longer served"
 
 jobs:
