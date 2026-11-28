@@ -21,6 +21,7 @@ import {
 } from "./_shared/build-plan.js";
 import { parseStoryboard } from "./_shared/storyboard-parse.js";
 import { costCapRetries, resolveCostCap } from "./_shared/build-budget.js";
+import { resolveVideoTier } from "./_shared/build-video-settings.js";
 import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import {
   costCapError,
@@ -373,6 +374,9 @@ type BuildDryRunParams = {
   musicProvider: unknown;
   imageQuality: unknown;
   imageSize: unknown;
+  videoTier?: unknown;
+  videoModel?: unknown;
+  videoResolution?: unknown;
   force: boolean;
 };
 
@@ -391,18 +395,32 @@ function printBuildDryRun(
   if (params.maxCostUsd !== undefined)
     console.log(`  Max cost:      ${chalk.bold(`$${String(params.maxCostUsd)}`)}`);
   console.log(`  Composer:      ${chalk.bold(String(params.composer ?? "auto"))}`);
-  console.log(
-    `  TTS:           ${chalk.bold(String(params.ttsProvider ?? "auto"))}${params.skipNarration ? chalk.dim(" (skipped)") : ""}`
+  // With a plan, name what it will actually make with each provider; without one, what was asked.
+  const makes = (kinds: Array<"narration" | "backdrop" | "keyframe" | "video" | "music">) =>
+    plan?.beats.filter((beat) => kinds.some((kind) => beat.assets[kind]?.willGenerate)).length;
+  const resolved = (kind: string) => plan?.providerResolution.find((r) => r.kind === kind)?.resolved;
+  const line = (label: string, asked: string, kinds: Parameters<typeof makes>[0], skipped: boolean, detail = "") => {
+    const count = makes(kinds);
+    const value =
+      skipped ? chalk.dim("skipped")
+      : count === 0 ? chalk.dim("nothing to make")
+      : `${chalk.bold(asked)}${detail ? ` ${chalk.dim(detail)}` : ""}${count !== undefined ? chalk.dim(` (${count} beat${count === 1 ? "" : "s"})`) : ""}`;
+    console.log(`  ${`${label}:`.padEnd(15)}${value}`);
+  };
+  line("TTS", String(resolved("narration") ?? params.ttsProvider ?? "auto"), ["narration"], params.skipNarration);
+  line(
+    "Image",
+    String(resolved("backdrop") ?? params.imageProvider ?? "openai"),
+    ["backdrop", "keyframe"],
+    params.skipBackdrop && params.skipKeyframe,
+    `${params.imageQuality ?? plan?.config.config.build.imageQuality ?? "hd"} ${params.imageSize ?? plan?.config.config.build.imageSize ?? ""}`.trim()
   );
-  console.log(
-    `  Image:         ${chalk.bold(String(params.imageProvider ?? "openai"))} ${chalk.dim(`${params.imageQuality} ${params.imageSize}`)}${params.skipBackdrop ? chalk.dim(" (skipped)") : ""}`
-  );
-  console.log(
-    `  Video:         ${chalk.bold(String(params.videoProvider ?? "auto"))}${params.skipVideo ? chalk.dim(" (skipped)") : ""}`
-  );
-  console.log(
-    `  Music:         ${chalk.bold(String(params.musicProvider ?? "auto"))}${params.skipMusic ? chalk.dim(" (skipped)") : ""}`
-  );
+  const tier = plan ? resolveVideoTier(params.videoTier as string | undefined, plan.config.config.build.video) : undefined;
+  const tierDetail = tier?.tier
+    ? [[tier.settings?.model, tier.settings?.resolution].filter(Boolean).join(" "), `${tier.tier} tier`].filter(Boolean).join(", ")
+    : [params.videoModel, params.videoResolution].filter(Boolean).join(" ");
+  line("Video", String(resolved("video") ?? params.videoProvider ?? "auto"), ["video"], params.skipVideo, tierDetail);
+  line("Music", String(resolved("music") ?? params.musicProvider ?? "auto"), ["music"], params.skipMusic);
   console.log(`  Render:        ${chalk.bold(params.skipRender ? "skip" : "yes")}`);
   console.log(`  Regenerate:    ${chalk.bold(params.force ? "yes" : "cache when possible")}`);
 
