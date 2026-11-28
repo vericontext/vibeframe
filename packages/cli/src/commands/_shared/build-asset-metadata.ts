@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import type { ClipCheck } from "./clip-check.js";
 import type { BuildAssetKind } from "./build-cache.js";
 
 export type AssetFreshness = "fresh" | "stale" | "unknown" | "referenced";
@@ -24,6 +25,11 @@ export interface BuildAssetMetadata {
    * this text; editing the cue or `--force` regenerates the slot.
    */
   promotedCue?: string;
+  /**
+   * The build's check of the file in the slot (video clips). Any rewrite of
+   * the metadata drops it, so it always describes the current file.
+   */
+  check?: ClipCheck;
   updatedAt: string;
 }
 
@@ -144,4 +150,17 @@ export async function writeAssetMetadata(opts: {
   };
   await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, JSON.stringify(metadata, null, 2) + "\n", "utf-8");
+}
+
+/** Record the build's check of the file in a slot, keeping the rest of its metadata. */
+export async function recordAssetCheck(
+  projectDir: string,
+  kind: BuildAssetKind,
+  beatId: string,
+  check: ClipCheck
+): Promise<void> {
+  const metadata = readAssetMetadata(projectDir, kind, beatId);
+  if (!metadata) return;
+  const abs = join(projectDir, assetMetadataPath(kind, beatId));
+  await writeFile(abs, JSON.stringify({ ...metadata, check }, null, 2) + "\n", "utf-8");
 }

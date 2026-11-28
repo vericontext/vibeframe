@@ -4,9 +4,17 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { executeReview, type ReviewResult } from "../ai-review.js";
 import type { VideoReviewFeedback } from "../ai-edit.js";
-import { commandExists, execSafe } from "../../utils/exec-safe.js";
+import { commandExists } from "../../utils/exec-safe.js";
 import { withReviewTakes } from "../../takes/review-links.js";
 import { readProjectConfig } from "./project-config.js";
+import {
+  BLACK_FRAME_MIN_DURATION_SEC,
+  detectBlackFrames,
+  detectLongSilences,
+  detectStaticFrames,
+  ffprobe,
+  type TimeRange,
+} from "./media-detect.js";
 import { parseStoryboard } from "./storyboard-parse.js";
 import {
   buildReviewReport,
@@ -25,11 +33,12 @@ import {
   type ReviewStatus,
 } from "./review-report.js";
 
-export interface TimeRange {
-  start: number;
-  end: number;
-  duration: number;
-}
+export {
+  parseBlackdetectOutput,
+  parseFreezedetectOutput,
+  parseSilencedetectOutput,
+  type TimeRange,
+} from "./media-detect.js";
 
 export interface BeatTiming {
   id: string;
@@ -117,26 +126,9 @@ export interface RenderInspectResult {
   reportPath?: string;
 }
 
-interface FfprobeStream {
-  codec_type?: string;
-  width?: number;
-  height?: number;
-}
-
-interface FfprobeInfo {
-  streams?: FfprobeStream[];
-  format?: {
-    duration?: string;
-    size?: string;
-  };
-}
-
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
 const DEFAULT_AI_MODEL: RenderInspectModel = "flash";
-const BLACK_FRAME_MIN_DURATION_SEC = 1;
-const STATIC_FRAME_MIN_DURATION_SEC = 2;
 const STATIC_FRAME_ERROR_MIN_DURATION_SEC = 3;
-const LONG_SILENCE_MIN_DURATION_SEC = 2;
 const DURATION_DRIFT_MIN_SEC = 1.25;
 const DURATION_DRIFT_RATIO = 0.08;
 const AI_CATEGORY_LABELS = {
@@ -146,83 +138,6 @@ const AI_CATEGORY_LABELS = {
   audioVisualSync: "Audio-visual sync",
   composition: "Composition",
 } as const;
-
-export function parseBlackdetectOutput(output: string): TimeRange[] {
-  const ranges: TimeRange[] = [];
-  const regex =
-    /black_start:(-?\d+(?:\.\d+)?)\s+black_end:(-?\d+(?:\.\d+)?)\s+black_duration:(-?\d+(?:\.\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(output)) !== null) {
-    ranges.push({
-      start: Number.parseFloat(match[1]),
-      end: Number.parseFloat(match[2]),
-      duration: Number.parseFloat(match[3]),
-    });
-  }
-  return ranges;
-}
-
-export function parseSilencedetectOutput(output: string): TimeRange[] {
-  const starts: number[] = [];
-  const ranges: TimeRange[] = [];
-  const startRegex = /silence_start:\s*(-?\d+(?:\.\d+)?)/g;
-  const endRegex = /silence_end:\s*(-?\d+(?:\.\d+)?)\s+\|\s+silence_duration:\s*(-?\d+(?:\.\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = startRegex.exec(output)) !== null) {
-    starts.push(Number.parseFloat(match[1]));
-  }
-  let index = 0;
-  while ((match = endRegex.exec(output)) !== null) {
-    if (index >= starts.length) continue;
-    ranges.push({
-      start: starts[index],
-      end: Number.parseFloat(match[1]),
-      duration: Number.parseFloat(match[2]),
-    });
-    index++;
-  }
-  return ranges;
-}
-
-/**
- * Freeze ranges from ffmpeg freezedetect output. A freeze still running at the
- * last frame is logged with a start and no end, so it is closed at
- * `videoDurationSec` when that is known.
- */
-export function parseFreezedetectOutput(output: string, videoDurationSec?: number): TimeRange[] {
-  const ranges: TimeRange[] = [];
-  let start: number | undefined;
-  let duration: number | undefined;
-  const regex = /lavfi\.freezedetect\.freeze_(start|duration|end):\s*(-?\d+(?:\.\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(output)) !== null) {
-    const key = match[1];
-    const value = Number.parseFloat(match[2]);
-    if (key === "start") {
-      start = value;
-      duration = undefined;
-      continue;
-    }
-    if (key === "duration") {
-      duration = value;
-      continue;
-    }
-    if (key === "end" && start !== undefined) {
-      const end = value;
-      ranges.push({
-        start,
-        end,
-        duration: duration ?? Number((end - start).toFixed(3)),
-      });
-      start = undefined;
-      duration = undefined;
-    }
-  }
-  if (start !== undefined && videoDurationSec !== undefined && videoDurationSec > start) {
-    ranges.push({ start, end: videoDurationSec, duration: Number((videoDurationSec - start).toFixed(3)) });
-  }
-  return ranges;
-}
 
 export function staticFrameIssueForRange(
   range: TimeRange,
@@ -1155,59 +1070,6 @@ function durationDriftRange(durationSec: number, expectedDurationSec: number): T
     end: Number(end.toFixed(3)),
     duration: Number((end - start).toFixed(3)),
   };
-}
-
-async function ffprobe(videoPath: string): Promise<FfprobeInfo> {
-  const { stdout } = await execSafe("ffprobe", [
-    "-v",
-    "error",
-    "-print_format",
-    "json",
-    "-show_format",
-    "-show_streams",
-    videoPath,
-  ]);
-  return JSON.parse(stdout) as FfprobeInfo;
-}
-
-async function detectBlackFrames(videoPath: string): Promise<TimeRange[]> {
-  const output = await ffmpegNull(videoPath, [
-    "-vf",
-    `blackdetect=d=${BLACK_FRAME_MIN_DURATION_SEC}:pic_th=0.98`,
-    "-an",
-  ]);
-  return parseBlackdetectOutput(output);
-}
-
-async function detectLongSilences(videoPath: string): Promise<TimeRange[]> {
-  const output = await ffmpegNull(videoPath, [
-    "-af",
-    `silencedetect=noise=-35dB:d=${LONG_SILENCE_MIN_DURATION_SEC}`,
-  ]);
-  return parseSilencedetectOutput(output);
-}
-
-async function detectStaticFrames(videoPath: string, videoDurationSec?: number): Promise<TimeRange[]> {
-  const output = await ffmpegNull(videoPath, [
-    "-vf",
-    `freezedetect=n=-60dB:d=${STATIC_FRAME_MIN_DURATION_SEC}`,
-    "-an",
-  ]);
-  return parseFreezedetectOutput(output, videoDurationSec);
-}
-
-async function ffmpegNull(input: string, filterArgs: string[]): Promise<string> {
-  const { stdout, stderr } = await execSafe(
-    "ffmpeg",
-    ["-hide_banner", "-i", input, ...filterArgs, "-f", "null", "-"],
-    { maxBuffer: 50 * 1024 * 1024 }
-  ).catch((err: NodeJS.ErrnoException & { stdout?: string; stderr?: string }) => {
-    if (err.stdout !== undefined || err.stderr !== undefined) {
-      return { stdout: err.stdout || "", stderr: err.stderr || "" };
-    }
-    throw err;
-  });
-  return stdout + stderr;
 }
 
 function parseOptionalNumber(value: unknown): number | undefined {

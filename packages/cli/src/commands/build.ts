@@ -630,6 +630,10 @@ function printBuildResult(
     if (beat.backdropError) console.log(chalk.red(`    ! backdrop: ${beat.backdropError}`));
     if (beat.videoError) console.log(chalk.red(`    ! video: ${beat.videoError}`));
     if (beat.musicError) console.log(chalk.red(`    ! music: ${beat.musicError}`));
+    for (const issue of beat.videoCheck?.issues ?? []) {
+      const paint = issue.severity === "error" ? chalk.red : chalk.yellow;
+      console.log(paint(`    ! clip: ${issue.message}`));
+    }
     if (beat.videoJobId)
       console.log(chalk.dim(`    video job: vibe status job ${beat.videoJobId} --json`));
     if (beat.musicJobId)
@@ -638,6 +642,11 @@ function printBuildResult(
   console.log();
   console.log(chalk.bold.cyan("Next"));
   console.log(chalk.dim("-".repeat(60)));
+  for (const action of result.nextActions ?? []) {
+    const how = action.command ?? action.agentPrompt ?? "";
+    const ask = action.requiresConfirmation ? chalk.dim(" (paid; confirm first)") : "";
+    console.log(`  ${action.label}${ask}: ${how}`);
+  }
   if (result.outputPath) {
     console.log(`  Watch: ${result.outputPath}`);
   } else if (result.phase === "pending-jobs") {

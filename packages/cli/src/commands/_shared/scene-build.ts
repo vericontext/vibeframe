@@ -57,6 +57,8 @@ import {
 } from "./storyboard-parse.js";
 import { loadStoryboardMarkdown } from "./storyboard-source.js";
 import { selectBeats } from "./beat-selection.js";
+import type { ReviewAction } from "./review-report.js";
+import { checkClip, type ClipCheck } from "./clip-check.js";
 import { chooseBeatVideo, resolveVideoTier, type VideoTierSettings } from "./build-video-settings.js";
 import { videoModelFlagsFor } from "../../utils/model-lifecycle.js";
 import { scaffoldSceneProject } from "./scene-project.js";
@@ -98,6 +100,7 @@ import {
   assetMetadataPath,
   isFreshCanonicalAsset,
   isPromotedSlot,
+  recordAssetCheck,
   readAssetMetadata,
   slotCue,
   writeAssetMetadata,
@@ -224,6 +227,8 @@ export interface BeatBuildOutcome {
   videoError?: string;
   videoPrompt?: string;
   videoProvider?: string;
+  /** The build's check of the clip in the slot; see `clip-check.ts`. */
+  videoCheck?: ClipCheck;
   videoCachePath?: string;
   videoCacheKey?: string;
   videoMetadataPath?: string;
@@ -449,6 +454,8 @@ export interface SceneBuildResult {
   reportPath?: string;
   /** Wall-clock total. */
   totalLatencyMs: number;
+  /** What to do about what the build found (e.g. a clip that is mostly black). */
+  nextActions?: ReviewAction[];
 }
 
 // ── Driver ───────────────────────────────────────────────────────────────
@@ -539,9 +546,16 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
   warnings.push(...buildPlan.warnings);
   retryWith.push(...buildPlan.retryWith);
   const finishBuildResult = async (result: SceneBuildResult) => {
+    const clips = clipFindings(result.beats ?? [], projectDir);
     const withResolution: SceneBuildResult = {
       providerResolution: buildPlan.providerResolution,
       ...result,
+      ...(clips.actions.length > 0
+        ? {
+            warnings: unique([...(result.warnings ?? []), ...clips.warnings]),
+            nextActions: [...(result.nextActions ?? []), ...clips.actions],
+          }
+        : {}),
     };
     // A --beat run must not shrink build-report.json to that one beat: the
     // report is the host loop's state, and the success path preserves the
@@ -1425,10 +1439,27 @@ async function buildAllBeatPrimitives(
   const videosRun = mapWithConcurrency(beats, videoConcurrency, async (beat) => {
     const ctx = ctxFor(beat);
     const keyframe = await keyframes.get(beat.id)!.promise;
-    return ctx.skipVideo ? skipped("video", beat.id, "--skip-video", ctx) : dispatchVideo(beat, ctx, keyframe);
+    if (ctx.skipVideo) return skipped("video", beat.id, "--skip-video", ctx);
+    return checkedVideo(beat, ctx, await dispatchVideo(beat, ctx, keyframe));
   });
   const [stills, videos] = await Promise.all([stillsRun, videosRun]);
   return Promise.all(beats.map((beat, i) => beatPrimitiveResult(beat, ctxFor(beat), stills[i], videos[i])));
+}
+
+/**
+ * The clip in a beat's slot, with the build's check of it: the one recorded
+ * for this file, else a new check (a clip just made, collected from a job,
+ * or promoted), which is recorded for the next build.
+ */
+async function checkedVideo(beat: Beat, ctx: BeatDispatchContext, video: PrimitiveOutcome): Promise<PrimitiveOutcome> {
+  if ((video.status !== "generated" && video.status !== "cached") || !video.path) return video;
+  const abs = join(ctx.projectDir, video.path);
+  if (!existsSync(abs)) return video;
+  const metadata = readAssetMetadata(ctx.projectDir, "video", beat.id);
+  if (metadata?.check) return { ...video, check: metadata.check };
+  const check = await checkClip(abs, { expectedDurationSec: normalizeVideoDuration(beat.duration) });
+  await recordAssetCheck(ctx.projectDir, "video", beat.id, check);
+  return { ...video, check };
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: Error) => void } {
@@ -1502,6 +1533,7 @@ async function beatPrimitiveResult(
       videoMetadataPath: video.metadataPath,
       videoFreshness: video.freshness,
       videoSourcePath: video.sourcePath,
+      ...(video.check ? { videoCheck: video.check } : {}),
       keyframeStatus: keyframe.status,
       keyframePath: keyframe.path,
       musicStatus: music.status,
@@ -1533,6 +1565,8 @@ interface PrimitiveOutcome {
   metadataPath?: string;
   freshness?: AssetFreshness;
   sourcePath?: string;
+  /** The build's check of the clip in the slot. */
+  check?: ClipCheck;
 }
 
 /**
@@ -3569,3 +3603,50 @@ function rootSyncBeatsFromOutcomes(
   });
 }
 
+/**
+ * Warnings and next actions for clips the build's check flagged. Looking at
+ * a beat's takes is free; making the clip again is a paid build, so it asks
+ * first.
+ */
+function clipFindings(beats: BeatBuildOutcome[], projectDir: string): { warnings: string[]; actions: ReviewAction[] } {
+  const warnings: string[] = [];
+  const actions: ReviewAction[] = [];
+  for (const beat of beats) {
+    const issues = beat.videoCheck?.issues ?? [];
+    if (issues.length === 0) continue;
+    const reason = issues.map((issue) => issue.message).join(" ");
+    const codes = [...new Set(issues.map((issue) => issue.code))];
+    warnings.push(`Beat "${beat.beatId}" clip: ${reason}`);
+    actions.push(
+      {
+        id: `clip-takes-${beat.beatId}`,
+        kind: "command",
+        label: `See beat ${beat.beatId}'s video takes`,
+        command: `vibe take list --project ${projectDir} --beat ${beat.beatId} --kind video --json`,
+        fixOwner: "host-agent",
+        costTier: "free",
+        safeToAutoRun: true,
+        requiresConfirmation: false,
+        reason,
+        sourceIssueCodes: codes,
+      },
+      {
+        id: `clip-redo-${beat.beatId}`,
+        kind: "agent",
+        label: `Replace beat ${beat.beatId}'s clip`,
+        agentPrompt:
+          `Beat "${beat.beatId}"'s clip: ${reason} ` +
+          `Promote a better take (vibe take promote <take-id>), or revise the beat's video cue ` +
+          `(vibe storyboard set ${projectDir} ${beat.beatId} video "<prompt>") and run ` +
+          `vibe build ${projectDir} --beat ${beat.beatId} --stage assets --dry-run before building.`,
+        fixOwner: "host-agent",
+        costTier: "very-high",
+        safeToAutoRun: false,
+        requiresConfirmation: true,
+        reason,
+        sourceIssueCodes: codes,
+      }
+    );
+  }
+  return { warnings, actions };
+}

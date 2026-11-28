@@ -76,6 +76,10 @@ Clips in flight together can each bill past their estimate before the cost cap s
 Each clip is waited on for `--video-wait` minutes (default 15) before the build reports it pending.
 `--video-wait 0` submits every clip and returns at once; run the same `vibe build` again later to collect the finished clips, which costs nothing more.
 
+Every clip that lands in a slot is checked for free: can it be read, is it about as long as asked, is it mostly black or barely moving.
+What the check finds is shown on the beat (`videoCheck` in `--json`), as a warning, and as next actions: look at the beat's takes, or replace the clip, which is a paid build and asks first.
+The check never fails the build, and it is recorded with the slot, so it runs once per clip.
+
 ## Aspect And Clip Freshness
 
 A build makes clips and stills at the project's aspect (`vibe init --ratio`, `aspect` in `vibe.config.json`).
