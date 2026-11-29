@@ -39,7 +39,7 @@ const defaultOutputIn = (cwd: string, name: string, count = 1) => resolve(cwd, d
 export const generateMotionTool = defineTool({
   name: "generate_motion",
   category: "generate",
-  cost: "low",
+  cost: "high",
   title: "Generate Motion Graphics",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -227,7 +227,7 @@ export const generateMusicTool = defineTool({
 export const generateImageTool = defineTool({
   name: "generate_image",
   category: "generate",
-  cost: "low",
+  cost: "high",
   title: "Generate Image",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -279,7 +279,7 @@ export const generateImageTool = defineTool({
 export const generateThumbnailTool = defineTool({
   name: "generate_thumbnail",
   category: "generate",
-  cost: "low",
+  cost: "high",
   title: "Generate Thumbnail",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -306,7 +306,7 @@ export const generateThumbnailTool = defineTool({
 export const generateVideoTool = defineTool({
   name: "generate_video",
   category: "generate",
-  cost: "high",
+  cost: "very-high",
   title: "Generate Video",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -448,7 +448,7 @@ export const generateVideoCancelTool = defineTool({
 export const generateVideoExtendTool = defineTool({
   name: "generate_video_extend",
   category: "generate",
-  cost: "high",
+  cost: "very-high",
   title: "Extend Generated Video",
   annotations: { readOnly: false, openWorld: true },
   description:

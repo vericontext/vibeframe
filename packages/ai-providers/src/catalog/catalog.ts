@@ -89,7 +89,7 @@ export interface ModelSpec {
 
 export const MODEL_CATALOG: readonly ModelSpec[] = [
   // ── LLMs ──────────────────────────────────────────────────────────────
-  { id: "claude-sonnet-5-5", provider: "claude", kind: "llm", label: "Claude Sonnet 5.5", aliases: ["sonnet"], default: true, status: "ga", price: { usd: 2, outputUsd: 10, per: "1M input tokens" }, note: "Agent, storyboard, translate-srt, motion default" },
+  { id: "claude-sonnet-5-5", provider: "claude", kind: "llm", label: "Claude Sonnet 5.5", aliases: ["sonnet"], default: true, status: "ga", price: { usd: 2, outputUsd: 10, per: "1M input tokens" }, note: "Storyboard, translate-srt, motion default" },
   { id: "claude-opus-5-5", provider: "claude", kind: "llm", label: "Claude Opus 5.5", aliases: ["opus"], status: "ga", price: { usd: 4, outputUsd: 20, per: "1M input tokens" } },
   { id: "claude-opus-4-6", provider: "claude", kind: "llm", label: "Claude Opus 4.6", aliases: ["opus-4-6"], status: "legacy", price: { usd: 5, outputUsd: 25, per: "1M input tokens" } },
   { id: "claude-haiku-5-5", provider: "claude", kind: "llm", label: "Claude Haiku 5.5", aliases: ["haiku"], status: "ga", price: { usd: 0.1, outputUsd: 0.5, per: "1M input tokens", longContext: { aboveInputTokens: 100_000, usd: 0.5, outputUsd: 2.5 } }, note: "Cheapest Claude; accepts `thinking: disabled`" },

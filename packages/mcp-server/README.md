@@ -275,7 +275,7 @@ Tool names are MCP-side. Your host typically prefixes them (e.g. Claude shows th
 | ------- | ------------------------------------------------------------------------- |
 | `guide` | Cross-host guides for motion, scene, pipeline, and architecture workflows |
 
-### Takes (7)
+### Takes (8)
 
 | Tool           | Description                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------- |
@@ -286,6 +286,7 @@ Tool names are MCP-side. Your host typically prefixes them (e.g. Claude shows th
 | `take_prune`   | Remove take media copies no take refers to (or, with slotsOnly, not in a slot)               |
 | `take_extend`  | Extend a video take from its last frame through its provider session (paid)                  |
 | `take_edit`    | Revise a video take with a prompt through its provider session (paid)                        |
+| `take_sheet`   | Lay a project's video takes on one contact sheet PNG, the take in each slot outlined         |
 
 > **CLI ↔ MCP sync**: `packages/mcp-server/src/tools/cli-sync.test.ts` is a vitest hook that fails CI when a CLI subcommand is added/removed/renamed without the matching MCP change. Open the test file to see the live mapping table - `null` rows mark CLI-only commands (e.g. `vibe audio list-voices`) that are intentionally not exposed via MCP.
 
@@ -315,7 +316,8 @@ API keys are read from the host's environment (`~/.zshrc`, MCP config `env` bloc
 ## Requirements
 
 - Node.js 20+
-- FFmpeg on `PATH` (export, editing, pipelines)
+- FFmpeg on `PATH` (rendering, editing, pipelines)
+- Chrome or Chromium for rendering scenes (`vibe doctor` checks)
 
 ## Privacy Policy
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — VibeFrame",
+  title: "Privacy Policy - VibeFrame",
   description:
     "VibeFrame is local-first: no telemetry, no VibeFrame servers in the data path. Content goes only to the AI providers you configure.",
 };
@@ -22,7 +22,7 @@ export default function PrivacyPage() {
           ← vibeframe.ai
         </Link>
         <h1 className="mt-6 text-3xl font-bold">VibeFrame Privacy Policy</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Last updated: June 11, 2026</p>
+        <p className="mt-2 text-sm text-muted-foreground">Last updated: November 29, 2026</p>
 
         <div className="mt-8 space-y-8 text-sm leading-6">
           <section>
@@ -59,17 +59,32 @@ export default function PrivacyPage() {
 
           <section>
             <h2 className="text-xl font-semibold">Where your content lives</h2>
+            <p className="mt-2">Everything VibeFrame writes stays on your machine:</p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               <li>
-                Projects, storyboards, generated audio/images/video, and render outputs are
-                written only to the workspace folder you choose on your own machine.
+                Projects, storyboards, generated audio/images/video, render outputs, job records,
+                and caches are written to the project folder you choose.
               </li>
               <li>
-                Job records, caches, and configuration live inside that workspace (or standard
-                local cache directories, e.g. the Hugging Face cache for the optional local
-                Kokoro TTS model).
+                Each paid generation is recorded as a take: inside a project in{" "}
+                <code>&lt;project&gt;/.vibeframe/takes/</code>, and otherwise in{" "}
+                <code>~/.vibeframe/takes/</code>. Every take also adds one line (provider, model,
+                cost) to <code>~/.vibeframe/ledger.jsonl</code>, so spend can be totalled across
+                projects.
               </li>
-              <li>Retention is under your control: deleting the workspace deletes the data.</li>
+              <li>
+                User-level settings and any keys saved with <code>vibe setup</code> are in{" "}
+                <code>~/.vibeframe/config.yaml</code> (or <code>$VIBEFRAME_CONFIG_HOME</code>).
+              </li>
+              <li>
+                The optional local Kokoro voice model is cached in{" "}
+                <code>~/.cache/vibeframe/models</code> when the Desktop extension runs it, and in
+                the Hugging Face cache otherwise.
+              </li>
+              <li>
+                Retention is under your control: delete the project folder and{" "}
+                <code>~/.vibeframe/</code> to remove it all.
+              </li>
             </ul>
           </section>
 
@@ -78,9 +93,10 @@ export default function PrivacyPage() {
             <p className="mt-2">
               When you explicitly run a generation or AI-assisted operation, the relevant
               content (narration text, image prompts, media to transcribe or review) is sent to
-              the provider you configured for that operation — depending on the keys you
-              supply: Anthropic, OpenAI, Google (Gemini), ElevenLabs, Replicate, fal, Runway,
-              Kling, or xAI. Each provider processes that data under its own privacy policy:
+              the provider you configured for that operation. Depending on the keys you supply,
+              that is Anthropic, OpenAI, Google (Gemini), ElevenLabs, Replicate, fal (Seedance),
+              Runway, Kling, or xAI. Each provider processes that data under its own privacy
+              policy:
             </p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               {PROVIDER_POLICIES.map((p) => (
@@ -92,6 +108,11 @@ export default function PrivacyPage() {
               ))}
             </ul>
             <p className="mt-2">
+              Seedance on fal accepts images only by URL. When you give it a local image,
+              VibeFrame uploads that image to the upload host you configured (ImgBB with{" "}
+              <code>IMGBB_API_KEY</code>, or your own S3 bucket) and passes the link to fal.
+            </p>
+            <p className="mt-2">
               Operations that do not name a provider (ffmpeg-based edits, media detection,
               scene linting, rendering, local Kokoro TTS) run fully locally and send nothing
               anywhere. Tool annotations in the MCP manifest mark which tools reach external
@@ -102,9 +123,11 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-xl font-semibold">API keys</h2>
             <p className="mt-2">
-              API keys are supplied by you — via the Desktop extension&apos;s settings, a local{" "}
-              <code>.env</code> file in your workspace, or environment variables. They are
-              stored only on your machine, sent only to the corresponding provider to
+              API keys are supplied by you: in the Desktop extension&apos;s settings, a local{" "}
+              <code>.env</code> file in your workspace, environment variables, or the config file{" "}
+              <code>vibe setup</code> writes (<code>~/.vibeframe/config.yaml</code>, or{" "}
+              <code>.vibeframe/config.yaml</code> in a project with <code>--scope project</code>).
+              They are stored only on your machine, sent only to the corresponding provider to
               authenticate your own requests, and never transmitted to VibeFrame&apos;s
               maintainers.
             </p>
@@ -147,7 +170,14 @@ export default function PrivacyPage() {
                 </a>
               </li>
               <li>
-                Security reports: <code>security@vibeframe.dev</code>
+                Security reports:{" "}
+                <a
+                  className="underline"
+                  href="https://github.com/vericontext/vibeframe/security/advisories/new"
+                >
+                  report a vulnerability privately
+                </a>{" "}
+                on GitHub
               </li>
             </ul>
           </section>

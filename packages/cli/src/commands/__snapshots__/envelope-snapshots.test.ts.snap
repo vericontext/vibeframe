@@ -2,6 +2,7 @@
 
 exports[`CLI --describe schemas (drift detection) > vibe assemble --describe 1`] = `
 {
+  "cost": "free",
   "description": "Mux a scene project's audio onto a rendered video, or crossfade-cut its generated clips (--footage)",
   "name": "assemble",
   "note": "Standalone audio-mux stage; \`render\` does this automatically.",
@@ -349,6 +350,7 @@ exports[`CLI --describe schemas (drift detection) > vibe audio transcribe --desc
 
 exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = `
 {
+  "cost": "very-high",
   "description": "Build a VibeFrame video project from STORYBOARD.md",
   "name": "build",
   "note": "Primary storyboard-to-video build engine.",
@@ -479,6 +481,7 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
 
 exports[`CLI --describe schemas (drift detection) > vibe completion --describe 1`] = `
 {
+  "cost": "free",
   "description": "Print a shell completion script for \`vibe\`",
   "name": "completion",
   "note": "Shell ergonomics helper.",
@@ -500,6 +503,7 @@ exports[`CLI --describe schemas (drift detection) > vibe completion --describe 1
 
 exports[`CLI --describe schemas (drift detection) > vibe context --describe 1`] = `
 {
+  "cost": "free",
   "description": "Print CLI context/guidelines for AI agent integration",
   "name": "context",
   "note": "Host-agent integration contract.",
@@ -519,6 +523,7 @@ exports[`CLI --describe schemas (drift detection) > vibe context --describe 1`] 
 
 exports[`CLI --describe schemas (drift detection) > vibe demo --describe 1`] = `
 {
+  "cost": "free",
   "description": "Run sample edits on a test video (no API keys needed)",
   "name": "demo",
   "note": "Smoke-test/demo helper, not a core workflow.",
@@ -662,6 +667,7 @@ exports[`CLI --describe schemas (drift detection) > vibe detect silence --descri
 
 exports[`CLI --describe schemas (drift detection) > vibe doctor --describe 1`] = `
 {
+  "cost": "free",
   "description": "Check system health and available commands",
   "name": "doctor",
   "note": "System and provider health check.",
@@ -901,7 +907,7 @@ exports[`CLI --describe schemas (drift detection) > vibe edit image --describe 1
         "type": "string",
       },
       "size": {
-        "description": "Resolution: 1K, 2K, 4K (Gemini Pro only)",
+        "description": "Resolution: 1K, 2K, 4K (Gemini; lite renders 1K only)",
         "type": "string",
       },
     },
@@ -1841,7 +1847,7 @@ exports[`CLI --describe schemas (drift detection) > vibe generate sound-effect -
 
 exports[`CLI --describe schemas (drift detection) > vibe generate thumbnail --describe 1`] = `
 {
-  "cost": "free",
+  "cost": "high",
   "description": "Generate video thumbnail (OpenAI image) or extract best frame from video (Gemini)",
   "name": "generate.thumbnail",
   "parameters": {
@@ -2111,6 +2117,7 @@ exports[`CLI --describe schemas (drift detection) > vibe generate video-extend -
 
 exports[`CLI --describe schemas (drift detection) > vibe guide --describe 1`] = `
 {
+  "cost": "free",
   "description": "Step-by-step guide for a vibe workflow (universal /vibe-* slash-command equivalent)",
   "name": "guide",
   "note": "Workflow chooser and first-run guidance.",
@@ -2202,6 +2209,7 @@ exports[`CLI --describe schemas (drift detection) > vibe host setup --describe 1
 
 exports[`CLI --describe schemas (drift detection) > vibe init --describe 1`] = `
 {
+  "cost": "low",
   "description": "Scaffold a VibeFrame project (video scene project or project-scope agent files)",
   "name": "init",
   "note": "Storyboard-to-video cold-start entrypoint.",
@@ -2473,6 +2481,7 @@ exports[`CLI --describe schemas (drift detection) > vibe media info --describe 1
 
 exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
 {
+  "cost": "free",
   "description": "Read STORYBOARD.md and show build plan, costs, missing cues, and provider needs",
   "name": "plan",
   "note": "Storyboard-to-video planning contract.",
@@ -2573,6 +2582,7 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
 
 exports[`CLI --describe schemas (drift detection) > vibe preview --describe 1`] = `
 {
+  "cost": "free",
   "description": "Cheap draft render for a quick visual check before the full \`vibe render\`",
   "name": "preview",
   "note": "Cheap draft pre-render check.",
@@ -2877,6 +2887,7 @@ exports[`CLI --describe schemas (drift detection) > vibe remix highlights --desc
 
 exports[`CLI --describe schemas (drift detection) > vibe render --describe 1`] = `
 {
+  "cost": "free",
   "description": "Render a VibeFrame video project to MP4/WebM/MOV",
   "name": "render",
   "note": "Project render entrypoint.",
@@ -2948,6 +2959,7 @@ exports[`CLI --describe schemas (drift detection) > vibe render --describe 1`] =
 
 exports[`CLI --describe schemas (drift detection) > vibe run --describe 1`] = `
 {
+  "cost": "very-high",
   "description": "Execute a YAML video pipeline (Video as Code)",
   "name": "run",
   "note": "Automation surface for YAML pipelines.",
@@ -3005,7 +3017,7 @@ exports[`CLI --describe schemas (drift detection) > vibe run --describe 1`] = `
 
 exports[`CLI --describe schemas (drift detection) > vibe scene add --describe 1`] = `
 {
-  "cost": "free",
+  "cost": "high",
   "description": "Add a new scene to a project: AI narration + image + per-scene HTML",
   "name": "scene.add",
   "parameters": {
@@ -3282,6 +3294,7 @@ exports[`CLI --describe schemas (drift detection) > vibe scene repair --describe
 
 exports[`CLI --describe schemas (drift detection) > vibe scene submit --describe 1`] = `
 {
+  "cost": "free",
   "description": "Submit host-authored scene HTML for one beat: validates with the Hyperframes lint and writes compositions/scene-<id>.html on pass",
   "name": "scene.submit",
   "parameters": {
@@ -3315,6 +3328,7 @@ exports[`CLI --describe schemas (drift detection) > vibe scene submit --describe
 
 exports[`CLI --describe schemas (drift detection) > vibe setup --describe 1`] = `
 {
+  "cost": "free",
   "description": "Configure VibeFrame provider keys",
   "name": "setup",
   "note": "Initial configuration helper.",
@@ -3880,6 +3894,7 @@ exports[`CLI --describe schemas (drift detection) > vibe take prune --describe 1
 
 exports[`CLI --describe schemas (drift detection) > vibe take sheet --describe 1`] = `
 {
+  "cost": "free",
   "description": "Contact sheet of a project's video takes: three frames a take, the one in each slot marked, to choose what to promote",
   "name": "take.sheet",
   "parameters": {

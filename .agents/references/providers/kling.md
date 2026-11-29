@@ -102,7 +102,7 @@ So one default 5 s std clip costs about $0.42 on v3, and the cheapest Kling 4.0 
   - `apiKeyToken()` refuses new-API models with only an AK/SK pair (`auth`, before any request); `token()` signs the HS256 JWT for the legacy API.
   - `klingErrorKind()` maps the service codes above; `submitExtend()` serves legacy jobs only.
 - `packages/cli/src/commands/generate/video.ts`: `--kling-model` choices and per-model `--duration` help come from the catalog; `videoRequestProblem()` rejects out-of-range durations and resolutions before the dry run; the dry run prices `usageFor()`; real runs report the metered cost.
-- `packages/cli/src/commands/_shared/video-providers.ts`: storyboard retry wrapper, always `mode: "std"`; its comment about a "v1.5 fallback for base64" is stale.
+- `packages/cli/src/commands/_shared/build-video-providers.ts`: the providers `vibe build` can use for clips and the key each needs.
 - `packages/cli/src/testing/fake-provider-network.ts`: default routes for both generations on `KLING_HOST`.
 - `packages/ai-providers/src/api-keys.ts`: env example says single API key or legacy pair, URL `platform.klingai.com`.
 

@@ -48,7 +48,7 @@ import { InputError } from "./commands/validate.js";
 import { reserveStdout } from "./utils/stdout-guard.js";
 import { rejectControlChars } from "./utils/input-validation.js";
 import { buildSchema } from "./commands/schema.js";
-import { getCostTier, TIER_DESCRIPTION, type CostTier } from "./commands/_shared/cost-tier.js";
+import { applyTier, getCostTier, TIER_DESCRIPTION, type CostTier } from "./commands/_shared/cost-tier.js";
 import { productSurfaceForCommandPath } from "./commands/_shared/product-surface.js";
 import { renderCommandGroups } from "./commands/_shared/help-groups.js";
 
@@ -333,6 +333,28 @@ program.addCommand(completionCommand);
 
 // Utility commands (less commonly used directly)
 program.addCommand(mediaCommand, { hidden: true });
+
+// Top-level commands carry a cost tier like every subcommand, so
+// `vibe schema --list --filter` and the MCP manifest see one answer.
+// `init --from` drafts with the composer model; `build` and `run` can make
+// video; the rest are local.
+const TOP_LEVEL_TIERS: Array<[Command, CostTier]> = [
+  [setupCommand, "free"],
+  [initCommand, "low"],
+  [planCommand, "free"],
+  [buildCommand, "very-high"],
+  [renderCommand, "free"],
+  [previewCommand, "free"],
+  [assembleCommand, "free"],
+  [doctorCommand, "free"],
+  [demoCommand, "free"],
+  [runCommand, "very-high"],
+  [contextCommand, "free"],
+  [guideCommand, "free"],
+  [legacyGuideAliasCommand, "free"],
+  [completionCommand, "free"],
+];
+for (const [command, tier] of TOP_LEVEL_TIERS) applyTier(command, tier);
 
 // Propagate exitOverride and JSON-aware error output to all subcommands
 // Commander.js doesn't inherit these settings from the parent program

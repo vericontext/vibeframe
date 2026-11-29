@@ -504,7 +504,7 @@ editCommand
   .option("-o, --output <path>", "Output file path", "edited.png")
   .option("-m, --model <model>", "Model: flash (default), lite, pro (Gemini); 2.5, flare, 2 (OpenAI); pro (Grok)")
   .option("-r, --ratio <ratio>", "Output aspect ratio")
-  .option("--size <resolution>", "Resolution: 1K, 2K, 4K (Gemini Pro only)")
+  .option("--size <resolution>", "Resolution: 1K, 2K, 4K (Gemini; lite renders 1K only)")
   .option("--dry-run", "Preview parameters without executing")
   .action(async (args: string[], options) => {
     const startedAt = Date.now();

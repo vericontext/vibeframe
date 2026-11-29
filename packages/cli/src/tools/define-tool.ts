@@ -21,7 +21,9 @@ import {
   type ProductSurface,
 } from "../commands/_shared/product-surface.js";
 
-export type CostTier = "free" | "low" | "medium" | "high" | "very-high";
+/** The CLI's tiers; a tool's tier is its command's (command-names.test.ts checks). */
+export type { CostTier } from "../commands/_shared/cost-tier.js";
+import type { CostTier } from "../commands/_shared/cost-tier.js";
 
 export interface ExecuteContext {
   /** Resolves relative paths in tool args (`process.cwd()` for MCP and the CLI). */

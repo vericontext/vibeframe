@@ -64,7 +64,7 @@ S3 as implemented in `upload-host.ts`:
 - `packages/cli/src/utils/upload-host.ts:133-157` - settings resolution from env and config.
 - `packages/cli/src/utils/upload-host.ts:162-205` - S3 host: credential check, key layout, PUT, returned URL and `expiresAt`.
 - `packages/cli/src/utils/upload-host.ts:207-219` - ImgBB host via `uploadToImgbb`.
-- `packages/cli/src/commands/_shared/video-utils.ts:57-94` - `uploadToImgbb`, no `expiration`.
+- `packages/cli/src/utils/upload-host.ts` - `uploadToImgbb`, which sends `expiration` when a TTL is given.
 - `packages/cli/src/commands/generate/video.ts:397-418` - Kling upload through `resolveUploadHost`.
 - `packages/cli/src/commands/generate/video.ts:620-667` - Seedance start and end image uploads.
 - `packages/cli/src/commands/ai-video.ts:136-145`, `:222-231` - the same for the pipeline path; `:381-417` sends references as data URIs.

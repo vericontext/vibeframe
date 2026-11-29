@@ -17,6 +17,9 @@ import { describe, expect, it } from "vitest";
 import { COST_ESTIMATES } from "./output.js";
 import { pipelineActionMetadata } from "../pipeline/executor.js";
 import { getCommandKeyMap } from "@vibeframe/ai-providers";
+import { manifest } from "../tools/manifest/index.js";
+import { commandForToolName } from "../tools/adapters/mcp.js";
+import { listWalkthroughs, loadWalkthrough } from "./_shared/walkthroughs/walkthroughs.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -76,10 +79,12 @@ describe("command names", () => {
   });
 
   it("every high and very-high cost command has a cost estimate", () => {
+    // `build` prices its plan and `run` its pipeline's steps; neither has one per-call range.
+    const pricesItself = new Set(["build", "run"]);
     const unpriced = [...commands.values()]
       .filter((entry) => entry.cost === "high" || entry.cost === "very-high")
       .map((entry) => entry.path.replace(".", " "))
-      .filter((path) => !(path in COST_ESTIMATES));
+      .filter((path) => !(path in COST_ESTIMATES) && !pricesItself.has(path));
     expect(unpriced).toEqual([]);
   });
 
@@ -97,6 +102,32 @@ describe("command names", () => {
     expect(suggested.length).toBeGreaterThan(0);
     // "generate narration \"Hello world\" -o hello.mp3": the first two words are the command.
     const stale = suggested.filter((line) => !commands.has(line.split(" ").slice(0, 2).join(" ")) && !commands.has(line.split(" ")[0]));
+    expect(stale).toEqual([]);
+  });
+
+  it("every command has a cost tier", () => {
+    const untiered = [...commands.values()].filter((entry) => !entry.cost).map((entry) => entry.path);
+    expect(untiered).toEqual([]);
+  });
+
+  it("every MCP tool's cost tier is its command's", () => {
+    // The MCP `init` cannot take a brief, so it never calls the composer that `init --from` does.
+    const differsOnPurpose = new Set(["init"]);
+    const mismatched = manifest
+      .filter((tool) => !differsOnPurpose.has(tool.name))
+      .flatMap((tool) => {
+        const command = commands.get(commandForToolName(tool.name));
+        return command && command.cost !== tool.cost ? [`${tool.name}: mcp ${tool.cost}, cli ${command.cost}`] : [];
+      });
+    expect(mismatched).toEqual([]);
+  });
+
+  it("every command a guide relates names a real command", () => {
+    const stale = listWalkthroughs()
+      .flatMap(({ topic }) => loadWalkthrough(topic).relatedCommands)
+      .map((line) => line.replace(/^vibe /, ""))
+      // `schema` is the one command `schema --list` leaves out.
+      .filter((label) => !namesCommand(label) && !commands.has(label.split(" ")[0]) && !label.startsWith("schema"));
     expect(stale).toEqual([]);
   });
 

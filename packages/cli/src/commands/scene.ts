@@ -56,6 +56,8 @@ import { runProjectLint, rootExists, type ProjectLintResult } from "./_shared/sc
 // themselves live in _shared/ and are still consumed by the top-level
 // commands and the manifest tools.
 import { exitWithError, failureFromError, generalError, usageError, outputSuccess, isJsonMode } from "./output.js";
+import { actualCostSince, roundUsd } from "./_shared/actual-cost.js";
+import { estimateImageCostUsd } from "./_shared/image-cost.js";
 import { requireApiKey } from "../utils/api-key.js";
 import { writeImageFile } from "../utils/image-file.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "./_shared/image-jobs.js";
@@ -122,8 +124,6 @@ Examples:
   $ vibe scene list-styles                                     # Browse seed visual styles for DESIGN.md
 
 For the project flow (init / build / render), use the top-level commands.
-The \`scene init\`, \`scene build\`, and \`scene render\` legacy aliases
-are still callable but hidden from this help - they will be removed in v1.0.
 Run 'vibe schema scene.<command>' for structured parameter info.`
   );
 
@@ -619,9 +619,17 @@ sceneCommand
       }
 
       if (isJsonMode()) {
+        // The narration is metered; the backdrop image is not, so its list price is added.
+        const metered = actualCostSince(startedAt, 0);
+        const image = result.imagePath
+          ? estimateImageCostUsd((options.imageProvider as string | undefined) ?? "gemini", undefined, 1)
+          : undefined;
         outputSuccess({
           command: "scene add",
           startedAt,
+          costUsd: roundUsd(metered.costUsd + (image?.costUsd ?? 0)),
+          costEstimated: image !== undefined || metered.estimated,
+          warnings: [...metered.warnings, ...(image?.warnings ?? [])],
           data: { ...result },
         });
         return;
@@ -654,7 +662,7 @@ sceneCommand
       console.log(chalk.bold.cyan("Next steps"));
       console.log(chalk.dim("─".repeat(60)));
       console.log(`  ${chalk.cyan("vibe scene lint")}      ${chalk.dim("# validate HTML")}`);
-      console.log(`  ${chalk.cyan("vibe scene render")}    ${chalk.dim("# render to MP4")}`);
+      console.log(`  ${chalk.cyan("vibe render")}          ${chalk.dim("# render to MP4")}`);
     } catch (error) {
       spinner?.fail(`Failed to add scene "${name}"`);
       exitWithError(failureFromError(error, undefined, { fallback: "general" }));
@@ -1364,10 +1372,11 @@ function severityTag(severity: "error" | "warning" | "info"): string {
 // but the default invocation (no narration) is free. Tag baseline as
 // `free`; users hitting TTS opt in explicitly.
 applyTiers(sceneCommand, {
-  add: "free",
+  add: "high",
   "compose-prompts": "free",
   "install-skill": "free",
   lint: "free",
   "list-styles": "free",
   repair: "free",
+  submit: "free",
 });

@@ -32,6 +32,10 @@ const COST_REPORTING: Record<string, { reporting: Reporting; how: string }> = {
   "take extend": { reporting: "estimate", how: "tier bound per extension, or the provider-reported charge when metered (costUsd left undefined), as generate video-extend" },
   "take edit": { reporting: "estimate", how: "tier bound per edit, or the provider-reported charge when metered (costUsd left undefined)" },
   "edit image": { reporting: "estimate", how: "catalog price per edited image" },
+  "generate thumbnail": { reporting: "estimate", how: "catalog price per image; --best-frame leaves costUsd to the meter (Gemini tokens)" },
+  "scene add": { reporting: "estimate", how: "metered narration plus the backdrop image's catalog price" },
+  "build": { reporting: "estimate", how: "the build's own total: provider-reported charges, metered usage, and catalog prices per asset" },
+  "run": { reporting: "estimate", how: "the sum of its steps' costs (pipelineCost)" },
   "generate narration": { reporting: "metered", how: "TTS characters or Gemini audio seconds; gpt-4o-mini-tts is unpriced" },
   "generate sound-effect": { reporting: "metered", how: "requested seconds, else the measured MP3 length" },
   "generate music": { reporting: "metered", how: "requested seconds; Replicate MusicGen is unpriced" },
@@ -53,6 +57,7 @@ const COST_REPORTING: Record<string, { reporting: Reporting; how: string }> = {
   "remix highlights": { reporting: "metered", how: "transcription seconds and LLM tokens" },
   "remix auto-shorts": { reporting: "metered", how: "transcription seconds and LLM tokens" },
   "storyboard revise": { reporting: "metered", how: "LLM tokens" },
+  "init": { reporting: "metered", how: "composer LLM tokens with --from; the offline skeleton bills nothing" },
   "audio list-voices": { reporting: "no-charge", how: "GET /v1/voices is not billed" },
   "audio clone-voice": { reporting: "no-charge", how: "no per-call price is listed for instant voice cloning in the ElevenLabs reference (unverified on the pricing page)" },
 };

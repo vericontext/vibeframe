@@ -34,9 +34,7 @@ export const renderCommand = new Command("render")
   .addHelpText("after", `
 Examples:
   $ vibe render my-video
-  $ vibe render my-video -o renders/final.mp4 --quality high
-
-Alias note: this is the project-level entrypoint for \`vibe scene render\`.`)
+  $ vibe render my-video -o renders/final.mp4 --quality high`)
   .action(async (projectDirArg: string, options) => {
     const startedAt = Date.now();
     const projectDir = resolve(projectDirArg);

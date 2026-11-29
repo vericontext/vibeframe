@@ -26,25 +26,26 @@ Please be respectful and considerate of others. We want to foster an inclusive a
 
 | Package                   | Path                    | Description                                      |
 | ------------------------- | ----------------------- | ------------------------------------------------ |
-| `@vibeframe/cli`          | `packages/cli`          | Main CLI interface (Commander.js + Agent)        |
+| `@vibeframe/cli`          | `packages/cli`          | The CLI (Commander.js) and the MCP tool manifest |
 | `@vibeframe/ai-providers` | `packages/ai-providers` | Pluggable AI provider integrations               |
 | `@vibeframe/mcp-server`   | `packages/mcp-server`   | MCP server for Claude Desktop/Cursor             |
-| `@vibeframe/web`          | `apps/web`              | Next.js preview UI                               |
+| `@vibeframe/web`          | `apps/web`              | Next.js site at vibeframe.ai                     |
 
 ## Running Tests
 
 ```bash
-# All tests (note: default vitest runs in watch mode)
-pnpm -F @vibeframe/cli exec vitest run       # CLI tests (~232 tests, ~58s)
+# CLI tests, once
+pnpm -F @vibeframe/cli exec vitest run
 
 # With coverage
 pnpm -F @vibeframe/cli exec vitest run --coverage
 
 # Specific test file
-pnpm -F @vibeframe/cli exec vitest run src/commands/__tests__/ai.test.ts
+pnpm -F @vibeframe/cli exec vitest run src/commands/init.test.ts
 
-# All packages via turbo (runs in watch mode - press q to exit)
+# All packages via turbo, once (skips the Chrome and CLI-spawning integration tests)
 pnpm test
+pnpm -F @vibeframe/cli test:integration
 ```
 
 ## Development Workflow
@@ -140,7 +141,8 @@ pnpm -F @vibeframe/cli test
 
 ### 5. Update documentation (when changing user-visible surface)
 
-- `CLAUDE.md` — tool counts and tables
+- `AGENTS.md` - agent rules and the CLI shape (`CLAUDE.md` only imports it)
+- `packages/mcp-server/README.md` - the tool tables, when an MCP tool changes
 - `ROADMAP.md` — only when public product direction changes
 - `MODELS.md` — if adding a new AI model/provider
 

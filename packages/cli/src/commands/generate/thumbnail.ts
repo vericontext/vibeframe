@@ -102,6 +102,8 @@ export function registerThumbnailCommand(parent: Command): void {
             outputSuccess({
               command: "generate thumbnail",
               startedAt,
+              // Best-frame bills Gemini tokens, which the meter prices.
+              costUsd: undefined,
               data: {
                 timestamp: result.timestamp,
                 reason: result.reason,

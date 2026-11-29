@@ -14,13 +14,20 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 
+import { COST_ESTIMATES } from "../output.js";
+
 export type CostTier = "free" | "low" | "high" | "very-high";
 
+/**
+ * What a call in each tier costs, in the ranges `COST_ESTIMATES` gives its
+ * commands. A tier is a kind of work as much as a price: image work is
+ * `high` even when one image is a few cents.
+ */
 export const TIER_DESCRIPTION: Record<CostTier, string> = {
-  "free": "FFmpeg only, no API call",
-  "low": "$0.01–$0.10 per call",
-  "high": "$1–$5 per call",
-  "very-high": "$5–$50+ per call",
+  "free": "local, no API call",
+  "low": "about $0.01-$0.50 per call",
+  "high": "about $0.01-$2 per call",
+  "very-high": "about $0.50-$5 per clip, more for a whole build",
 };
 
 /**
@@ -32,25 +39,6 @@ export const TIER_COLOR: Record<CostTier, (s: string) => string> = {
   "low": chalk.cyan,
   "high": chalk.yellow,
   "very-high": chalk.red,
-};
-
-/**
- * Conservative USD midpoint estimate per tier — used for budget caps
- * where we'd rather over-count than under-count and blow past the
- * ceiling. Pick the upper third of each tier's published range so a
- * `--budget-usd 1` agent session denies a `very-high` tool before it
- * fires (`$25 > $1`), but a string of `low` calls fits comfortably.
- *
- * Note: the agent's tool registry has a 5-tier vocabulary
- * (`free|low|medium|high|very-high`); the CLI catalog uses 4 (no
- * `medium`). When estimating from a tool's tier, fall back to `medium
- * ≈ $0.50` for the in-between case.
- */
-export const TIER_USD_ESTIMATE: Record<CostTier, number> = {
-  "free": 0,
-  "low": 0.05,
-  "high": 3,
-  "very-high": 25,
 };
 
 /**
@@ -76,9 +64,23 @@ export function applyTier<T extends Command>(cmd: T, tier: CostTier): T {
   // examples blocks are preserved. Color signals tier at a glance —
   // green for free, red for very-high. Falls through chalk's NO_COLOR
   // / non-TTY detection automatically.
-  const colored = TIER_COLOR[tier](`Cost: ${tier} (${TIER_DESCRIPTION[tier]})`);
-  cmd.addHelpText("after", `\n${colored}\n`);
+  // The command's own estimate when it has one, read at help time, when the
+  // command knows its place in the tree.
+  cmd.addHelpText("after", () => {
+    const estimate = COST_ESTIMATES[commandPath(cmd)];
+    const range = estimate && estimate.max > 0
+      ? `about $${estimate.min.toFixed(2)}-$${estimate.max.toFixed(2)} ${estimate.unit}`
+      : TIER_DESCRIPTION[tier];
+    return `\n${TIER_COLOR[tier](`Cost: ${tier} (${range})`)}\n`;
+  });
   return cmd;
+}
+
+/** "generate image" for `vibe generate image`: the names below the program. */
+function commandPath(cmd: Command): string {
+  const names: string[] = [];
+  for (let at: Command | null = cmd; at?.parent; at = at.parent) names.unshift(at.name());
+  return names.join(" ");
 }
 
 /**

@@ -380,7 +380,7 @@ const META: Record<WalkthroughTopic, Pick<WalkthroughResult, "title" | "summary"
       "vibe edit motion-overlay",
       "vibe edit text-overlay",
       "vibe generate motion",
-      "vibe inspect video",
+      "vibe inspect media",
     ],
   },
   scene: {
