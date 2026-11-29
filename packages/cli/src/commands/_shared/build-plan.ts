@@ -448,6 +448,14 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
     }
   }
 
+  // Each character's sheet, at the path the build gives it: the image a
+  // character names, else the sheet the build generates.
+  const characterSheets = new Map(
+    resolveCharacters(parsed.frontmatter).map((character) => [
+      character.name,
+      character.imagePath ?? `assets/character-${character.name}.png`,
+    ])
+  );
   const beats = sourceBeats.map((beat) => {
     const cue = beat.cues ?? {};
     const voice = stringOrUndefined(cue.voice) ?? resolved.voice;
@@ -498,6 +506,10 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             model: opts.imageModel,
           })
         : null;
+    // The character sheets this beat uses, by the paths the build keys on.
+    const characterRefs = beatCharacterNames(cue)
+      .map((name) => characterSheets.get(name))
+      .filter((path): path is string => path !== undefined);
     const videoKeys =
       (videoPrompt || keyframePrompt) && !videoReference
         ? videoCacheKeys({
@@ -505,6 +517,8 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             cue: videoPrompt ?? keyframePrompt!,
             provider: videoProvider,
             duration: beat.duration,
+            // A keyframe beat's sheets feed the keyframe, not the clip.
+            characters: keyframePrompt ? undefined : characterRefs,
             keyframe: keyframePrompt,
             keyframeSha256: keyframePrompt ? keyframeSha256(projectDir, beat.id) : undefined,
             ratio: videoRatio,
@@ -521,6 +535,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
           quality: imageQuality,
           size: imageSize,
           ratio: imageRatio,
+          characters: characterRefs,
           model: opts.imageModel,
         })
       : null;
