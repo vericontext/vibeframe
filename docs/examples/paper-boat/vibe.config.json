@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1",
+  "name": "paper-boat",
+  "aspect": "16:9",
+  "kind": "cinema",
+  "defaults": {
+    "sceneDurationSec": 5,
+    "narrationPaddingSec": 0.5,
+    "fps": 30,
+    "quality": "standard"
+  },
+  "providers": {
+    "image": "gemini",
+    "video": "grok",
+    "narration": "elevenlabs",
+    "music": null,
+    "composer": null
+  },
+  "build": {
+    "mode": "auto",
+    "stage": "all",
+    "maxCostUsd": 20,
+    "imageQuality": "hd",
+    "imageSize": "1536x1024",
+    "video": {
+      "tier": "draft",
+      "draft": {
+        "provider": "grok",
+        "model": "lite",
+        "resolution": "480p"
+      },
+      "final": {
+        "provider": "grok",
+        "model": "1.5",
+        "resolution": "720p"
+      }
+    }
+  },
+  "composition": {
+    "engine": "hyperframes",
+    "entry": "index.html",
+    "compositionsDir": "compositions",
+    "assetsDir": "assets",
+    "rendersDir": "renders"
+  }
+}

@@ -255,7 +255,7 @@ export default function LandingPage() {
               Generated with <code className="text-primary">vibe build</code>.
             </h2>
             <p className="text-muted-foreground text-lg max-w-3xl mx-auto">
-              One character across four scenes, and one clip's take history.{" "}
+              A 36-second short made with the CLI, and how one of its shots was chosen.{" "}
               <Link href="#install-to-mp4" className="text-primary hover:underline">
                 How it was made
               </Link>
