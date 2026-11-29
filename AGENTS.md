@@ -165,8 +165,9 @@ General expectation:
 - CI never publishes npm packages. Once the version commit lands on `main` and
   CI passes, the release tag is created **automatically** by the `Create release
   tag` workflow. Publishing stays manual: run the `Publish to npm` workflow with
-  that tag. (Tags pushed by a workflow cannot trigger another workflow, so
-  auto-tagging never reaches `publish.yml`.)
+  that tag, or have the user run `/publish`, which dispatches it and checks npm.
+  (Tags pushed by a workflow cannot trigger another workflow, so auto-tagging
+  never reaches `publish.yml`.)
 - Release state is computed in one place - `scripts/release-status.sh`. The push
   gate, the tag workflow, and the daily drift check all call it. Do not
   reimplement version/tag comparisons anywhere else.
