@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.117.2] - 2026-11-29
+
+### Added
+
+- --force takes a list of assets, so a clip can be remade from its keyframe (#446)
+- vibe take sheet, a contact sheet of video takes to choose from (#441)
+- a build checks each clip it receives and says what to do about a bad one (#440)
+- clips run in their own pool, --video-concurrency wide, and --video-wait (#439)
+- draft and final video tiers, and per-beat video model and resolution (#438)
+- --beat takes several beats and first..last ranges (#437)
+
+### Documentation
+
+- a new showcase film, The Paper Boat, on the site and in the README (#450)
+- README and site console show drafting a film and finishing the chosen shots (#444)
+
+### Fixed
+
+- inspect render times a footage cut by its assemble report (#449)
+- the footage cut keeps the music bed playing after the last narration (#448)
+- the plan keys stills and clips with their character sheets, as the build does (#447)
+- site videos play in Safari, served from vibeframe.ai instead of the GitHub release (#445)
+- build --dry-run names the provider, model, and tier the plan will use (#443)
+- cost-cap retries build the same beats and tier, and skip backdrops only when there are any (#442)
+- build clips follow the project aspect and their keyframe's bytes (#436)
+
 ## [0.117.1] - 2026-11-28
 
 ### Added
