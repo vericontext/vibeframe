@@ -11,11 +11,12 @@ When a step fails, the agent gets JSON recovery actions it can run next.
 [![CI](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml/badge.svg)](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/vericontext/vibeframe)](https://github.com/vericontext/vibeframe/stargazers)
 
-![One consistent character across an arctic night: a trek under the stars, the first aurora, the whole sky ablaze, and the walk home at dawn](docs/media/showcase-aurora.gif)
+![The same paper boat drifting down a sunlit forest stream, then a wide river at sunset under a stone bridge](docs/media/showcase-paper-boat.gif)
 
-One photographer across a single arctic night: four keyframe stills from one character sheet, animated with Grok image-to-video, cut with `vibe assemble` over a generated score.
-It cost about $4.50: $2.84 billed by xAI for the four clips, an estimated $1.59 for the character sheet and stills, and $0.05 metered for the score.
-[Watch the full cut](https://vibeframe.ai/media/vibeframe-showcase-v2.mp4).
+*The Paper Boat*, 36 seconds, made with the CLI: a paper boat leaves a rainy window sill and rides the water to the open sea.
+A character sheet keeps the boat the same across eight stills; each shot was drafted twice at Grok's cheapest tier, made once at the final tier, and one was made again after review.
+It cost $8.57 by the take record: $6.39 for the final clips, $1.76 for sixteen drafts, $0.31 for the stills, $0.11 for the score, and half a cent for the two narrated lines.
+[Watch it with sound](https://vibeframe.ai/media/vibeframe-paper-boat.mp4), or rebuild it from [docs/examples/paper-boat](docs/examples/paper-boat).
 
 ## Know the price before anything is spent
 
@@ -99,6 +100,7 @@ Each clip is cached under its settings, so switching a beat back to its draft co
 The build checks every clip it receives, for free: a clip that is mostly black, barely moves, or runs well short of what was asked shows up on its beat with a next action.
 On a film with many clips, `--video-wait 0` submits them all and returns; running the same build later collects the finished clips without paying again.
 Tiers, beat-level `videoModel:` and `resolution:` cues, and clip concurrency are in [docs/projects.md](docs/projects.md#draft-and-final-clips).
+The film at the top was made this way; [docs/examples/paper-boat](docs/examples/paper-boat) has its project and every command.
 
 ## Where VibeFrame fits
 
