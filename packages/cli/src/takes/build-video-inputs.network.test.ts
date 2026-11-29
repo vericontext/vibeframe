@@ -169,3 +169,33 @@ describe("a keyframe clip follows its keyframe's bytes", () => {
     expect(readFileSync(join(projectDir, "assets", "video-pond.mp4")).length).toBeGreaterThan(0);
   });
 });
+
+describe("--force with a list remakes only those assets", () => {
+  const stills = () => net.requests.filter((r) => r.method === "POST" && r.host === "api.openai.com");
+  const keyframeBytes = () => readFileSync(join(projectDir, "assets", "keyframe-pond.png"));
+
+  it("force video makes a new take of the clip from the keyframe already in the slot", async () => {
+    project("16:9");
+    await executeSceneBuild({ projectDir, stage: "assets" });
+    const before = keyframeBytes();
+    expect([stills().length, clipRequests().length]).toEqual([1, 1]);
+
+    const plan = await createBuildPlan({ projectDir, stage: "assets", force: ["video"] });
+    expect(plan.beats[0].assets.keyframe?.willGenerate).toBe(false);
+    expect(plan.beats[0].assets.video).toMatchObject({ willGenerate: true, reason: "force" });
+
+    const report = await executeSceneBuild({ projectDir, stage: "assets", force: ["video"] });
+    expect(report.beats[0]).toMatchObject({ keyframeStatus: "cached", videoStatus: "generated" });
+    expect([stills().length, clipRequests().length]).toEqual([1, 2]);
+    expect(keyframeBytes()).toEqual(before);
+    const videoTakes = (await listTakes(projectTakeStore(projectDir))).filter((take) => take.origin.asset === "video");
+    expect(videoTakes).toHaveLength(2);
+  });
+
+  it("bare force still remakes everything", async () => {
+    project("16:9");
+    await executeSceneBuild({ projectDir, stage: "assets" });
+    await executeSceneBuild({ projectDir, stage: "assets", force: true });
+    expect([stills().length, clipRequests().length]).toEqual([2, 2]);
+  });
+});

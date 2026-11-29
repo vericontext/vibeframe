@@ -57,6 +57,7 @@ import {
 } from "./storyboard-parse.js";
 import { loadStoryboardMarkdown } from "./storyboard-source.js";
 import { selectBeats } from "./beat-selection.js";
+import { forces, type BuildForce } from "./build-force.js";
 import type { ReviewAction } from "./review-report.js";
 import { checkClip, type ClipCheck } from "./clip-check.js";
 import { chooseBeatVideo, resolveVideoTier, type VideoTierSettings } from "./build-video-settings.js";
@@ -336,8 +337,8 @@ export interface SceneBuildOptions {
   imageQuality?: "standard" | "hd";
   /** OpenAI image size. Default 1536x1024 for cinematic 16:9-ish framing. */
   imageSize?: ImageOptions["size"];
-  /** Force re-dispatch even when the asset already exists. */
-  force?: boolean;
+  /** Remake existing assets: `true` for all, or the kinds listed (see `build-force.ts`). */
+  force?: BuildForce;
   /** Stage to run. `all` preserves the historical full build behavior. */
   stage?: BuildStage;
   /** Restrict asset/compose work to these beats: ids and first..last ranges, comma separated. */
@@ -981,7 +982,8 @@ export async function executeSceneBuild(opts: SceneBuildOptions): Promise<SceneB
   if (shouldRunStage(selectedStage, "transcript") && !skipTranscript) {
     const { statuses } = await runTranscriptStage(activeBeats, beatOutcomes, {
       projectDir,
-      force: opts.force ?? false,
+      // A transcript follows its narration: remade when the narration is.
+      force: forces(opts.force, "narration"),
       onProgress,
     });
     const produced = statuses.some((s) => s === "generated" || s === "cached");
@@ -1378,7 +1380,7 @@ interface BeatDispatchContext {
   skipVideo: boolean;
   skipKeyframe: boolean;
   skipMusic: boolean;
-  force: boolean;
+  force: BuildForce;
   /** The clip ratio the project's aspect calls for. */
   videoRatio: VideoAspectRatio;
   /** The video tier's settings, when the build runs at one. */
@@ -1597,7 +1599,7 @@ async function promotedPrimitiveOutcome(
   beat: Beat,
   ctx: BeatDispatchContext
 ): Promise<PrimitiveOutcome | undefined> {
-  if (ctx.force) return undefined;
+  if (forces(ctx.force, kind)) return undefined;
   const metadata = readAssetMetadata(ctx.projectDir, kind, beat.id);
   if (!metadata || !isPromotedSlot(metadata, slotCue(beat.cues, kind))) return undefined;
   const path = metadata.canonicalPath;
@@ -1698,7 +1700,7 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
     `assets/narration-${beat.id}.mp3`,
     `assets/narration-${beat.id}.wav`,
   ]);
-  if (existingRel && !ctx.force) {
+  if (existingRel && !forces(ctx.force, "narration")) {
     const metadata = readAssetMetadata(ctx.projectDir, "narration", beat.id);
     if (!metadata || (metadata.cue === text && (!voice || metadata.options?.voice === voice))) {
       ctx.onProgress({ type: "narration-cached", beatId: beat.id, path: existingRel });
@@ -1736,7 +1738,7 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
   const abs = join(ctx.projectDir, rel);
   if (
     existingRel &&
-    !ctx.force &&
+    !forces(ctx.force, "narration") &&
     isFreshCanonicalAsset({
       projectDir: ctx.projectDir,
       kind: "narration",
@@ -1759,7 +1761,7 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
       freshness: "fresh",
     };
   }
-  if (existsSync(cacheAbs) && !ctx.force) {
+  if (existsSync(cacheAbs) && !forces(ctx.force, "narration")) {
     await mkdir(dirname(abs), { recursive: true });
     await copyFile(cacheAbs, abs);
     await writeAssetMetadata({
@@ -1997,7 +1999,7 @@ function characterSheetPrompt(name: string, description: string): string {
  */
 async function buildCharacters(
   characters: ResolvedCharacter[],
-  ctx: ImageGenContext & { force: boolean; onProgress: (e: SceneBuildProgressEvent) => void }
+  ctx: ImageGenContext & { force: BuildForce; onProgress: (e: SceneBuildProgressEvent) => void }
 ): Promise<CharacterBuildResult> {
   const paths = new Map<string, string>();
   const failures: string[] = [];
@@ -2031,7 +2033,7 @@ async function buildCharacters(
       model: ctx.imageModel,
     });
 
-    if (existsSync(abs) && !ctx.force) {
+    if (existsSync(abs) && !forces(ctx.force, "character")) {
       const metadata = readAssetMetadata(ctx.projectDir, "character", character.name);
       if (
         !metadata ||
@@ -2051,7 +2053,7 @@ async function buildCharacters(
       }
     }
     const cacheAbs = join(ctx.projectDir, cache.path);
-    if (existsSync(cacheAbs) && !ctx.force) {
+    if (existsSync(cacheAbs) && !forces(ctx.force, "character")) {
       await mkdir(dirname(abs), { recursive: true });
       await copyFile(cacheAbs, abs);
       await writeAssetMetadata({
@@ -2141,7 +2143,7 @@ async function dispatchBackdrop(beat: Beat, ctx: BeatDispatchContext): Promise<P
     model: ctx.imageModel,
   });
   const metadataPath = assetMetadataPath("backdrop", beat.id);
-  if (existsSync(abs) && !ctx.force) {
+  if (existsSync(abs) && !forces(ctx.force, "backdrop")) {
     const metadata = readAssetMetadata(ctx.projectDir, "backdrop", beat.id);
     if (
       !metadata ||
@@ -2168,7 +2170,7 @@ async function dispatchBackdrop(beat: Beat, ctx: BeatDispatchContext): Promise<P
     }
   }
   const cacheAbs = join(ctx.projectDir, cache.path);
-  if (existsSync(cacheAbs) && !ctx.force) {
+  if (existsSync(cacheAbs) && !forces(ctx.force, "backdrop")) {
     await mkdir(dirname(abs), { recursive: true });
     await copyFile(cacheAbs, abs);
     await writeAssetMetadata({
@@ -2380,7 +2382,7 @@ async function ensureKeyframe(
     model: ctx.imageModel,
   });
 
-  if (existsSync(abs) && !ctx.force) {
+  if (existsSync(abs) && !forces(ctx.force, "keyframe")) {
     const metadata = readAssetMetadata(ctx.projectDir, "keyframe", beat.id);
     if (
       !metadata ||
@@ -2398,7 +2400,7 @@ async function ensureKeyframe(
     }
   }
   const cacheAbs = join(ctx.projectDir, cache.path);
-  if (existsSync(cacheAbs) && !ctx.force) {
+  if (existsSync(cacheAbs) && !forces(ctx.force, "keyframe")) {
     await mkdir(dirname(abs), { recursive: true });
     await copyFile(cacheAbs, abs);
     await writeAssetMetadata({
@@ -2557,7 +2559,7 @@ async function dispatchVideo(
     ...(choice.resolution ? { resolution: choice.resolution } : {}),
   };
   const metadataPath = assetMetadataPath("video", beat.id);
-  if (existsSync(abs) && !ctx.force) {
+  if (existsSync(abs) && !forces(ctx.force, "video")) {
     const metadata = readAssetMetadata(ctx.projectDir, "video", beat.id);
     if (
       !metadata ||
@@ -2585,7 +2587,7 @@ async function dispatchVideo(
     }
   }
   const cacheAbs = join(ctx.projectDir, cache.path);
-  if (existsSync(cacheAbs) && !ctx.force) {
+  if (existsSync(cacheAbs) && !forces(ctx.force, "video")) {
     await mkdir(dirname(abs), { recursive: true });
     await copyFile(cacheAbs, abs);
     await writeAssetMetadata({
@@ -2614,7 +2616,7 @@ async function dispatchVideo(
   // A job this beat already submitted for the same clip may still be running:
   // a build whose wait ran out, or one that stopped. Poll it instead of paying
   // for the clip again. Only a job that ended without a clip is submitted anew.
-  const earlier = ctx.force ? undefined : await runningVideoJob(ctx.projectDir, beat.id, cache.key);
+  const earlier = forces(ctx.force, "video") ? undefined : await runningVideoJob(ctx.projectDir, beat.id, cache.key);
   if (earlier) {
     const { job: polled } = await refreshJobRecord(earlier);
     const where = { path: rel, provider: polled.provider, cachePath: cache.path, cacheKey: cache.key, metadataPath };
@@ -2861,7 +2863,7 @@ async function dispatchMusic(beat: Beat, ctx: BeatDispatchContext): Promise<Prim
     duration,
   });
   const metadataPath = assetMetadataPath("music", beat.id);
-  if (existsSync(abs) && !ctx.force) {
+  if (existsSync(abs) && !forces(ctx.force, "music")) {
     const metadata = readAssetMetadata(ctx.projectDir, "music", beat.id);
     if (
       !metadata ||
@@ -2889,7 +2891,7 @@ async function dispatchMusic(beat: Beat, ctx: BeatDispatchContext): Promise<Prim
     }
   }
   const cacheAbs = join(ctx.projectDir, cache.path);
-  if (existsSync(cacheAbs) && !ctx.force) {
+  if (existsSync(cacheAbs) && !forces(ctx.force, "music")) {
     await mkdir(dirname(abs), { recursive: true });
     await copyFile(cacheAbs, abs);
     await writeAssetMetadata({
@@ -3654,9 +3656,9 @@ function clipFindings(beats: BeatBuildOutcome[], projectDir: string): { warnings
         label: `Replace beat ${beat.beatId}'s clip`,
         agentPrompt:
           `Beat "${beat.beatId}"'s clip: ${reason} ` +
-          `Promote a better take (vibe take promote <take-id>), or revise the beat's video cue ` +
-          `(vibe storyboard set ${projectDir} ${beat.beatId} video "<prompt>") and run ` +
-          `vibe build ${projectDir} --beat ${beat.beatId} --stage assets --dry-run before building.`,
+          `Make another take from the same keyframe (vibe build ${projectDir} --beat ${beat.beatId} --stage assets --force video --dry-run, then without --dry-run), ` +
+          `promote a better take (vibe take promote <take-id>), or revise the beat's video cue ` +
+          `(vibe storyboard set ${projectDir} ${beat.beatId} video "<prompt>") first.`,
         fixOwner: "host-agent",
         costTier: "very-high",
         safeToAutoRun: false,

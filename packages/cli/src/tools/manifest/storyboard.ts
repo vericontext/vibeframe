@@ -16,6 +16,7 @@ import { createBuildPlan } from "../../commands/_shared/build-plan.js";
 import { BUILD_VIDEO_PROVIDERS } from "../../commands/_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "../../commands/_shared/tts-providers.js";
 import { BEAT_SELECTION_HELP } from "../../commands/_shared/beat-selection.js";
+import { FORCEABLE_ASSETS } from "../../commands/_shared/build-force.js";
 
 const PROJECT_DIR_DESCRIPTION =
   "Project directory. Defaults to the surface's cwd; in MCP hosts, relative paths resolve under the configured server workspace.";
@@ -308,7 +309,11 @@ export const planTool = defineTool({
       .describe(
         "The deterministic composer the build will run (template or footage). Omit it when the host agent authors each scene."
       ),
-    force: z.boolean().optional().describe("Plan regeneration even when outputs exist."),
+    force: z.boolean().optional().describe("Remake every asset that already exists."),
+    forceAssets: z
+      .array(z.enum(FORCEABLE_ASSETS))
+      .optional()
+      .describe("Remake only these kinds of existing assets, e.g. [\"video\"] for a new take of each clip from its current keyframe."),
   }),
   async execute(args, ctx) {
     const projectDir = args.projectDir
@@ -334,7 +339,7 @@ export const planTool = defineTool({
       videoResolution: args.resolution,
       musicProvider: args.musicProvider,
       composer: args.composer,
-      force: args.force,
+      force: args.forceAssets?.length ? args.forceAssets : args.force,
     });
     return {
       success: plan.validation.ok,

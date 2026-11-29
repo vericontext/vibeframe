@@ -22,6 +22,7 @@ import {
 import { parseStoryboard } from "./_shared/storyboard-parse.js";
 import { costCapRetries, resolveCostCap } from "./_shared/build-budget.js";
 import { resolveVideoTier } from "./_shared/build-video-settings.js";
+import { FORCE_HELP, parseForce, type BuildForce } from "./_shared/build-force.js";
 import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
 import {
   costCapError,
@@ -90,7 +91,7 @@ export const buildCommand = new Command("build")
   .option("--music-provider <name>", `Music provider: ${VALID_MUSIC_PROVIDERS.join("|")}`)
   .option("--quality <q>", "Image quality: standard|hd", "hd")
   .option("--image-size <s>", "Image size: 1024x1024|1536x1024|1024x1536", "1536x1024")
-  .option("--force", "Re-dispatch primitives even when assets already exist")
+  .option("--force [assets]", FORCE_HELP)
   .option("--dry-run", "Preview parameters without dispatching")
   .addHelpText(
     "after",
@@ -137,6 +138,12 @@ Advanced equivalent: \`vibe scene build\`.`
     const videoWaitMinutes = options.videoWait === undefined ? undefined : Number(options.videoWait);
     if (videoWaitMinutes !== undefined && (!Number.isFinite(videoWaitMinutes) || videoWaitMinutes < 0)) {
       exitWithError(usageError(`Invalid --video-wait: ${String(options.videoWait)}`, "Use a number of minutes, 0 or more."));
+    }
+    let force: BuildForce = false;
+    try {
+      force = parseForce(options.force);
+    } catch (error) {
+      exitWithError(usageError(`Invalid --force: ${String(options.force)}`, (error as Error).message));
     }
     const composer = options.composer === undefined ? undefined : String(options.composer).toLowerCase();
     if (composer !== undefined && !DETERMINISTIC_COMPOSERS.includes(composer as "template")) {
@@ -188,7 +195,7 @@ Advanced equivalent: \`vibe scene build\`.`
       imageQuality: options.quality,
       imageModel: options.imageModel,
       imageSize: options.imageSize,
-      force: options.force ?? false,
+      force,
     };
 
     if (options.dryRun) {
@@ -215,7 +222,7 @@ Advanced equivalent: \`vibe scene build\`.`
       videoResolution: options.resolution,
         musicProvider,
         composer: composer as "template" | "footage" | undefined,
-        force: options.force,
+        force,
       });
       if (!plan.validation.ok) {
         const data = {
@@ -312,7 +319,7 @@ Advanced equivalent: \`vibe scene build\`.`
       imageQuality: options.quality,
       imageModel: options.imageModel,
       imageSize: options.imageSize,
-      force: options.force,
+      force,
       onProgress: (e: SceneBuildProgressEvent) => {
         if (!spinner) return;
         if (e.type === "phase-start") spinner.text = `Phase: ${e.phase}...`;
@@ -377,7 +384,7 @@ type BuildDryRunParams = {
   videoTier?: unknown;
   videoModel?: unknown;
   videoResolution?: unknown;
-  force: boolean;
+  force: BuildForce;
 };
 
 function printBuildDryRun(

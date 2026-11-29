@@ -32,6 +32,7 @@ import { executeSceneSubmit } from "../../commands/_shared/scene-submit.js";
 import { BUILD_VIDEO_PROVIDERS } from "../../commands/_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "../../commands/_shared/tts-providers.js";
 import { BEAT_SELECTION_HELP } from "../../commands/_shared/beat-selection.js";
+import { FORCEABLE_ASSETS } from "../../commands/_shared/build-force.js";
 
 const SCENE_PRESETS = [
   "simple",
@@ -643,7 +644,11 @@ const sceneBuildSchema = z.object({
     .describe(
       "USD cap: refuse when the estimate is over it, and stop submitting once the next paid call would cross it. Default: build.maxCostUsd in vibe.config.json."
     ),
-  force: z.boolean().optional().describe("Re-dispatch primitives even when cached assets exist."),
+  force: z.boolean().optional().describe("Remake every asset that already exists."),
+  forceAssets: z
+    .array(z.enum(FORCEABLE_ASSETS))
+    .optional()
+    .describe("Remake only these kinds of existing assets, e.g. [\"video\"] for a new take of each clip from its current keyframe."),
 });
 
 function mapBuildResultToToolResult(
@@ -786,7 +791,7 @@ export const sceneBuildTool = defineTool({
         imageModel: args.imageModel,
         imageSize: args.imageSize,
         maxCostUsd: args.maxCostUsd,
-        force: args.force,
+        force: args.forceAssets?.length ? args.forceAssets : args.force,
         onProgress: (event) => {
           const update = buildEventToUpdate(event);
           ctx.onProgress?.({ message: update.message ?? update.stage });

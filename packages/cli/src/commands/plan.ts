@@ -11,6 +11,7 @@ import {
 import { costCapError, exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
 import { costCapRetries, resolveCostCap } from "./_shared/build-budget.js";
 import { BEAT_SELECTION_HELP } from "./_shared/beat-selection.js";
+import { FORCE_HELP, parseForce } from "./_shared/build-force.js";
 import { BUILD_VIDEO_PROVIDERS } from "./_shared/build-video-providers.js";
 import { TTS_PROVIDER_NAMES } from "./_shared/tts-providers.js";
 
@@ -46,7 +47,7 @@ export const planCommand = new Command("plan")
     "--composer <name>",
     `Deterministic composer the build will run: ${DETERMINISTIC_COMPOSERS.join("|")}. Omit it when your host agent authors each scene.`
   )
-  .option("--force", "Plan regeneration even when outputs already exist")
+  .option("--force [assets]", FORCE_HELP)
   .option("--max-cost <usd>", "Fail if estimated cost exceeds this USD cap")
   .action(async (projectDirArg: string, options) => {
     const startedAt = Date.now();
@@ -110,7 +111,13 @@ export const planCommand = new Command("plan")
       videoResolution: options.resolution,
       musicProvider,
       composer,
-      force: options.force,
+      force: (() => {
+        try {
+          return parseForce(options.force);
+        } catch (error) {
+          return exitWithError(usageError(`Invalid --force: ${String(options.force)}`, (error as Error).message));
+        }
+      })(),
     });
 
     if (!plan.validation.ok) {

@@ -6,6 +6,7 @@ import { PROVIDER_ENV_VARS } from "../../config/schema.js";
 import { loadEnv } from "../../utils/api-key.js";
 import { estimateImageCostUsd } from "./image-cost.js";
 import { selectBeats } from "./beat-selection.js";
+import { forces, type BuildForce } from "./build-force.js";
 import { chooseBeatVideo, resolveVideoTier, type BeatVideoChoice } from "./build-video-settings.js";
 import { expectedVideoCostUsd } from "./video-jobs.js";
 import {
@@ -197,7 +198,8 @@ export interface CreateBuildPlanOptions {
   videoResolution?: string;
   musicProvider?: string;
   composer?: string;
-  force?: boolean;
+  /** Remake existing assets: `true` for all, or the kinds listed. */
+  force?: BuildForce;
 }
 
 /**
@@ -549,7 +551,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             cache: narrationCache,
             reference: narrationReference,
             projectDir,
-            force: opts.force,
+            force: forces(opts.force, "narration"),
             cost: narrationCost,
             active: includeAssets,
           })
@@ -565,7 +567,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             cache: backdropCache,
             reference: backdropReference,
             projectDir,
-            force: opts.force,
+            force: forces(opts.force, "backdrop"),
             cost: buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize),
             active: includeAssets,
           })
@@ -581,7 +583,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             cache: keyframeCache,
             reference: null,
             projectDir,
-            force: opts.force,
+            force: forces(opts.force, "keyframe"),
             cost: buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize),
             active: includeAssets,
           })
@@ -598,7 +600,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             legacyCacheKey: videoKeys?.legacyKey,
             reference: videoReference,
             projectDir,
-            force: opts.force,
+            force: forces(opts.force, "video"),
             cost: videoCosts.get(beat.id) ?? VIDEO_COST_USD,
             active: includeAssets,
           })
@@ -614,7 +616,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             cache: musicCache,
             reference: musicReference,
             projectDir,
-            force: opts.force,
+            force: forces(opts.force, "music"),
             cost: MUSIC_COST_USD,
             active: includeAssets,
           })
@@ -779,7 +781,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
         (c) =>
           referenced.has(c.name) &&
           c.prompt &&
-          (opts.force || !existsSync(join(projectDir, `assets/character-${c.name}.png`)))
+          (forces(opts.force, "character") || !existsSync(join(projectDir, `assets/character-${c.name}.png`)))
       );
       if (toGenerate.length > 0) {
         estimatedCostUsd += toGenerate.length * buildImageCostUsd(resolved.image.resolved, opts.imageModel, imageSize);

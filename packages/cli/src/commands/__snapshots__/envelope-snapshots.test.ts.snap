@@ -367,7 +367,7 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
         "type": "boolean",
       },
       "force": {
-        "description": "Re-dispatch primitives even when assets already exist",
+        "description": "Remake assets that already exist: alone for all of them, or a list such as video or keyframe,video",
         "type": "boolean",
       },
       "imageModel": {
@@ -2487,7 +2487,7 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
         "type": "string",
       },
       "force": {
-        "description": "Plan regeneration even when outputs already exist",
+        "description": "Remake assets that already exist: alone for all of them, or a list such as video or keyframe,video",
         "type": "boolean",
       },
       "imageProvider": {
