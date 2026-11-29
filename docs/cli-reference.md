@@ -276,7 +276,7 @@ Cost tier: _not tagged_
 - `musicProvider` _(string)_ - Music provider: elevenlabs|replicate
 - `quality` _(string)_ _(default: `"hd"`)_ - Image quality: standard|hd
 - `imageSize` _(string)_ _(default: `"1536x1024"`)_ - Image size: 1024x1024|1536x1024|1024x1536
-- `force` _(boolean)_ - Re-dispatch primitives even when assets already exist
+- `force` _(boolean)_ - Remake assets that already exist: alone for all of them, or a list such as video or keyframe,video
 - `dryRun` _(boolean)_ - Preview parameters without dispatching
 
 `--dry-run --json` returns `data.plan.kind:"build-plan"`. `build --dry-run` and real `build` validate `STORYBOARD.md` before cost caps or provider dispatch, and invalid storyboards fail with `code:"STORYBOARD_VALIDATION_FAILED"` plus validate/revise `retryWith` commands.
@@ -408,7 +408,7 @@ Cost tier: _not tagged_
 - `quality` _(string)_ - Image quality: standard|hd
 - `imageSize` _(string)_ - Image size: 1024x1024|1536x1024|1024x1536
 - `composer` _(string)_ - Deterministic composer the build will run: template|footage. Omit it when your host agent authors each scene.
-- `force` _(boolean)_ - Plan regeneration even when outputs already exist
+- `force` _(boolean)_ - Remake assets that already exist: alone for all of them, or a list such as video or keyframe,video
 - `maxCost` _(number)_ - Fail if estimated cost exceeds this USD cap
 
 JSON payload: `data.kind` is `"build-plan"` and includes `schemaVersion:"1"`, `status:"ready"|"invalid"`, `summary`, `providerResolution`, cache-aware asset plans, asset reference metadata, `validation`, `retryWith`, and `nextCommands`. Invalid storyboards exit non-zero with `code:"STORYBOARD_VALIDATION_FAILED"`.
