@@ -41,7 +41,7 @@ import { MOTION_MODEL_CHOICES } from "../../commands/ai-motion.js";
 export const editSilenceCutTool = defineTool({
   name: "edit_silence_cut",
   category: "edit",
-  cost: "free",
+  cost: "low",
   title: "Cut Silence from Video",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -485,7 +485,7 @@ export const editAnimatedCaptionTool = defineTool({
 export const editImageTool = defineTool({
   name: "edit_image",
   category: "edit",
-  cost: "low",
+  cost: "high",
   title: "Edit Image with AI",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -497,7 +497,7 @@ export const editImageTool = defineTool({
     output: z.string().optional().describe("Output file path (default: edited.png)"),
     model: z.string().optional().describe("Model alias. Gemini: flash (default), lite, pro. OpenAI: 2.5, flare, 2. Grok: pro"),
     ratio: z.string().optional().describe("Output aspect ratio"),
-    resolution: z.string().optional().describe("Resolution: 1K, 2K, 4K (Pro only)"),
+    resolution: z.string().optional().describe("Resolution: 1K, 2K, 4K (Gemini; lite renders 1K only)"),
   }),
   async execute(args, ctx) {
     const result = await executeImageEdit({ ...args, take: { via: "mcp", command: "edit_image", cwd: ctx.workingDirectory } });

@@ -356,7 +356,7 @@ asset: "media/logo.png"
 
 ### The cue vocabulary
 
-Sixteen keys, and only these sixteen.
+Eighteen keys, and only these eighteen.
 `vibe storyboard validate` warns on anything else and `vibe storyboard set`
 refuses it, so a typo surfaces instead of being silently ignored.
 
@@ -368,6 +368,8 @@ refuses it, so a typo surfaces instead of being silently ignored.
 | `video` | Motion prompt for video generation, or a path to existing footage. |
 | `keyframe` | Still prompt. Generates a keyframe, then runs image-to-video on it. |
 | `provider` | Video-provider override for this beat (`seedance`/`grok`/`kling`/`runway`/`omni`). Pin face-visible keyframes to a provider that accepts them. |
+| `videoModel` | Video model for this beat's clip, a catalog alias or id (for example `lite` on Grok). See [Draft and final clips](#draft-and-final-clips). |
+| `resolution` | Clip resolution for this beat (for example `480p` or `720p`), checked against what the provider offers. |
 | `music` | Music prompt, or a path to an existing track. |
 | `asset` | A project-relative file this beat reuses instead of generating. |
 | `voice` | Voice override for this beat, above the project frontmatter default. |
@@ -525,9 +527,8 @@ vibe generate image "..." -p openai
 vibe generate video "..." -p seedance
 ```
 
-`seedance` is the explicit provider name for ByteDance Seedance through
-fal.ai. `fal` remains a backwards-compatible alias, but docs and demos should
-prefer `seedance` so new users can see which video model they are selecting.
+`seedance` is the provider name for ByteDance Seedance through fal.ai.
+The old `fal` alias was removed in 0.116.0; `-p fal` now fails with a hint to use `seedance`.
 When you want a provider-specific option, check the command help:
 
 ```bash

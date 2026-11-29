@@ -26,7 +26,7 @@ import { STT_KEYS_TEXT, sttSchema } from "./_stt.js";
 export const pipelineHighlightsTool = defineTool({
   name: "remix_highlights",
   category: "pipeline",
-  cost: "low",
+  cost: "high",
   title: "Extract Video Highlights",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -62,7 +62,7 @@ export const pipelineHighlightsTool = defineTool({
 export const pipelineAutoShortsTool = defineTool({
   name: "remix_auto_shorts",
   category: "pipeline",
-  cost: "medium",
+  cost: "high",
   title: "Generate Auto Shorts",
   annotations: { readOnly: false, openWorld: true },
   description:

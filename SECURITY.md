@@ -6,13 +6,17 @@ If you discover a security vulnerability in VibeFrame, please report it responsi
 
 **Do NOT open a public GitHub issue for security vulnerabilities.**
 
-Instead, email: **security@vibeframe.dev**
+Instead, report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to
+<https://github.com/vericontext/vibeframe/security/advisories/new>.
+Only the maintainers can see the report.
 
-You should receive an acknowledgment within 48 hours. We will work with you to understand the issue and coordinate a fix before any public disclosure.
+You should receive an acknowledgment within 48 hours.
+We will work with you to understand the issue and coordinate a fix before any public disclosure.
 
 ## Supported Versions
 
-Only the latest minor release is supported with security fixes. Check the current version in [package.json](package.json).
+Security fixes go into the latest release on npm (`@vibeframe/cli` and `@vibeframe/mcp-server`).
+Check yours with `vibe --version`.
 
 | Version | Supported |
 |---------|-----------|
@@ -24,7 +28,7 @@ Only the latest minor release is supported with security fixes. Check the curren
 VibeFrame uses multiple AI provider API keys. Follow these practices:
 
 ### Do
-- Store API keys in `.env` files (already in `.gitignore`)
+- Store API keys with `vibe setup` (saved in `~/.vibeframe/config.yaml`) or in `.env` files (already in `.gitignore`)
 - Use environment variables for CI/CD pipelines
 - Rotate keys periodically
 - Use provider-specific key scoping where available
@@ -54,4 +58,5 @@ pnpm audit
 
 ## FFmpeg Security
 
-VibeFrame shells out to FFmpeg for video processing. All file paths are validated and properly escaped to prevent command injection. If you find a path handling issue, please report it via the process above.
+VibeFrame runs FFmpeg and FFprobe as child processes with argument arrays, never through a shell, so a file name cannot inject a command.
+If you find a path handling issue, please report it through the process above.

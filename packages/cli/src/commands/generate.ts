@@ -138,7 +138,7 @@ tierLast(generateCommand, "high");
 // ============================================================================
 
 registerThumbnailCommand(generateCommand);
-tierLast(generateCommand, "free");
+tierLast(generateCommand, "high");
 
 // ============================================================================
 // 12. Video Cancel → moved to commands/generate/video-cancel.ts (v0.69 Phase 2)

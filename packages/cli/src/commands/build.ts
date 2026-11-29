@@ -99,9 +99,7 @@ export const buildCommand = new Command("build")
 Examples:
   $ vibe init my-video --profile agent
   $ vibe build my-video --mode agent --tts kokoro
-  $ vibe build my-video --skip-render
-
-Advanced equivalent: \`vibe scene build\`.`
+  $ vibe build my-video --skip-render`
   )
   .action(async (projectDirArg: string, options) => {
     const startedAt = Date.now();
@@ -587,12 +585,11 @@ function estimateBuildCost(params: BuildDryRunParams): {
   }
   if (beats === 0) return null;
 
-  // Per-beat costs from the same TIER_USD_ESTIMATE we use for the
-  // agent budget. Compose batch mode is cheaper than the tier table
-  // suggests (~$0.058/beat measured) — use the empirical midpoint
-  // rather than the high-tier ceiling.
+  // Only when there is no build plan to price. Each figure is near the top
+  // of its command's COST_ESTIMATES range, so the guess runs high; compose
+  // batch mode measured about $0.058 a beat.
   const TTS_PER_BEAT = 0.05;
-  const IMAGE_PER_BEAT = 3;
+  const IMAGE_PER_BEAT = 0.07;
   const VIDEO_PER_BEAT = 5;
   const MUSIC_PER_BEAT = 0.5;
   const COMPOSE_PER_BEAT_BATCH = 0.06;

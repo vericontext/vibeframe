@@ -33,7 +33,7 @@ function usage(version: string): string {
     "  -h, --help     Show this help and exit",
     "  -V, --version  Print the version and exit",
     "",
-    "Docs: https://github.com/vericontext/vibeframe#mcp-integration",
+    "Docs: https://github.com/vericontext/vibeframe/tree/main/packages/mcp-server#readme",
   ].join("\n");
 }
 

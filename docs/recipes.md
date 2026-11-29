@@ -150,7 +150,7 @@ Manual path for one selected clip:
 
 ```bash
 vibe edit reframe highlight-clip.mp4 -a 9:16 -o vertical.mp4
-vibe remix animated-caption vertical.mp4 -s bounce -o vertical-captioned.mp4
+vibe remix animated-caption vertical.mp4 --style bounce -o vertical-captioned.mp4
 ```
 
 ## 5. Run A Video-As-YAML Pipeline

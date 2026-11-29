@@ -266,6 +266,8 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   "inspect render": { min: 0, max: 0.10, unit: "per video" },
   "generate image": { min: 0.01, max: 0.07, unit: "per image" },
   "generate thumbnail": { min: 0.01, max: 0.05, unit: "per image" },
+  // One narration line and one backdrop image.
+  "scene add": { min: 0.01, max: 0.10, unit: "per scene" },
   "generate storyboard": { min: 0.01, max: 0.05, unit: "per call" },
   "audio transcribe": { min: 0.01, max: 0.10, unit: "per minute" },
   "edit caption": { min: 0.01, max: 0.10, unit: "per video" },

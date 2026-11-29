@@ -16,7 +16,7 @@ VibeFrame uses as its scene rendering backend. Two distinct dependencies:
 - **`@hyperframes/producer`** — VibeFrame imports this npm package to render
   scene projects (Chrome BeginFrame deterministic capture + FFmpeg encode).
   Documented since v0.47 as the "experimental Hyperframes backend"; the
-  default backend for `vibe scene render` since v0.53.
+  default backend for `vibe render` since v0.53.
 - **Hyperframes' agent skill ecosystem** — the composition rules a host
   agent reads while authoring scene HTML come from upstream, installed by
   upstream's own tool. `vibe scene install-skill` runs
@@ -79,8 +79,8 @@ above):
   ceilings.
 - Provider routing + auto-fallback (Kokoro local fallback for TTS, gpt-image-2
   for image, fal.ai Seedance for video).
-- 84+ CLI commands across generate / edit / analyze / audio / detect /
-  pipeline groups.
+- 81 CLI commands across the generate / edit / inspect / audio / remix /
+  detect / take / storyboard / scene groups and the project commands.
 - The `compose-scenes-with-skills` orchestration layer (v0.59+) — sources
   the skill bundle from Hyperframes, but the per-beat fanout / cache /
   retry-on-lint architecture is independent.

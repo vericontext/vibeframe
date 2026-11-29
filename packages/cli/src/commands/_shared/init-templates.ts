@@ -11,6 +11,8 @@
  * expected to extend these with project-specific guidance.
  */
 
+import { TIER_DESCRIPTION } from "./cost-tier.js";
+
 /**
  * agents.md spec-compliant cross-tool agent declaration. Recognised by
  * OpenAI Codex, Cursor, Aider, Sourcegraph Cody, OpenCode, and (via
@@ -147,10 +149,10 @@ starting from a media file and wants it transformed, it's REMIX.
 
 | Tier | Examples | Approx. per call |
 |---|---|---|
-| **Free** | \`schema/context/doctor\`, \`detect *\`, \`status *\`, \`plan\`, \`storyboard validate\`, \`inspect project/render --cheap\`, deterministic edits | $0 |
-| **Low** | \`generate narration/sound-effect/music\`, \`audio transcribe\`, \`inspect media\`, optional AI review | $0.01–$0.10 |
-| **High** | \`generate image/motion\`, \`edit image/reframe/grade/speed-ramp\` | $1–$5 |
-| **Very High** | \`generate video\`, \`remix highlights/auto-shorts\`, \`build\` with generated assets | $5–$50+ |
+| **Free** | \`schema/context/doctor\`, \`detect *\`, \`status *\`, \`plan\`, \`render\`, \`storyboard validate\`, \`inspect project\`, deterministic edits | $0 |
+| **Low** | \`generate narration/sound-effect/music\`, \`audio transcribe\`, \`inspect media/render\`, \`edit caption/grade/speed-ramp\` | ${TIER_DESCRIPTION.low} |
+| **High** | \`generate image/motion/thumbnail\`, \`edit image/reframe\`, \`audio dub\`, \`remix highlights/auto-shorts\` | ${TIER_DESCRIPTION.high} |
+| **Very High** | \`generate video\`, \`take extend/edit\`, \`build\` and \`run\` when they make video | ${TIER_DESCRIPTION["very-high"]} |
 
 ## Agent invariants
 

@@ -14,7 +14,7 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 
 | Provider | Model | ID | Aliases | Status | Price | Notes |
 |---|---|---|---|---|---|---|
-| claude | **Claude Sonnet 5.5** (default) | `claude-sonnet-5-5` | `sonnet` | GA | $2 in / $10 out per 1M tokens | Agent, storyboard, translate-srt, motion default |
+| claude | **Claude Sonnet 5.5** (default) | `claude-sonnet-5-5` | `sonnet` | GA | $2 in / $10 out per 1M tokens | Storyboard, translate-srt, motion default |
 | claude | Claude Opus 5.5 | `claude-opus-5-5` | `opus` | GA | $4 in / $20 out per 1M tokens |  |
 | claude | Claude Opus 4.6 | `claude-opus-4-6` | `opus-4-6` | Legacy | $5 in / $25 out per 1M tokens |  |
 | claude | Claude Haiku 5.5 | `claude-haiku-5-5` | `haiku` | GA | $0.1 in / $0.5 out per 1M tokens (prompts over 100K tokens: $0.5 in / $2.5 out per 1M tokens) | Cheapest Claude; accepts `thinking: disabled` |
@@ -150,7 +150,7 @@ Grok Imagine supports 14 aspect ratios: `1:1`, `16:9`, `9:16`, `4:3`, `3:4`, `3:
 
 | Provider | Model | Max Input Images | CLI Option | Features |
 |----------|-------|------------------|------------|----------|
-| Gemini | `gemini-3.1-flash-image` | 3 | `-p gemini` (default) | Fast editing |
+| Gemini | `gemini-nano-banana-2.1` | 14 | `-p gemini` (default, `-m flash`) | Fast editing, 1K to 4K output |
 | Gemini | `gemini-3-pro-image` | 14 | `-p gemini -m pro` | Multi-image composition, up to 4K output |
 | OpenAI | `gpt-image-2.5-sunburst` | 16 | `-p openai` | Instruction-based editing, multipart upload |
 | xAI Grok | `grok-imagine-image` | 1 | `-p grok` | Single image editing, $0.02/edit; `-m pro` uses `grok-imagine-image-2.0` |

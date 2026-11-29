@@ -428,4 +428,4 @@ function printPlan(plan: TakeContinueResult): void {
 registerContinuation("extend");
 registerContinuation("edit");
 
-applyTiers(takeCommand, { list: "free", show: "free", log: "free", promote: "free", prune: "free", extend: "very-high", edit: "very-high" });
+applyTiers(takeCommand, { list: "free", show: "free", log: "free", promote: "free", prune: "free", sheet: "free", extend: "very-high", edit: "very-high" });

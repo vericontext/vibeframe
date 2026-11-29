@@ -223,7 +223,7 @@ const sceneAddSchema = z.object({
 export const sceneAddTool = defineTool({
   name: "scene_add",
   category: "scene",
-  cost: "low",
+  cost: "high",
   title: "Add Scene from Preset",
   annotations: { readOnly: false, openWorld: true },
   description:
@@ -729,7 +729,7 @@ function buildEventToUpdate(event: SceneBuildProgressEvent): LocalJobUpdate {
 export const sceneBuildTool = defineTool({
   name: "build",
   category: "scene",
-  cost: "high",
+  cost: "very-high",
   title: "Build Video from Storyboard",
   annotations: { readOnly: false, openWorld: true },
   description:

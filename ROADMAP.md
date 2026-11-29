@@ -1,35 +1,36 @@
 # VibeFrame Roadmap
 
-This is a short public roadmap, not a release log. Completed work lives in
-[CHANGELOG.md](CHANGELOG.md); active bugs and feature requests should live in
-GitHub Issues.
+This is a short public roadmap, not a release log.
+Shipped work is in [CHANGELOG.md](CHANGELOG.md); bugs and feature requests belong in GitHub Issues.
 
-## Now
+## Now: longer films within a budget
 
-- Stabilize the generation flow end to end: `vibe init --from` ->
-  `vibe plan` -> `vibe build --dry-run --max-cost` -> `vibe build` ->
-  `vibe render`.
-- Keep `docs/cli-reference.md` generated from the live CLI schema.
-- Tighten provider setup, `vibe doctor`, and dry-run behavior so paid calls are
-  predictable before they run.
-- Keep MCP and CLI command surfaces aligned.
+- Continuity across many shots: one look every shot shares, and characters that stay the same from the first scene to the last.
+- A finished cut from `vibe assemble`: loudness brought to a delivery target, with the music, narration, and clip sound mixed in one step.
+- Stills made at the project's aspect ratio, so 16:9 clips are not cropped from 3:2 frames.
+- A five-minute short made end to end with the CLI, to test all of the above.
 
 ## Next
 
-- Improve image-to-video integration inside storyboard builds.
-- Add better transcript and narration timing into scene composition prompts.
-- Expand local/free fallbacks where provider APIs are optional.
-- Improve render diagnostics for Chrome, FFmpeg, and Hyperframes failures.
+- Clearer render diagnostics for Chrome, FFmpeg, and Hyperframes failures.
+- More local, free fallbacks where a provider is optional.
+- Public extension points for third-party providers.
 
 ## Later
 
-- Public extension points for third-party providers.
-- More resumable long-running project builds.
-- Server-side rendering options for large jobs.
+- Server-side rendering for large jobs.
+
+## Recently shipped
+
+- A record of every paid generation (`vibe take`), with spend totals, promotion of an earlier take, and extend and edit through the provider session.
+- Draft and final video tiers, so every shot can be drafted cheaply and only the chosen ones finished.
+- `--beat` lists and ranges, contact sheets of takes (`vibe take sheet`), and a free check of every clip a build receives.
+- A running cost cap for builds, and `--video-wait 0` to submit every clip and collect them on a later run without paying again.
+- Narration timing passed into scene composition, from a word-level transcript of each beat.
 
 ## Not Planned
 
-- A separate chat UI as the primary product. VibeFrame stays CLI-first and
-  agent-friendly.
-- Replacing Hyperframes as the browser scene renderer. VibeFrame builds around
-  that layer instead of competing with it.
+- A separate chat UI as the primary product.
+  VibeFrame stays CLI-first and agent-friendly.
+- Replacing Hyperframes as the browser scene renderer.
+  VibeFrame builds around that layer instead of competing with it.

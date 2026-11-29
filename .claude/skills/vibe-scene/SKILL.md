@@ -90,7 +90,7 @@ Hard rules for authored scene HTML:
 ## Low-Level Scene Commands
 
 ```bash
-vibe scene install-skill my-video --host auto
+vibe scene install-skill my-video
 vibe scene compose-prompts my-video --json
 vibe scene list-styles
 vibe scene add intro --project my-video --style announcement --headline "Hello"

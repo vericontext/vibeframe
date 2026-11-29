@@ -112,7 +112,7 @@ export class GeminiProvider implements AIProvider, ImageGenerator, TextGenerator
 
   // ── ImageGenerator ────────────────────────────────────────────────────
 
-  /** Nano Banana edits take up to 3 input images, Pro up to 14. */
+  /** Current Nano Banana models take up to 14 input images; an unknown model is held to 3. */
   maxEditImages(model?: string): number {
     return geminiImageCapabilities(resolveCatalogModel("gemini", "image", model).id).maxInputs;
   }

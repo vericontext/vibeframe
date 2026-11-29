@@ -37,7 +37,7 @@ Use the lower-level scene namespace only when you need direct scene operations:
 
 ```bash
 vibe scene lint index.html --project my-video --fix
-vibe render index.html --project my-video --quality draft
+vibe render my-video --root index.html --quality draft
 ```
 
 Use Hyperframes directly when the task is only HTML composition/rendering and

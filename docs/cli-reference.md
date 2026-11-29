@@ -131,13 +131,12 @@ Generated from the live `cost` field in `vibe schema --list`. Examples
 prefer public and agent-facing commands; legacy/internal commands remain
 listed in their command sections for compatibility.
 
-| Tier           | Count | Examples                                                                                                                                                                    | Per-call cost                                                                                     |
-| -------------- | ----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Free**       |    37 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `edit.noise-reduce` · `edit.upscale` · `generate.thumbnail` · +29 more             | FFmpeg only, no API call                                                                          |
-| **Low**        |    18 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `inspect.media` · +10 more | $0.01–$0.10 per call                                                                              |
-| **High**       |     7 | `audio.dub` · `edit.reframe` · `generate.image` · `remix.auto-shorts` · `remix.highlights` · `edit.image` · `generate.motion`                                               | $1–$5 per call                                                                                    |
-| **Very High**  |     4 | `generate.video` · `generate.video-extend` · `take.edit` · `take.extend`                                                                                                    | $5–$50+ per call                                                                                  |
-| **Not tagged** |    15 | `build` · `doctor` · `guide` · `init` · `plan` · `preview` · `render` · `setup` · +7 more                                                                                   | Utility/orchestration/reference commands; inspect command behavior before assuming provider spend |
+| Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
+| ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| **Free**      |    47 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +39 more                | local, no API call                              |
+| **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
+| **High**      |     9 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `edit.image` · `generate.motion` · +1 more     | about $0.01-$2 per call                         |
+| **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
 > includes a `costUsd` estimate when the command supports dry-run.
@@ -222,7 +221,7 @@ Mux a scene project's audio onto a rendered video, or crossfade-cut its generate
 Product surface: `advanced`
 Note: Standalone audio-mux stage; `render` does this automatically.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -246,7 +245,7 @@ Build a VibeFrame video project from STORYBOARD.md
 Product surface: `public`
 Note: Primary storyboard-to-video build engine.
 
-Cost tier: _not tagged_
+Cost tier: `very-high`
 
 **Parameters:**
 
@@ -291,7 +290,7 @@ Print a shell completion script for `vibe`
 Product surface: `advanced`
 Note: Shell ergonomics helper.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -304,7 +303,7 @@ Print CLI context/guidelines for AI agent integration
 Product surface: `agent`
 Note: Host-agent integration contract.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -317,7 +316,7 @@ Run sample edits on a test video (no API keys needed)
 Product surface: `advanced`
 Note: Smoke-test/demo helper, not a core workflow.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -331,7 +330,7 @@ Check system health and available commands
 Product surface: `public`
 Note: System and provider health check.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -346,7 +345,7 @@ Step-by-step guide for a vibe workflow (universal /vibe-\* slash-command equival
 Product surface: `public`
 Note: Workflow chooser and first-run guidance.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -360,7 +359,7 @@ Scaffold a VibeFrame project (video scene project or project-scope agent files)
 Product surface: `public`
 Note: Storyboard-to-video cold-start entrypoint.
 
-Cost tier: _not tagged_
+Cost tier: `low`
 
 **Parameters:**
 
@@ -385,7 +384,7 @@ Read STORYBOARD.md and show build plan, costs, missing cues, and provider needs
 Product surface: `public`
 Note: Storyboard-to-video planning contract.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -420,7 +419,7 @@ Cheap draft render for a quick visual check before the full `vibe render`
 Product surface: `public`
 Note: Cheap draft pre-render check.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -443,7 +442,7 @@ Render a VibeFrame video project to MP4/WebM/MOV
 Product surface: `public`
 Note: Project render entrypoint.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -468,7 +467,7 @@ Execute a YAML video pipeline (Video as Code)
 Product surface: `agent`
 Note: Automation surface for YAML pipelines.
 
-Cost tier: _not tagged_
+Cost tier: `very-high`
 
 **Parameters:**
 
@@ -490,7 +489,7 @@ Configure VibeFrame provider keys
 Product surface: `public`
 Note: Initial configuration helper.
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -621,7 +620,7 @@ Generate video thumbnail (OpenAI image) or extract best frame from video (Gemini
 
 Product surface: `public`
 
-Cost tier: `free`
+Cost tier: `high`
 
 **Parameters:**
 
@@ -778,7 +777,7 @@ Cost tier: `high`
 - `output` _(string)_ _(default: `"edited.png"`)_ - Output file path
 - `model` _(string)_ - Model: flash (default), lite, pro (Gemini); 2.5, flare, 2 (OpenAI); pro (Grok)
 - `ratio` _(string)_ - Output aspect ratio
-- `size` _(string)_ - Resolution: 1K, 2K, 4K (Gemini Pro only)
+- `size` _(string)_ - Resolution: 1K, 2K, 4K (Gemini; lite renders 1K only)
 - `dryRun` _(boolean)_ - Preview parameters without executing
 
 #### `vibe edit interpolate`
@@ -1228,7 +1227,7 @@ Add a new scene to a project: AI narration + image + per-scene HTML
 
 Product surface: `advanced`
 
-Cost tier: `free`
+Cost tier: `high`
 
 **Parameters:**
 
@@ -1334,7 +1333,7 @@ Submit host-authored scene HTML for one beat: validates with the Hyperframes lin
 
 Product surface: `advanced`
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
@@ -1681,7 +1680,7 @@ Contact sheet of a project's video takes: three frames a take, the one in each s
 
 Product surface: `advanced`
 
-Cost tier: _not tagged_
+Cost tier: `free`
 
 **Parameters:**
 
