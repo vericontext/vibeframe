@@ -390,11 +390,15 @@ export async function inspectRender(opts: RenderInspectOptions): Promise<RenderI
     );
   }
 
-  const beatTimings = await beatTimingsFromBuildReport(projectDir, opts.beatId);
+  // The footage cut overlaps its clips at each crossfade, so it is timed by
+  // its own assemble report, not by the beats laid end to end.
+  const footage = videoPath && !opts.beatId ? await footageTimings(projectDir, videoPath) : undefined;
+  const beatTimings = footage?.beats ?? (await beatTimingsFromBuildReport(projectDir, opts.beatId));
   const expectedDurationSec =
-    beatTimings.length > 0
+    footage?.totalDurationSec ??
+    (beatTimings.length > 0
       ? Number(beatTimings.reduce((sum, beat) => sum + beat.sceneDurationSec, 0).toFixed(3))
-      : await expectedDurationFromBuildReport(projectDir, opts.beatId);
+      : await expectedDurationFromBuildReport(projectDir, opts.beatId));
   if (expectedDurationSec !== undefined) checks.expectedDurationSec = expectedDurationSec;
   const expectedAudio = await renderExpectsAudio(projectDir, opts.beatId);
   checks.expectedAudio = expectedAudio;
@@ -937,6 +941,47 @@ async function expectedDurationFromBuildReport(
       .filter((n): n is number => n !== undefined);
     if (durations.length === 0) return undefined;
     return Number(durations.reduce((sum, value) => sum + value, 0).toFixed(3));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The timing of a footage cut (`vibe assemble --footage`), when `videoPath`
+ * is the output its `assemble-report.json` describes.
+ */
+async function footageTimings(
+  projectDir: string,
+  videoPath: string
+): Promise<{ totalDurationSec: number; beats: BeatTiming[] } | undefined> {
+  const reportPath = join(projectDir, "assemble-report.json");
+  if (!existsSync(reportPath)) return undefined;
+  try {
+    const report = JSON.parse(await readFile(reportPath, "utf-8")) as {
+      kind?: unknown;
+      output?: unknown;
+      totalDurationSec?: unknown;
+      beats?: Array<{ id?: unknown; startSec?: unknown; segmentDurationSec?: unknown; narrationDurationSec?: unknown }>;
+    };
+    if (report.kind !== "footage-assemble" || typeof report.output !== "string") return undefined;
+    if (resolve(projectDir, report.output) !== resolve(projectDir, videoPath)) return undefined;
+    const totalDurationSec = parseOptionalNumber(report.totalDurationSec);
+    if (totalDurationSec === undefined) return undefined;
+    const beats: BeatTiming[] = [];
+    for (const beat of report.beats ?? []) {
+      const start = parseOptionalNumber(beat.startSec);
+      const length = parseOptionalNumber(beat.segmentDurationSec);
+      if (typeof beat.id !== "string" || start === undefined || length === undefined) continue;
+      const narrationDurationSec = parseOptionalNumber(beat.narrationDurationSec);
+      beats.push({
+        id: beat.id,
+        start,
+        end: Number((start + length).toFixed(3)),
+        sceneDurationSec: length,
+        ...(narrationDurationSec !== undefined ? { narrationDurationSec } : {}),
+      });
+    }
+    return { totalDurationSec, beats };
   } catch {
     return undefined;
   }

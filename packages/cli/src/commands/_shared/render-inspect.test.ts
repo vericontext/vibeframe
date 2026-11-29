@@ -328,6 +328,42 @@ describe("render inspect parsers", () => {
     expect(result.retryWith).toContain(`vibe render ${dir} --beat hook --json`);
   });
 
+  it("expects the footage cut's own length and beat spans when inspecting it", async () => {
+    const dir = await makeTmp();
+    const videoPath = resolve(dir, "renders", "film.mp4");
+    await mkdir(resolve(dir, "renders"), { recursive: true });
+    await writeFile(videoPath, Buffer.alloc(0));
+    // Crossfades make the cut shorter than the beats laid end to end.
+    await writeFile(
+      resolve(dir, "build-report.json"),
+      JSON.stringify({ schemaVersion: "1", kind: "build", beats: [{ id: "a", sceneDurationSec: 5 }, { id: "b", sceneDurationSec: 5 }] }),
+      "utf-8"
+    );
+    await writeFile(
+      resolve(dir, "assemble-report.json"),
+      JSON.stringify({
+        schemaVersion: "1",
+        kind: "footage-assemble",
+        output: videoPath,
+        totalDurationSec: 9.4,
+        beats: [
+          { id: "a", startSec: 0, segmentDurationSec: 5 },
+          { id: "b", startSec: 4.4, segmentDurationSec: 5 },
+        ],
+      }),
+      "utf-8"
+    );
+
+    const footage = await inspectRender({ projectDir: dir, videoPath, writeReport: false });
+    expect(footage.checks.expectedDurationSec).toBe(9.4);
+
+    // Any other render of the project is still held to the build report.
+    const other = resolve(dir, "renders", "other.mp4");
+    await writeFile(other, Buffer.alloc(0));
+    const render = await inspectRender({ projectDir: dir, videoPath: other, writeReport: false });
+    expect(render.checks.expectedDurationSec).toBe(10);
+  });
+
   it("includes beat parameters in dry-run previews", async () => {
     const dir = await makeTmp();
 
