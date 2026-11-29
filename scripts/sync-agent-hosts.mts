@@ -25,6 +25,10 @@ if (!mode) {
 }
 
 const CLAUDE_FRONTMATTER_EXTRAS: Record<string, Record<string, string>> = {
+  publish: {
+    "argument-hint": '"[vX.Y.Z] [--dry-run]"',
+    "disable-model-invocation": "true",
+  },
   release: {
     "argument-hint": '"<patch|minor|major>"',
     "disable-model-invocation": "true",

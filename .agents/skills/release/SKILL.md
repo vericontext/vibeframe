@@ -140,7 +140,8 @@ gh pr create --fill --base main
     `fix:` commits landed after the bump, or if `CHANGELOG.md` has no
     `## [X.Y.Z]` entry. Do not create the tag by hand.
 
-13. Publishing stays manual. Run the `Publish to npm` workflow with the new tag.
+13. Publishing stays manual. Once the tag exists, the user runs `/publish`, which
+    dispatches the `Publish to npm` workflow with that tag and checks the result.
 
     Tags pushed by a workflow cannot trigger another workflow, so the automatic
     tag never dispatches `publish.yml` - that is what keeps the "CI never

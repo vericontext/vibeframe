@@ -32,7 +32,7 @@ A second rule decides *where* new guidance goes:
 | --- | --- | --- |
 | `AGENTS.md` | **Canonical** | Cross-host baseline. Codex/Cursor read it natively; Claude imports it via `CLAUDE.md`. Not copied anywhere. |
 | `CLAUDE.md` | **Canonical** | One line: `@AGENTS.md`. Keep it that way. |
-| `.agents/skills/<name>/SKILL.md` | **Canonical** | Source for the 5 cross-host workflow skills. |
+| `.agents/skills/<name>/SKILL.md` | **Canonical** | Source for the 6 cross-host workflow skills. |
 | `.claude/skills/<name>/SKILL.md` | **Generated** | From `.agents/skills/<name>/SKILL.md` + Claude-only frontmatter extras. Marked `DO NOT EDIT`. |
 | `.codex/config.toml` → `# >>> VibeFrame MCP server >>>` block | **Generated (partial)** | Only the marked block is managed; the rest of the file is hand-maintained Codex runtime config. |
 | `.cursor/mcp.json` → `mcpServers.vibeframe` | **Generated (partial)** | Only that key is managed; other `mcpServers` entries are preserved. No inline marker (JSON has no comments). |
