@@ -316,11 +316,14 @@ export function buildFootageAssembleArgs(opts: FootageAssembleArgsOptions): stri
     if (audioLabel) {
       const { thresholdDb, ratio, attackMs, releaseMs } = FOOTAGE_DEFAULTS.duck;
       const thresholdLinear = round3(Math.pow(10, thresholdDb / 20));
+      // sidechaincompress stops when its sidechain does, so the narration
+      // key is padded with silence: the bed keeps playing after the last line.
       filters.push(
         `${audioLabel}asplit=2[narA][narSC]`,
-        `[mb][narSC]sidechaincompress=threshold=${thresholdLinear}:ratio=${ratio}:` +
+        `[narSC]apad[narKey]`,
+        `[mb][narKey]sidechaincompress=threshold=${thresholdLinear}:ratio=${ratio}:` +
           `attack=${attackMs}:release=${releaseMs}[mduck]`,
-        `[mduck][narA]amix=inputs=2:normalize=0[mix]`
+        `[mduck][narA]amix=inputs=2:duration=first:normalize=0[mix]`
       );
       audioLabel = "[mix]";
     } else {
