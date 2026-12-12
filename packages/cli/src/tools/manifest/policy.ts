@@ -10,22 +10,9 @@
 
 import { z } from "zod";
 
-import { defineTool, type AnyTool, type ToolExecuteResult } from "../define-tool.js";
-import { executorFailure, failureFromError, type ExecutorFailure } from "../../commands/output.js";
+import { defineTool, type AnyTool } from "../define-tool.js";
 import { executeBudgetShow, executePolicyShow } from "../../runtime/executors.js";
-
-function failed(result: ExecutorFailure): ToolExecuteResult {
-  return { success: false, error: result.failure.error, failure: result.failure };
-}
-
-/** Run an executor; an exception (an unreadable store) is a structured failure, not a crash. */
-async function settle<T>(label: string, fn: () => T | ExecutorFailure | Promise<T | ExecutorFailure>): Promise<T | ExecutorFailure> {
-  try {
-    return await fn();
-  } catch (error) {
-    return executorFailure(failureFromError(error, `${label} failed`, { fallback: "general" }));
-  }
-}
+import { failed, settle } from "./job.js";
 
 export const policyShowTool = defineTool({
   name: "policy_show",

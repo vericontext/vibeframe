@@ -32,12 +32,12 @@ import {
 } from "../../runtime/executors.js";
 
 
-function failed(result: ExecutorFailure): ToolExecuteResult {
+export function failed(result: ExecutorFailure): ToolExecuteResult {
   return { success: false, error: result.failure.error, failure: result.failure };
 }
 
 /** Run an executor; an exception (an unreadable store) is a structured failure, not a crash. */
-async function settle<T>(label: string, fn: () => Promise<T | ExecutorFailure>): Promise<T | ExecutorFailure> {
+export async function settle<T>(label: string, fn: () => T | ExecutorFailure | Promise<T | ExecutorFailure>): Promise<T | ExecutorFailure> {
   try {
     return await fn();
   } catch (error) {

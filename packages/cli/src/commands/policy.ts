@@ -33,7 +33,7 @@ function unwrap<T extends { success: true }>(label: string, fn: () => T | Execut
 }
 
 /** The policy's rules, one per line, in the order the runtime applies them. */
-export function printPolicy(policy: ExecutionPolicy): void {
+function printPolicy(policy: ExecutionPolicy): void {
   const rows: Array<[string, string | undefined]> = [
     ["allowed operations", policy.allowedOperations?.join(", ")],
     ["allowed providers", policy.allowedProviders?.join(", ")],
