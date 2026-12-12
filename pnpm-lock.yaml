@@ -129,6 +129,9 @@ importers:
       '@vibeframe/ai-providers':
         specifier: workspace:*
         version: link:../ai-providers
+      ajv:
+        specifier: ^8.17.1
+        version: 8.17.1
       esbuild:
         specifier: ^0.24.0
         version: 0.24.2

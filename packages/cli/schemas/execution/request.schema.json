@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vibeframe.ai/schemas/execution/request.schema.json",
+  "title": "VibeFrame execution request",
+  "description": "One operation to run. The params are checked against the operation's capability descriptor (its parameters schema), which is built from the model catalog at run time, so this schema fixes only the envelope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operation", "params"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "operation": { "type": "string", "minLength": 1 },
+    "params": { "type": "object" }
+  }
+}

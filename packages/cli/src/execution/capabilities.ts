@@ -1,0 +1,199 @@
+/**
+ * Capability descriptors: what each operation takes, produces, costs, and
+ * where it runs. image.generate's providers and models are read from the
+ * image provider registry and the model catalog on every call, so a catalog
+ * edit changes the listing without a code change here.
+ */
+
+import { IMAGE_GENERATOR_PROVIDERS, defaultModel, listModels } from "@vibeframe/ai-providers";
+
+import {
+  CONTRACT_VERSION,
+  isOperationId,
+  type CapabilityDescriptor,
+  type OperationId,
+  type ParameterSchema,
+  type ParametersSchema,
+  type ProviderDescriptor,
+} from "./contract.js";
+
+/** The provider id of the built-in deterministic image generator. */
+export const MOCK_PROVIDER = "mock";
+
+/** Image output extensions every image path can write. */
+export const IMAGE_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const MEDIA_INPUT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime"];
+const MEDIA_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime"];
+
+const IMAGE_COMMON = ["provider", "prompt", "output"];
+
+/**
+ * The request parameters each real image provider honours, beyond the
+ * common ones. A provider added to the registry without an entry here
+ * accepts the common parameters, a model, and an aspect ratio.
+ */
+const IMAGE_PROVIDER_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
+  openai: ["model", "ratio", "size", "quality"],
+  gemini: ["model", "ratio", "resolution"],
+  grok: ["model", "ratio", "resolution", "quality"],
+};
+const MOCK_PARAMETERS = ["width", "height", "seed"];
+
+const dimension = (what: string): ParameterSchema => ({
+  type: "integer",
+  minimum: 1,
+  maximum: 8192,
+  description: `${what} in pixels.`,
+});
+
+const params = (required: string[], properties: Record<string, ParameterSchema>): ParametersSchema => ({
+  type: "object",
+  additionalProperties: false,
+  required,
+  properties,
+});
+
+function imageProviders(): ProviderDescriptor[] {
+  const real = IMAGE_GENERATOR_PROVIDERS.map((id): ProviderDescriptor => {
+    const models = listModels({ provider: id, kind: "image" });
+    return {
+      id,
+      mock: false,
+      location: "remote",
+      cost: "paid",
+      models: models.map((m) => ({ id: m.id, label: m.label, aliases: [...(m.aliases ?? [])], status: m.status })),
+      defaultModel: models.some((m) => m.default) ? defaultModel(id, "image").id : null,
+      parameters: [...IMAGE_COMMON, ...(IMAGE_PROVIDER_PARAMETERS[id] ?? ["model", "ratio"])],
+    };
+  });
+  return [
+    ...real,
+    {
+      id: MOCK_PROVIDER,
+      mock: true,
+      location: "local",
+      cost: "free",
+      models: [],
+      defaultModel: null,
+      parameters: [...IMAGE_COMMON, ...MOCK_PARAMETERS],
+    },
+  ];
+}
+
+function imageGenerate(): CapabilityDescriptor {
+  const providers = imageProviders();
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "image.generate",
+    capabilityVersion: "1",
+    description:
+      "Generate one image from a text prompt with a catalog image provider (paid, records a take) or the built-in mock provider (free, deterministic, no key).",
+    inputMediaTypes: [],
+    outputMediaTypes: IMAGE_OUTPUT_TYPES,
+    parameters: params(["prompt", "output"], {
+      provider: {
+        type: "string",
+        enum: providers.map((p) => p.id),
+        description: "Image provider. Default: the configured or first available provider with a key. The mock provider is used only when named.",
+      },
+      model: { type: "string", minLength: 1, description: "Catalog model id or alias for the provider. Default: the provider's catalog default." },
+      prompt: { type: "string", minLength: 1, description: "What to draw." },
+      output: { type: "string", minLength: 1, description: "Output file (.png, .jpg, .jpeg, .webp; the mock provider writes .png)." },
+      ratio: { type: "string", pattern: "^[0-9]+:[0-9]+$", description: "Aspect ratio, e.g. 16:9." },
+      size: { type: "string", pattern: "^[0-9]+x[0-9]+$", description: "Exact WxH size where the provider takes one." },
+      quality: { type: "string", enum: ["low", "medium", "high"], description: "Quality tier where the provider has one." },
+      resolution: { type: "string", minLength: 1, description: "Size class where the provider has one (Gemini 1K/2K/4K, Grok 1k/2k)." },
+      width: dimension("Image width, required with the mock provider,"),
+      height: dimension("Image height, required with the mock provider,"),
+      seed: { type: "integer", minimum: 0, maximum: 4294967295, description: "Mock seed; the same request and seed give the same bytes." },
+    }),
+    providers,
+    executionMode: "sync",
+    cost: {
+      kind: "paid",
+      basis: "Catalog list price of the provider's model per image, recorded on the take; the mock provider is free.",
+      unit: "image",
+    },
+    location: "remote",
+  };
+}
+
+const LOCAL_COST = { kind: "free" as const, basis: "Runs FFmpeg on this machine; no provider is called.", unit: "operation" };
+
+function mediaResize(): CapabilityDescriptor {
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "media.resize",
+    capabilityVersion: "1",
+    description: "Scale an image or video to exactly width x height with FFmpeg (aspect ratio is not preserved).",
+    inputMediaTypes: MEDIA_INPUT_TYPES,
+    outputMediaTypes: MEDIA_OUTPUT_TYPES,
+    parameters: params(["input", "width", "height", "output"], {
+      input: { type: "string", minLength: 1, description: "Source image or video." },
+      width: dimension("Output width"),
+      height: dimension("Output height"),
+      output: { type: "string", minLength: 1, description: "Output file (.png, .jpg, .jpeg, .webp, .gif, .mp4, .mov)." },
+    }),
+    providers: [],
+    executionMode: "sync",
+    cost: LOCAL_COST,
+    location: "local",
+  };
+}
+
+function mediaThumbnail(): CapabilityDescriptor {
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "media.thumbnail",
+    capabilityVersion: "1",
+    description: "Make a single-frame thumbnail of exactly width x height from an image or video: scaled to cover, then center-cropped.",
+    inputMediaTypes: MEDIA_INPUT_TYPES,
+    outputMediaTypes: IMAGE_OUTPUT_TYPES,
+    parameters: params(["input", "width", "height", "output"], {
+      input: { type: "string", minLength: 1, description: "Source image or video." },
+      width: dimension("Thumbnail width"),
+      height: dimension("Thumbnail height"),
+      output: { type: "string", minLength: 1, description: "Output image (.png, .jpg, .jpeg, .webp)." },
+      time: { type: "number", minimum: 0, description: "Seconds into a video to take the frame from. Default 0. Video inputs only." },
+    }),
+    providers: [],
+    executionMode: "sync",
+    cost: LOCAL_COST,
+    location: "local",
+  };
+}
+
+function mediaInspect(): CapabilityDescriptor {
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "media.inspect",
+    capabilityVersion: "1",
+    description: "Probe a media file with ffprobe: streams and container format, returned in the receipt's result.",
+    inputMediaTypes: ["image/*", "video/*", "audio/*"],
+    outputMediaTypes: [],
+    parameters: params(["input"], {
+      input: { type: "string", minLength: 1, description: "Media file to probe." },
+    }),
+    providers: [],
+    executionMode: "sync",
+    cost: { ...LOCAL_COST, basis: "Runs ffprobe on this machine; no provider is called." },
+    location: "local",
+  };
+}
+
+const BUILDERS: Record<OperationId, () => CapabilityDescriptor> = {
+  "image.generate": imageGenerate,
+  "media.resize": mediaResize,
+  "media.thumbnail": mediaThumbnail,
+  "media.inspect": mediaInspect,
+};
+
+/** Every operation's descriptor, built now from the registry and catalog. */
+export function listCapabilities(): CapabilityDescriptor[] {
+  return Object.values(BUILDERS).map((build) => build());
+}
+
+/** One operation's descriptor, or undefined for an unknown id. */
+export function getCapability(id: string): CapabilityDescriptor | undefined {
+  return isOperationId(id) ? BUILDERS[id]() : undefined;
+}

@@ -1,0 +1,152 @@
+/**
+ * The execution contract: what a caller can ask VibeFrame to run, how it
+ * asks, and the receipt it gets back.
+ *
+ * A caller lists capability descriptors (one per operation), sends one
+ * execution request, and receives one receipt recording what ran, what it
+ * read and wrote (by content hash), what it cost and on what basis, and
+ * whether the outputs passed technical validation. The JSON Schemas for
+ * these shapes live in `packages/cli/schemas/execution/` and carry the same
+ * `schemaVersion`; bump CONTRACT_VERSION and the schemas together.
+ */
+
+import type { StructuredError } from "../commands/output.js";
+
+export const CONTRACT_VERSION = "1";
+
+export const OPERATION_IDS = ["image.generate", "media.resize", "media.thumbnail", "media.inspect"] as const;
+export type OperationId = (typeof OPERATION_IDS)[number];
+
+export function isOperationId(value: string): value is OperationId {
+  return (OPERATION_IDS as readonly string[]).includes(value);
+}
+
+/** The subset of JSON Schema a parameter is described with. */
+export interface ParameterSchema {
+  type: "string" | "integer" | "number";
+  description: string;
+  enum?: string[];
+  pattern?: string;
+  minLength?: number;
+  minimum?: number;
+  maximum?: number;
+}
+
+export interface ParametersSchema {
+  type: "object";
+  additionalProperties: false;
+  required: string[];
+  properties: Record<string, ParameterSchema>;
+}
+
+export type CostKind = "free" | "paid";
+export type Location = "local" | "remote";
+
+export interface ProviderModel {
+  id: string;
+  label: string;
+  aliases: string[];
+  status: string;
+}
+
+export interface ProviderDescriptor {
+  id: string;
+  /** True for the built-in deterministic provider that calls nothing. */
+  mock: boolean;
+  location: Location;
+  cost: CostKind;
+  /** Catalog models this provider serves for the operation; empty for the mock. */
+  models: ProviderModel[];
+  defaultModel: string | null;
+  /** The request parameters this provider accepts. */
+  parameters: string[];
+}
+
+export interface CapabilityDescriptor {
+  schemaVersion: typeof CONTRACT_VERSION;
+  operation: OperationId;
+  capabilityVersion: string;
+  description: string;
+  inputMediaTypes: string[];
+  outputMediaTypes: string[];
+  parameters: ParametersSchema;
+  /** Empty for operations that run locally without a provider. */
+  providers: ProviderDescriptor[];
+  executionMode: "sync";
+  cost: { kind: CostKind; basis: string; unit: string };
+  /** Where the default provider runs; each provider states its own. */
+  location: Location;
+}
+
+export interface ExecutionRequest {
+  schemaVersion?: typeof CONTRACT_VERSION;
+  operation: string;
+  params: Record<string, unknown>;
+}
+
+export interface ExecutionContext {
+  /** Relative paths in the request resolve against this directory. */
+  cwd: string;
+  via: "cli" | "mcp";
+}
+
+export type ArtifactMediaType = "image" | "video" | "audio" | "other";
+
+export interface Artifact {
+  role: "input" | "output";
+  /** Absolute path. */
+  path: string;
+  hash: { algorithm: "sha256"; value: string };
+  bytes: number;
+  mediaType: ArtifactMediaType;
+  /** Detected from the file's magic bytes, not its extension. */
+  mimeType: string;
+  width?: number;
+  height?: number;
+}
+
+export type CostBasis = "none" | "reported" | "metered" | "estimate" | "upper-bound";
+
+export interface ReceiptCost {
+  usd: number;
+  currency: "USD";
+  basis: CostBasis;
+  /** True when the figure is what the provider reported or what was metered. */
+  verified: boolean;
+}
+
+export type CheckName = "exists" | "mime" | "dimensions";
+
+export interface ValidationCheck {
+  name: CheckName;
+  status: "passed" | "failed";
+  expected?: string;
+  actual?: string;
+}
+
+export interface Receipt {
+  schemaVersion: typeof CONTRACT_VERSION;
+  executionId: string;
+  operation: OperationId;
+  status: "completed" | "failed";
+  /** The parameters as asked. */
+  request: Record<string, unknown>;
+  provider: string | null;
+  model: string | null;
+  inputs: Artifact[];
+  outputs: Artifact[];
+  timing: { startedAt: string; finishedAt: string; durationMs: number };
+  cost: ReceiptCost;
+  validation: {
+    technical: { status: "passed" | "failed" | "skipped"; checks: ValidationCheck[] };
+    semantic: { status: "not-performed" };
+  };
+  /** Operation data that is not a file, e.g. the probe of media.inspect. */
+  result?: Record<string, unknown>;
+  /** The take a paid generation recorded; its cost is the take's. */
+  takeId?: string;
+  error?: { code: string; message: string; kind?: string };
+}
+
+/** A run returns a receipt (which may be failed); a rejected request returns a structured error. */
+export type ExecutionResult = { ok: true; receipt: Receipt } | { ok: false; failure: StructuredError };

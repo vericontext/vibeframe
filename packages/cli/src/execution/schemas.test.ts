@@ -1,0 +1,116 @@
+/**
+ * The committed JSON Schemas describe what the code emits: every capability
+ * descriptor and the receipts of the mock, real-adapter, and local paths
+ * validate, and a malformed receipt does not. The schemas forbid unknown
+ * properties, so a field added to the types without the schema fails here.
+ */
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import Ajv2020 from "ajv/dist/2020.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
+import { createFakeProviderNetwork } from "../testing/fake-provider-network.js";
+import { CONTRACT_VERSION, OPERATION_IDS, type ExecutionResult, type Receipt } from "./contract.js";
+import { listCapabilities } from "./capabilities.js";
+import { executeOperation } from "./execute.js";
+
+const SCHEMA_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "schemas", "execution");
+const load = (name: string) => JSON.parse(readFileSync(join(SCHEMA_DIR, `${name}.schema.json`), "utf-8")) as Record<string, unknown>;
+
+const schemas = { capability: load("capability"), request: load("request"), receipt: load("receipt") };
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+const validateCapability = ajv.compile(schemas.capability);
+const validateRequest = ajv.compile(schemas.request);
+const validateReceipt = ajv.compile(schemas.receipt);
+
+function expectValid(validate: typeof validateReceipt, value: unknown): void {
+  const ok = validate(value);
+  expect(validate.errors ?? []).toEqual([]);
+  expect(ok).toBe(true);
+}
+
+let cwd: string;
+const savedEnv = { ...process.env };
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), "vibe-exec-schema-"));
+});
+
+afterEach(() => {
+  process.env = { ...savedEnv };
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+async function receipt(operation: string, params: Record<string, unknown>): Promise<Receipt> {
+  const result: ExecutionResult = await executeOperation({ operation, params }, { cwd, via: "cli" });
+  if (!result.ok) throw new Error(`expected a receipt, got ${result.failure.code}: ${result.failure.error}`);
+  return result.receipt;
+}
+
+describe("the committed schemas", () => {
+  it("each has an $id and the contract's schema version", () => {
+    for (const schema of Object.values(schemas)) {
+      expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+      expect(typeof schema.$id).toBe("string");
+      expect((schema.properties as Record<string, { const?: string }>).schemaVersion.const).toBe(CONTRACT_VERSION);
+    }
+    const operations = (schemas.receipt.properties as Record<string, { enum?: string[] }>).operation.enum;
+    expect(operations).toEqual([...OPERATION_IDS]);
+    expect((schemas.capability.properties as Record<string, { enum?: string[] }>).operation.enum).toEqual([...OPERATION_IDS]);
+  });
+
+  it("validate every capability descriptor", () => {
+    for (const descriptor of listCapabilities()) expectValid(validateCapability, descriptor);
+  });
+
+  it("validate requests", () => {
+    expectValid(validateRequest, { operation: "media.inspect", params: { input: "a.png" } });
+    expectValid(validateRequest, { schemaVersion: CONTRACT_VERSION, operation: "media.inspect", params: {} });
+    expect(validateRequest({ operation: "media.inspect" })).toBe(false);
+    expect(validateRequest({ operation: "media.inspect", params: {}, apiKey: "x" })).toBe(false);
+  });
+
+  it("validate a mock receipt and reject a malformed one", async () => {
+    const mock = await receipt("image.generate", { provider: "mock", prompt: "schema", width: 32, height: 16, output: "m.png" });
+    expect(mock.schemaVersion).toBe(CONTRACT_VERSION);
+    expectValid(validateReceipt, mock);
+
+    expect(validateReceipt({ ...mock, schemaVersion: "0" })).toBe(false);
+    expect(validateReceipt({ ...mock, cost: { usd: 0, basis: "none" } })).toBe(false);
+    expect(validateReceipt({ ...mock, outputs: [{ ...mock.outputs[0], hash: { algorithm: "md5", value: "x" } }] })).toBe(false);
+    expect(validateReceipt({ ...mock, apiKey: "sk-secret" })).toBe(false);
+    const withoutId: Record<string, unknown> = { ...mock };
+    delete withoutId.executionId;
+    expect(validateReceipt(withoutId)).toBe(false);
+  });
+
+  it("validate a real-adapter receipt over the fake network", async () => {
+    process.env.OPENAI_API_KEY = "test-openai";
+    delete process.env.VIBE_TAKES;
+    const net = createFakeProviderNetwork();
+    net.install();
+    try {
+      const real = await receipt("image.generate", { provider: "openai", prompt: "schema", output: "r.png" });
+      expect(real.takeId).toBeDefined();
+      expectValid(validateReceipt, real);
+      expect(JSON.stringify(real)).not.toContain("test-openai");
+
+      const failed = await receipt("image.generate", { provider: "openai", prompt: "schema", size: "1024x1024", output: "f.png" });
+      expect(failed.status).toBe("failed");
+      expectValid(validateReceipt, failed);
+    } finally {
+      net.uninstall();
+    }
+  });
+
+  it.skipIf(!ffmpegToolsAvailable())("validate local operation receipts", async () => {
+    await receipt("image.generate", { provider: "mock", prompt: "schema", width: 64, height: 64, output: "in.png" });
+    expectValid(validateReceipt, await receipt("media.resize", { input: "in.png", width: 32, height: 32, output: "out.png" }));
+    expectValid(validateReceipt, await receipt("media.thumbnail", { input: "in.png", width: 16, height: 9, output: "thumb.jpg" }));
+    expectValid(validateReceipt, await receipt("media.inspect", { input: "in.png" }));
+  });
+});
