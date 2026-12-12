@@ -45,7 +45,7 @@ function inScope(job: Job, scope: WorkspaceScope): boolean {
 const DEFAULT_WAIT_POLL_MS = 500;
 
 /** Read the job store without writing it, and close it again. */
-function readStore<T>(stateDir: string, read: (store: JobStore) => T): T {
+export function readStore<T>(stateDir: string, read: (store: JobStore) => T): T {
   const store = openJobStore(stateDir, { readOnly: true });
   try {
     return read(store);

@@ -56,6 +56,12 @@ export interface WorkflowStepState {
   requestHash?: string;
   error?: WorkflowRunError;
   approval?: WorkflowStepApproval;
+  /**
+   * Earlier jobs of this step that a resume replaced with a new job, oldest
+   * first: the step's request (or what it reads) changed, so the new job
+   * gets its own idempotency key.
+   */
+  supersededJobIds?: string[];
 }
 
 export interface WorkflowRunRecord {

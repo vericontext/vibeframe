@@ -1,7 +1,9 @@
 /**
  * Declarative media workflows: the definition format, its loader and
- * validator, references and conditions, the plan and the estimate. Pure:
- * nothing here starts a job, touches the job store or calls a provider.
+ * validator, references and conditions, the plan and the estimate (pure:
+ * they start no job, touch no job store and call no provider); the
+ * orchestrator the runtime runs workflow runs with; the workflow receipt;
+ * and the executors the CLI and the MCP tools share.
  */
 
 export {
@@ -32,3 +34,46 @@ export { allowedRoots, findCycle, insideAllowedRoots, validateSteps, validateWor
 export { evaluateWhen, parseReference, parseTemplate, resolveParams, templateReferences, type Reference, type Template } from "./resolve.js";
 export { planWorkflow, type PlannedStep, type WorkflowPlan } from "./plan.js";
 export { estimateWorkflow, type StepEstimate, type WorkflowEstimate } from "./estimate.js";
+export {
+  createWorkflowOrchestrator,
+  definitionHash,
+  isRunEnded,
+  stepIdempotencyKey,
+  type OrchestratorResult,
+  type WorkflowOrchestrator,
+  type WorkflowOrchestratorOptions,
+  type WorkflowResumeInput,
+  type WorkflowStartInput,
+} from "./orchestrator.js";
+export {
+  WORKFLOW_RECEIPT_VERSION,
+  buildWorkflowReceipt,
+  stepCost,
+  type WorkflowEndStatus,
+  type WorkflowReceipt,
+  type WorkflowReceiptArtifact,
+  type WorkflowStepCost,
+  type WorkflowStepReceipt,
+} from "./receipt.js";
+export {
+  executeWorkflowApprove,
+  executeWorkflowEstimate,
+  executeWorkflowInspect,
+  executeWorkflowList,
+  executeWorkflowPlan,
+  executeWorkflowReject,
+  executeWorkflowRun,
+  executeWorkflowValidate,
+  type WorkflowDecisionResult,
+  type WorkflowEstimateResult,
+  type WorkflowInspectResult,
+  type WorkflowListResult,
+  type WorkflowPlanResult,
+  type WorkflowReadContext,
+  type WorkflowRunOptions,
+  type WorkflowRunResult,
+  type WorkflowRunSummary,
+  type WorkflowSourceOptions,
+  type WorkflowStepView,
+  type WorkflowValidateResult,
+} from "./executors.js";

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vibeframe.ai/schemas/workflow/receipt.schema.json",
+  "title": "VibeFrame workflow receipt",
+  "description": "What one workflow run did, built when the run ends: each step with its status, the durable job it became, that job's execution receipt, the artifacts it wrote (by sha256) and its cost; the totals; and where the run's own budget stands. Amounts are decimal strings of USD. A step's receipt is a VibeFrame execution receipt (execution/receipt.schema.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "workflow", "runId", "status", "inputs", "timing", "steps", "totals", "budget"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "definitionHash"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "const": "1" },
+        "definitionHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "runId": { "type": "string", "pattern": "^wf_[0-9a-z]+_[0-9a-f]{8}$" },
+    "status": { "enum": ["completed", "failed", "budget_stopped", "rejected"] },
+    "inputs": { "description": "The workflow inputs the run used, defaults applied and file inputs as absolute paths.", "type": "object" },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startedAt", "finishedAt", "durationMs"],
+      "properties": {
+        "startedAt": { "$ref": "#/$defs/timestamp" },
+        "finishedAt": { "$ref": "#/$defs/timestamp" },
+        "durationMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "error": { "$ref": "#/$defs/error" },
+    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimatedUsd", "confirmedUsd", "committedUsd", "unknownSteps"],
+      "properties": {
+        "estimatedUsd": { "$ref": "#/$defs/usd" },
+        "confirmedUsd": { "$ref": "#/$defs/usd" },
+        "committedUsd": { "$ref": "#/$defs/usd" },
+        "unknownSteps": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+      }
+    },
+    "budget": {
+      "description": "The run's own budget in the job store ledger; limit and remaining are null when the workflow sets no budget.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit", "reserved", "settled", "remaining"],
+      "properties": {
+        "limit": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/usd" }] },
+        "reserved": { "$ref": "#/$defs/usd" },
+        "settled": { "$ref": "#/$defs/usd" },
+        "remaining": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/signedUsd" }] }
+      }
+    }
+  },
+  "$defs": {
+    "usd": {
+      "description": "A non-negative amount of USD as a plain decimal string with at most six decimals.",
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+    },
+    "signedUsd": {
+      "description": "An amount of USD that may be negative (a budget overrun by a reported charge).",
+      "type": "string",
+      "pattern": "^-?[0-9]+(\\.[0-9]{1,6})?$"
+    },
+    "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" },
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" },
+        "stepId": { "$ref": "#/$defs/name" },
+        "kind": { "type": "string" },
+        "data": { "type": "object" }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "operation", "status", "artifacts", "cost"],
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "operation": { "enum": ["approval", "image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate"] },
+        "status": { "enum": ["pending", "running", "completed", "failed", "skipped", "waiting_approval", "not_run", "unknown", "rejected"] },
+        "jobId": { "type": "string", "minLength": 1 },
+        "executionId": { "type": "string", "pattern": "^exec_[0-9a-z]+_[0-9a-f]{8}$" },
+        "receipt": { "$ref": "https://vibeframe.ai/schemas/execution/receipt.schema.json" },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "mimeType", "bytes", "sha256"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "mimeType": { "type": "string", "minLength": 1 },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "cost": {
+          "description": "Where the step's cost ended up. usd is present unless the status is unknown.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "basis"],
+          "properties": {
+            "status": { "enum": ["estimated", "reserved", "committed", "confirmed", "unknown"] },
+            "usd": { "$ref": "#/$defs/usd" },
+            "basis": { "enum": ["none", "reported", "metered", "estimate", "upper-bound"] }
+          },
+          "if": { "properties": { "status": { "const": "unknown" } } },
+          "then": { "properties": { "usd": false } },
+          "else": { "required": ["usd"] }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    }
+  }
+}

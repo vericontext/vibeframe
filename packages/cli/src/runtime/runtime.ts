@@ -7,6 +7,10 @@
  * flight, starts the loopback listener, publishes its port and token in
  * the lock, and ticks the engine on its interval. Jobs therefore run
  * whether or not the client that submitted them is still there.
+ *
+ * Workflow runs live here too: the workflow orchestrator continues the runs
+ * a stopped runtime left open after the engine's recovery, advances them on
+ * each tick and whenever a job changes, and takes the `workflow_*` methods.
  */
 
 import { randomBytes } from "node:crypto";
@@ -15,6 +19,7 @@ import { jobError } from "../commands/output.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
+import { createWorkflowOrchestrator, type WorkflowOrchestrator } from "../workflow/orchestrator.js";
 import { probeNonce } from "./client.js";
 import { createJobEngine, type JobEngine, type JobEngineHooks, type JobEngineOptions, type RecoveryReport } from "./engine.js";
 import type { PingResult, RuntimeMethod } from "./protocol.js";
@@ -43,6 +48,9 @@ export interface RuntimeHandle {
   readonly engine: JobEngine;
   readonly store: JobStore;
   readonly recovery: RecoveryReport;
+  readonly orchestrator: WorkflowOrchestrator;
+  /** The workflow runs a stopped runtime left open, continued at start. */
+  readonly workflowRecovery: { runs: string[] };
   /** Graceful: stop intake, let in-flight work finish, close the store, release the lock. */
   stop(): Promise<void>;
   /** For tests: drop everything with no state change and keep the lock file, as a crash would. */
@@ -59,8 +67,12 @@ function str(params: Record<string, unknown>, name: string): string | undefined 
   return typeof params[name] === "string" ? (params[name] as string) : undefined;
 }
 
-/** The runtime's request handler: checks each method's params and hands them to the engine. */
-function handlerFor(engine: JobEngine, store: JobStore, nonce: string) {
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The runtime's request handler: checks each method's params and hands them to the engine or the workflow orchestrator. */
+function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOrchestrator, nonce: string) {
   return async (method: RuntimeMethod, params: Record<string, unknown>): Promise<HandlerResult> => {
     switch (method) {
       case "ping": {
@@ -103,6 +115,45 @@ function handlerFor(engine: JobEngine, store: JobStore, nonce: string) {
         const result = method === "approve" ? await engine.approve(id, via) : await engine.reject(id, via, reason as string | undefined);
         return result.ok ? { ok: true, result: { job: result.job } } : { ok: false, error: result.failure };
       }
+      case "workflow_start":
+      case "workflow_resume": {
+        const cwd = str(params, "cwd");
+        const via = str(params, "via") as JobVia | undefined;
+        const { definition, sourcePath, runId } = params;
+        const inputs = params.inputs ?? {};
+        if (!cwd) return bad(`${method} needs cwd.`);
+        if (!via || !VIAS.includes(via)) return bad(`${method} needs via "cli" or "mcp".`);
+        // The client is untrusted: the orchestrator validates the definition again before anything runs.
+        if (!isObject(definition)) return bad(`${method} needs the workflow definition as a JSON object.`);
+        if (!isObject(inputs)) return bad("inputs must be a JSON object.");
+        if (sourcePath !== undefined && sourcePath !== null && typeof sourcePath !== "string") return bad("sourcePath must be a string.");
+        if (runId !== undefined && (method !== "workflow_resume" || typeof runId !== "string" || runId.length === 0)) {
+          return bad("runId is a non-empty string, and only workflow_resume takes it.");
+        }
+        const input = { definition, inputs, cwd, via, ...(typeof sourcePath === "string" ? { sourcePath } : {}) };
+        if (method === "workflow_start") {
+          const started = await orchestrator.start(input);
+          return started.ok ? { ok: true, result: { run: started.run } } : { ok: false, error: started.failure };
+        }
+        const resumed = await orchestrator.resume({ ...input, ...(typeof runId === "string" ? { runId } : {}) });
+        return resumed.ok ? { ok: true, result: { run: resumed.run, resumed: resumed.resumed } } : { ok: false, error: resumed.failure };
+      }
+      case "workflow_approve":
+      case "workflow_reject": {
+        const runId = str(params, "runId");
+        const via = str(params, "via") as JobVia | undefined;
+        const { step, reason } = params;
+        if (!runId) return bad(`${method} needs a workflow run id.`);
+        if (!via || !VIAS.includes(via)) return bad(`${method} needs via "cli" or "mcp".`);
+        if (step !== undefined && (typeof step !== "string" || step.length === 0)) return bad("step must be a non-empty string.");
+        if (reason !== undefined && (typeof reason !== "string" || method !== "workflow_reject")) return bad("reason is a string, and only workflow_reject takes it.");
+        const options = { via, ...(typeof step === "string" ? { step } : {}) };
+        const result =
+          method === "workflow_approve"
+            ? await orchestrator.approve(runId, options)
+            : await orchestrator.reject(runId, { ...options, ...(typeof reason === "string" ? { reason } : {}) });
+        return result.ok ? { ok: true, result: { run: result.run, steps: result.steps } } : { ok: false, error: result.failure };
+      }
     }
   };
 }
@@ -118,6 +169,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   const lock: RuntimeLock = await acquireRuntimeLock(stateDir, { probe: probeNonce });
   let store: JobStore | undefined;
   let server: RuntimeServer | undefined;
+  let orchestrator: WorkflowOrchestrator | undefined;
   try {
     store = openJobStore(stateDir);
     const engine = createJobEngine({
@@ -129,17 +181,24 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       now: options.now,
       hooks: options.hooks,
       log,
+      onJobChange: () => void orchestrator?.advance(),
     });
+    const workflows = createWorkflowOrchestrator({ store, engine, stateDir, now: options.now, log });
+    orchestrator = workflows;
     const recovery = await engine.recover();
+    const workflowRecovery = await workflows.recover();
     const token = randomBytes(32).toString("hex");
-    server = await startRuntimeServer({ token, handle: handlerFor(engine, store, lock.nonce) });
+    server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce) });
     await lock.publishEndpoint({ port: server.port, token });
 
     let timer: NodeJS.Timeout | undefined;
     let running = true;
     const loop = () => {
       if (!running) return;
-      engine.tick().catch((error: unknown) => log(`tick failed: ${error instanceof Error ? error.message : String(error)}`));
+      engine
+        .tick()
+        .then(() => workflows.advance())
+        .catch((error: unknown) => log(`tick failed: ${error instanceof Error ? error.message : String(error)}`));
       timer = setTimeout(loop, pollIntervalMs);
       timer.unref();
     };
@@ -159,11 +218,14 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       engine,
       store: openStore,
       recovery,
+      orchestrator: workflows,
+      workflowRecovery,
       async stop() {
         if (!running) return;
         running = false;
         clearTimeout(timer);
         await listener.close();
+        await workflows.drain();
         await engine.drain();
         openStore.close();
         await lock.release();
@@ -171,6 +233,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       abandon() {
         running = false;
         clearTimeout(timer);
+        workflows.halt();
         engine.halt();
         listener.destroy();
         openStore.close();
@@ -178,6 +241,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       },
     };
   } catch (error) {
+    orchestrator?.halt();
     server?.destroy();
     store?.close();
     await lock.release();
