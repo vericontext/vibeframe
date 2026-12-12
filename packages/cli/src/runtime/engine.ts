@@ -19,6 +19,19 @@
  * checked against the size and digest the provider declared, copied to the
  * requested output, its take settled once, and its receipt built.
  *
+ * The execution policy is decided by `prepareOperation` (the contract's one
+ * enforcement point) at submit, at every dispatch and at retry, so a policy
+ * changed since submit refuses at dispatch before any provider request. A
+ * job the policy holds for approval starts in `waiting_approval` and is
+ * sent only after `approve`. Under a spend limit a priced paid job reserves
+ * its estimate in the same store commit that creates it (or retries it),
+ * and each attempt's reservation is closed in the same commit as the state
+ * that ends it: settled at the reported charge (`confirmed`) or the
+ * estimate (`committed`) when the provider may have billed, released when
+ * nothing was sent or the provider confirmed there is no charge, and kept
+ * while the outcome is unknown. Each tick also ends jobs that ran past the
+ * policy's maximum duration.
+ *
  * Nothing here sleeps: the runtime calls `tick()` on its interval, and
  * tests call `tick()` and `idle()` themselves.
  */
@@ -41,14 +54,29 @@ import {
 
 import { executeVideoGenerate, type VideoGenerateResult } from "../commands/ai-video.js";
 import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
-import { failureFromError, jobError, notFoundError, providerFailure, type StructuredError } from "../commands/output.js";
+import { failureFromError, jobError, notFoundError, policyError, providerFailure, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { getCapability } from "../execution/capabilities.js";
-import type { ReceiptCost } from "../execution/contract.js";
-import { buildReceipt, newExecutionId, prepareOperation, resolveFileParam, type Outcome } from "../execution/execute.js";
+import type { Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
+import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, type Outcome } from "../execution/execute.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
-import { hashJobRequest, type Job, type JobArtifact, type JobError, type JobPatch, type JobRequest, type JobStore, type JobVia } from "../jobs/store.js";
+import {
+  JobStoreError,
+  hashJobRequest,
+  type Job,
+  type JobArtifact,
+  type JobError,
+  type JobPatch,
+  type JobRequest,
+  type JobStore,
+  type JobVia,
+  type ReserveRequest,
+  type TransitionBudget,
+} from "../jobs/store.js";
+import type { BudgetSnapshot, CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
+import { ZERO, compare, formatUsd, fromEstimatorUsd, parseUsd } from "../policy/money.js";
+import { evaluatePolicy, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { settleSubmittedTake } from "../takes/settle.js";
 import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
 import { ApiKeyError } from "../utils/api-key-error.js";
@@ -59,6 +87,8 @@ export const EXTERNAL_STATE_UNKNOWN = "EXTERNAL_STATE_UNKNOWN";
 export const ARTIFACT_DOWNLOAD_FAILED = "ARTIFACT_DOWNLOAD_FAILED";
 export const OUTPUT_DELIVERY_FAILED = "OUTPUT_DELIVERY_FAILED";
 export const PROVIDER_JOB_FAILED = "PROVIDER_JOB_FAILED";
+/** The error of a job someone rejected while it waited for approval. */
+export const JOB_REJECTED = "JOB_REJECTED";
 
 /**
  * Failures after the provider finished the job. `job retry` on one goes
@@ -131,6 +161,12 @@ export interface JobEngine {
   submit(input: JobSubmitInput): Promise<EngineResult<{ job: Job; replay: boolean }>>;
   cancel(jobId: string): Promise<EngineResult<{ job: Job }>>;
   retry(jobId: string, options?: { acknowledgeUnknown?: boolean }): Promise<EngineResult<{ job: Job }>>;
+  /** Send a job that waits for approval: it moves to queued, its reservation still held. */
+  approve(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>>;
+  /** End a job that waits for approval without sending it; its reservation is released. */
+  reject(jobId: string, via: JobVia, reason?: string): Promise<EngineResult<{ job: Job }>>;
+  /** Where the shared budget stands against the policy's spend limit (no limit when none is set or the policy cannot be read). */
+  budget(): BudgetSnapshot;
   /** Reconcile what a stopped runtime left in flight. Run once, before the first tick. */
   recover(): Promise<RecoveryReport>;
   /** Start queued jobs into free slots. */
@@ -172,6 +208,111 @@ function mayHaveBilled(jobId: string, provider: string | null, detail: string): 
 function reportedCost(usage: VideoUsage): ReceiptCost | undefined {
   const usd = priceRecord({ ...usage, at: Date.now() });
   return usd === undefined ? undefined : { usd: Number(usd.toFixed(6)), currency: "USD", basis: "reported", verified: true };
+}
+
+/** The decision recorded for a job no policy restricted. */
+const NO_POLICY: PolicyDecision = { outcome: "allowed", rules: [] };
+
+/**
+ * What a new attempt holds against the budget: its estimate, when a spend
+ * limit is set and the estimate is a known amount above zero. Unpriced and
+ * free work reserves nothing.
+ */
+function reservationFor(estimate: CostEstimate, policy: ExecutionPolicy | null): ReserveRequest | undefined {
+  const limit = policy?.maxSpendUsd;
+  if (limit === undefined || estimate.status !== "estimated" || estimate.usd === undefined) return undefined;
+  if (compare(parseUsd(estimate.usd), ZERO) <= 0) return undefined;
+  return { usd: estimate.usd, limit };
+}
+
+/** The store's budget refusal as the structured policy error, amounts as decimal strings. */
+function budgetExceeded(error: JobStoreError, operation: string): StructuredError {
+  const data = error.data ?? {};
+  return policyError(
+    "BUDGET_EXCEEDED",
+    `${operation} was not accepted: its estimate of $${String(data.estimate)} does not fit in the remaining budget of $${String(data.remaining)} (limit $${String(data.limit)}).`,
+    "Wait for running jobs to settle or release their reservations, or raise maxSpendUsd with 'vibe policy set'.",
+    { estimateUsd: data.estimate, remainingUsd: data.remaining, limitUsd: data.limit, operation },
+  );
+}
+
+/** The amount the job's current attempt holds against the budget, if it holds one. */
+function heldBy(job: Job): string | undefined {
+  return job.reservation?.state === "reserved" ? job.reservation.usd : undefined;
+}
+
+/** The charge a provider reported or that was metered, as a decimal string; undefined for an estimate or no figure. */
+function reportedCharge(cost: ReceiptCost | null | undefined): string | undefined {
+  if (!cost || (cost.basis !== "reported" && cost.basis !== "metered")) return undefined;
+  return formatUsd(fromEstimatorUsd(cost.usd));
+}
+
+/** Close the reservation of an attempt that finished its work: at the reported charge, else at the estimate it held. */
+function settleFinished(job: Job, cost: ReceiptCost | null | undefined): TransitionBudget {
+  const charged = reportedCharge(cost);
+  if (charged !== undefined) return { settle: { usd: charged, status: "confirmed" } };
+  const held = heldBy(job);
+  return held === undefined ? { release: true } : { settle: { usd: held, status: "committed" } };
+}
+
+/**
+ * Close the reservation of an attempt that failed or was cancelled: a
+ * reported charge above zero is spend; when the provider may have billed
+ * without saying so, the estimate held is committed; otherwise nothing was
+ * charged and the hold is released.
+ */
+function settleUnfinished(job: Job, cost: ReceiptCost | null | undefined, mayHaveBeenBilled: boolean): TransitionBudget {
+  const charged = reportedCharge(cost);
+  if (charged !== undefined && compare(parseUsd(charged), ZERO) > 0) return { settle: { usd: charged, status: "confirmed" } };
+  const held = heldBy(job);
+  if (mayHaveBeenBilled && held !== undefined) return { settle: { usd: held, status: "committed" } };
+  return { release: true };
+}
+
+/** Keep the hold of a job the provider may still bill, settled at its estimate. */
+function commitHeld(job: Job): TransitionBudget | undefined {
+  const held = heldBy(job);
+  return held === undefined ? undefined : { settle: { usd: held, status: "committed" } };
+}
+
+/**
+ * The accounting a job's receipt carries: the policy decision, the
+ * reservation as the budget step about to be committed leaves it, and the
+ * final cost status. A settled reservation states the settled amount; an
+ * unpriced request with no reported charge stays `unknown`, with no amount.
+ */
+function accountingFor(job: Job, cost: ReceiptCost, budget: TransitionBudget): ReceiptAccounting {
+  const decision = job.policy ?? NO_POLICY;
+  const held = heldBy(job);
+  let reservation: Reservation | null = null;
+  if (held !== undefined) {
+    const state = "settle" in budget ? budget.settle.status : "release" in budget ? "released" : "reserved";
+    reservation = { usd: held, state };
+  }
+  if (held !== undefined && "settle" in budget) {
+    return { policy: decision, reservation, cost: { status: budget.settle.status, usd: formatUsd(parseUsd(budget.settle.usd)), basis: cost.basis } };
+  }
+  if (job.estimate?.status === "unknown" && reportedCharge(cost) === undefined) {
+    return { policy: decision, reservation, cost: { status: "unknown", basis: cost.basis } };
+  }
+  return receiptAccounting(decision, reservation, cost);
+}
+
+function withAccounting(receipt: Receipt, accounting: ReceiptAccounting): Receipt {
+  return { ...receipt, accounting };
+}
+
+/** When the job's current attempt started work (left the queue), in ms since the epoch. */
+function attemptStartedAt(job: Job): number {
+  const entry = [...job.history].reverse().find((h) => h.attempt === job.attempts && (h.to === "running" || h.to === "submitting"));
+  return Date.parse(entry?.at ?? job.updatedAt);
+}
+
+function maxDurationError(jobId: string, seconds: number, ending: string): JobError {
+  return {
+    code: "POLICY_DENIED",
+    message: `Job ${jobId} ran longer than the policy allows (rule max_duration: ${seconds} s); ${ending}`,
+  };
 }
 
 function byAge(a: Job, b: Job): number {
@@ -219,7 +360,8 @@ class Engine implements JobEngine {
       if (known) return known;
     }
 
-    const prepared = await prepareOperation({ operation: request.operation, params }, { cwd: request.cwd, via: request.via });
+    // The policy is decided here, in the contract, from the policy file of this runtime's state directory.
+    const prepared = await prepareOperation({ operation: request.operation, params }, { cwd: request.cwd, via: request.via, stateDir: this.stateDir });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
 
     let provider = typeof params.provider === "string" ? params.provider : null;
@@ -236,14 +378,49 @@ class Engine implements JobEngine {
       }
     }
 
+    const decision = prepared.decision;
+    const reserve = reservationFor(prepared.estimate, prepared.policy);
+    const state = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
+
     // Another submit with the same key may have landed while this one was checked.
+    // From here to createJob nothing awaits, so concurrent submits reserve one at a time.
     if (key !== undefined) {
       const known = this.byKey(key, requestHash);
       if (known) return known;
     }
-    const job = this.store.createJob({ request, provider, model, idempotencyKey: key ?? null, cost });
+    let job: Job;
+    try {
+      job = this.store.createJob({
+        request,
+        provider,
+        model,
+        idempotencyKey: key ?? null,
+        cost,
+        state,
+        estimate: prepared.estimate,
+        policy: decision,
+        ...(reserve ? { reserve } : {}),
+      });
+    } catch (error) {
+      if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, request.operation) };
+      throw error;
+    }
+    if (prepared.policy) {
+      job = this.recordDecision(job, decision, prepared.estimate);
+    }
     this.schedule();
     return { ok: true, job, replay: false };
+  }
+
+  /** Put the policy's decision on the job's event log. */
+  private recordDecision(job: Job, decision: PolicyDecision, estimate: CostEstimate): Job {
+    this.store.appendEvent(job.id, "policy_decided", {
+      outcome: decision.outcome,
+      rules: decision.rules,
+      estimate: { ...estimate },
+      ...(job.state === "waiting_approval" ? { waiting: "approval" } : {}),
+    });
+    return this.store.getJob(job.id) ?? job;
   }
 
   private byKey(key: string, requestHash: string): EngineResult<{ job: Job; replay: boolean }> | undefined {
@@ -278,11 +455,81 @@ class Engine implements JobEngine {
 
   async tick(): Promise<void> {
     if (this.stopped) return;
+    this.enforceDuration();
     this.schedule();
     for (const job of this.store.listJobs({ state: POLLED_STATES })) {
       if (this.tasks.has(job.id)) continue;
       this.launch(job.id, () => this.poll(job.id));
     }
+  }
+
+  /**
+   * End jobs whose current attempt has run past the policy's maximum
+   * duration, measured with the engine's clock from when the attempt left
+   * the queue. Queued and waiting_approval jobs are not timed, and a job
+   * already being cancelled, submitted or collected is left to finish. A
+   * waiting external job is cancelled at the provider where it can be (its
+   * reservation is released only once a poll confirms the cancel);
+   * otherwise it fails with its reservation committed at the estimate,
+   * since the provider may still bill it. A running job likewise fails with
+   * its reservation committed.
+   */
+  private enforceDuration(): void {
+    const loaded = loadPolicy(this.stateDir);
+    if (!loaded.ok) {
+      this.log(`max duration not enforced: ${loaded.failure.error}`);
+      return;
+    }
+    const seconds = loaded.policy?.maxDurationSeconds;
+    if (seconds === undefined) return;
+    const now = this.now().getTime();
+    for (const job of this.store.listJobs({ state: ["running", "waiting_external"] })) {
+      if (now - attemptStartedAt(job) <= seconds * 1000) continue;
+      if (job.state === "running") {
+        const error = maxDurationError(job.id, seconds, "it was ended, and its reservation is committed because a paid call may still bill.");
+        this.store.transition(job.id, "failed", { error }, "max_duration: the job ran too long", this.ranLocally(job) ? { release: true } : commitHeld(job));
+        this.store.appendEvent(job.id, "policy_enforced", { rule: "max_duration", maxDurationSeconds: seconds });
+      } else if (!this.tasks.has(job.id)) {
+        void this.launch(job.id, () => this.expireExternal(job, seconds));
+      }
+    }
+  }
+
+  /** Cancel a waiting external job that ran too long, or fail it with its reservation committed when it cannot be cancelled. */
+  private async expireExternal(job: Job, seconds: number): Promise<void> {
+    const handle = job.external?.handle;
+    let cancelProblem = "the job has no stored provider handle";
+    if (handle) {
+      try {
+        const generator = await this.openGenerator(handle.provider, job.request.cwd);
+        this.check();
+        if (generator.cancelVideoJob) {
+          await generator.cancelVideoJob(handle);
+          this.check();
+          const current = this.require(job.id);
+          if (current.state === "waiting_external") {
+            const error = maxDurationError(job.id, seconds, "the provider accepted a cancel, and its reservation is released once a poll confirms it.");
+            this.store.transition(job.id, "cancel_requested", { error, cancelError: null }, "max_duration: the provider accepted the cancel");
+            this.store.appendEvent(job.id, "policy_enforced", { rule: "max_duration", maxDurationSeconds: seconds, action: "cancel_requested" });
+          }
+          return;
+        }
+        cancelProblem = `${handle.provider} has no cancel API`;
+      } catch (error) {
+        if (error instanceof Halted) throw error;
+        this.check();
+        cancelProblem = messageOf(error);
+      }
+    }
+    const current = this.require(job.id);
+    if (current.state !== "waiting_external") return;
+    const error = maxDurationError(
+      job.id,
+      seconds,
+      `it was not cancelled at the provider (${cancelProblem}), so it may still bill: its reservation is committed at the estimate.`,
+    );
+    this.store.transition(job.id, "failed", { error }, "max_duration: the job ran too long", commitHeld(current));
+    this.store.appendEvent(job.id, "policy_enforced", { rule: "max_duration", maxDurationSeconds: seconds, action: "failed" });
   }
 
   async idle(): Promise<void> {
@@ -325,7 +572,14 @@ class Engine implements JobEngine {
     try {
       const job = this.store.getJob(jobId);
       if (job?.state === "running") {
-        this.store.transition(jobId, "failed", { error: { code: "RUNTIME_ERROR", message: messageOf(error) } }, "the runtime failed while running the job");
+        // A paid call may have been made before the failure: its hold is committed, not released.
+        this.store.transition(
+          jobId,
+          "failed",
+          { error: { code: "RUNTIME_ERROR", message: messageOf(error) } },
+          "the runtime failed while running the job",
+          this.ranLocally(job) ? { release: true } : (commitHeld(job) ?? { release: true }),
+        );
       } else if (job?.state === "submitting") {
         this.store.transition(jobId, "unknown_external_state", { error: mayHaveBilled(jobId, job.provider, messageOf(error)) }, "the submit failed in the runtime");
       }
@@ -353,14 +607,21 @@ class Engine implements JobEngine {
     await this.hooks.beforeRun?.(job);
     this.check();
     const { operation, params, cwd, via } = job.request;
-    const prepared = await prepareOperation({ operation, params }, { cwd, via });
+    // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
     this.check();
     if (!prepared.ok) {
-      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started");
+      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started", { release: true });
       return;
     }
     if (prepared.mode !== "sync") {
-      this.store.transition(id, "failed", { error: { code: "EXECUTION_FAILED", message: `${operation} is not a sync operation.` } }, "wrong execution mode");
+      this.store.transition(
+        id,
+        "failed",
+        { error: { code: "EXECUTION_FAILED", message: `${operation} is not a sync operation.` } },
+        "wrong execution mode",
+        { release: true },
+      );
       return;
     }
     const startedAt = this.now();
@@ -369,12 +630,20 @@ class Engine implements JobEngine {
       outcome = await prepared.run();
     } catch (error) {
       this.check();
-      this.store.transition(id, "failed", { error: jobErrorOf(failureFromError(error, `${operation} failed`)) }, "the operation failed");
+      // A missing key is refused before anything is sent; any other failure may have followed a paid call.
+      const current = this.require(id);
+      const budget = error instanceof ApiKeyError ? { release: true as const } : settleUnfinished(current, undefined, !this.ranLocally(current));
+      this.store.transition(id, "failed", { error: jobErrorOf(failureFromError(error, `${operation} failed`)) }, "the operation failed", budget);
       return;
     }
     this.check();
-    const receipt = await buildReceipt(prepared.descriptor, prepared.params, outcome, startedAt, newExecutionId(startedAt), { jobId: id });
+    let receipt = await buildReceipt(prepared.descriptor, prepared.params, outcome, startedAt, newExecutionId(startedAt), { jobId: id });
     this.check();
+    const current = this.require(id);
+    // An output that failed validation was still produced (and billed); a provider error of an ambiguous kind may have been billed.
+    const mayHaveBeenBilled = !this.ranLocally(current) && (!outcome.error || AMBIGUOUS_KINDS.has(outcome.error.kind ?? ""));
+    const budget = receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, mayHaveBeenBilled);
+    receipt = withAccounting(receipt, accountingFor(current, receipt.cost, budget));
     const artifacts: JobArtifact[] = receipt.outputs.map((o) => ({ hash: o.hash, bytes: o.bytes, mimeType: o.mimeType, path: o.path }));
     const patch: JobPatch = {
       receipt,
@@ -385,9 +654,15 @@ class Engine implements JobEngine {
       ...(receipt.takeId ? { takeId: receipt.takeId } : {}),
     };
     if (receipt.status === "completed") {
-      this.store.transition(id, "completed", patch, "the operation completed");
+      this.store.transition(id, "completed", patch, "the operation completed", budget);
     } else {
-      this.store.transition(id, "failed", { ...patch, error: receipt.error ?? { code: "EXECUTION_FAILED", message: `${operation} failed` } }, "the operation failed");
+      this.store.transition(
+        id,
+        "failed",
+        { ...patch, error: receipt.error ?? { code: "EXECUTION_FAILED", message: `${operation} failed` } },
+        "the operation failed",
+        budget,
+      );
     }
   }
 
@@ -398,14 +673,21 @@ class Engine implements JobEngine {
     // Persisted before the provider is called: a crash from here on is an unknown submit, never a resubmit.
     const job = this.store.transition(id, "submitting", {}, "submitting to the provider");
     const { operation, params, cwd, via } = job.request;
-    const prepared = await prepareOperation({ operation, params }, { cwd, via });
+    // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
     this.check();
     if (!prepared.ok) {
-      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started");
+      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started", { release: true });
       return;
     }
     if (prepared.mode !== "async") {
-      this.store.transition(id, "failed", { error: { code: "EXECUTION_FAILED", message: `${operation} is not an async operation.` } }, "wrong execution mode");
+      this.store.transition(
+        id,
+        "failed",
+        { error: { code: "EXECUTION_FAILED", message: `${operation} is not an async operation.` } },
+        "wrong execution mode",
+        { release: true },
+      );
       return;
     }
     const plan = prepared.plan;
@@ -461,7 +743,7 @@ class Engine implements JobEngine {
       return;
     }
     if (thrown instanceof ApiKeyError) {
-      this.store.transition(id, "failed", { error: jobErrorOf(thrown.toStructured()) }, "no API key; nothing was sent");
+      this.store.transition(id, "failed", { error: jobErrorOf(thrown.toStructured()) }, "no API key; nothing was sent", { release: true });
       return;
     }
     const kind = result?.errorKind;
@@ -479,6 +761,7 @@ class Engine implements JobEngine {
       "failed",
       { error: { code: providerFailure(detail, kind).code, message: detail, kind }, cost: { usd: 0, currency: "USD", basis: "none", verified: false } },
       "the provider refused the request",
+      { release: true },
     );
   }
 
@@ -537,7 +820,9 @@ class Engine implements JobEngine {
     }
     const reason =
       to === "cancelled" ? (job.state === "cancel_requested" ? "the provider confirmed the cancel" : "the provider cancelled the job") : "the provider reported the job failed";
-    const done = this.store.transition(job.id, target, patch, reason);
+    // The provider says the job ended without a result: only a charge it reported is spend.
+    const budget = settleUnfinished(job, patch.cost ?? (job.usage ? reportedCost(job.usage) : undefined), false);
+    const done = this.store.transition(job.id, target, patch, reason, budget);
     if (usage) recordUsage(usage);
     await this.settleTake(done, "failed", undefined, usage, message);
   }
@@ -548,7 +833,9 @@ class Engine implements JobEngine {
     const usage = this.newUsage(job, state);
     if (job.state !== "collecting") {
       const reason = job.state === "cancel_requested" ? "the provider finished before the cancel took effect" : "the provider reported completion";
-      job = this.store.transition(id, "collecting", usage ? { usage } : {}, reason);
+      // A cancel that did not take effect leaves no error behind.
+      const patch: JobPatch = { ...(usage ? { usage } : {}), ...(job.state === "cancel_requested" ? { error: null } : {}) };
+      job = this.store.transition(id, "collecting", patch, reason);
     } else if (usage) {
       job = this.store.patchJob(id, { usage }, { type: "usage_recorded" });
     }
@@ -628,17 +915,22 @@ class Engine implements JobEngine {
       cost: await this.costOf(this.require(id)),
       ...(job.takeId ? { takeId: job.takeId } : {}),
     };
-    const receipt = await buildReceipt(descriptor, params, outcome, startedAt, newExecutionId(this.now()), { jobId: id });
+    let receipt = await buildReceipt(descriptor, params, outcome, startedAt, newExecutionId(this.now()), { jobId: id });
     this.check();
+    const current = this.require(id);
+    // The provider produced the result, so it billed it, whether or not the result passes validation.
+    const budget = receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, true);
+    receipt = withAccounting(receipt, accountingFor(current, receipt.cost, budget));
     const artifacts: JobArtifact[] = [{ ...stored, path: delivered }];
     if (receipt.status === "completed") {
-      this.store.transition(id, "completed", { receipt, artifacts, cost: receipt.cost }, "the result was downloaded and verified");
+      this.store.transition(id, "completed", { receipt, artifacts, cost: receipt.cost }, "the result was downloaded and verified", budget);
     } else {
       this.store.transition(
         id,
         "failed",
         { receipt, artifacts, cost: receipt.cost, error: receipt.error ?? { code: "VALIDATION_FAILED", message: "The result failed validation." } },
         "the result failed validation",
+        budget,
       );
     }
   }
@@ -721,7 +1013,9 @@ class Engine implements JobEngine {
     }
     switch (job.state) {
       case "queued":
-        return { ok: true, job: this.store.transition(jobId, "cancelled", {}, "cancelled before it started") };
+        return { ok: true, job: this.store.transition(jobId, "cancelled", {}, "cancelled before it started", { release: true }) };
+      case "waiting_approval":
+        return { ok: true, job: this.store.transition(jobId, "cancelled", {}, "withdrawn before it was approved", { release: true }) };
       case "cancel_requested":
         return { ok: true, job };
       case "waiting_external": {
@@ -802,40 +1096,128 @@ class Engine implements JobEngine {
   async retry(jobId: string, options: { acknowledgeUnknown?: boolean } = {}): Promise<EngineResult<{ job: Job }>> {
     const job = this.store.getJob(jobId);
     if (!job) return { ok: false, failure: this.notFound(jobId) };
-    let retried: Job;
-    if (job.state === "failed" && job.external?.handle && job.error && RECOLLECT_CODES.has(job.error.code)) {
-      retried = this.store.transition(jobId, "waiting_external", { error: null, cancelError: null }, "retry");
-    } else if (job.state === "failed" || job.state === "cancelled") {
-      retried = this.requeue(jobId, "retry");
-    } else if (job.state === "unknown_external_state") {
-      if (!options.acknowledgeUnknown) {
-        return {
-          ok: false,
-          failure: jobError(
-            "RETRY_NEEDS_ACKNOWLEDGEMENT",
-            `Job ${jobId} is in unknown_external_state: the provider may already have accepted and billed the first submit, so a retry can start (and bill) a second job.`,
-            `Check the provider's dashboard first. To submit again anyway: vibe job retry ${jobId} --acknowledge-unknown`,
-          ),
-        };
-      }
-      retried = this.requeue(jobId, "acknowledged_retry");
-    } else {
+    const recollect = job.state === "failed" && Boolean(job.external?.handle) && job.error !== null && RECOLLECT_CODES.has(job.error.code);
+    if (!recollect && job.state !== "failed" && job.state !== "cancelled" && job.state !== "unknown_external_state") {
       return {
         ok: false,
         failure: jobError("JOB_NOT_RETRYABLE", `Job ${jobId} is ${job.state}; only failed, cancelled, or unknown_external_state jobs can be retried.`),
       };
     }
+    // The attempt limit first: past it nothing is checked, written, or sent.
+    const overLimit = this.attemptsDenied(job);
+    if (overLimit) return { ok: false, failure: overLimit };
+
+    if (recollect) {
+      // The provider already finished: collect again from the same external id, with the hold the job still has.
+      const retried = this.store.transition(jobId, "waiting_external", { error: null, cancelError: null }, "retry");
+      this.schedule();
+      return { ok: true, job: this.store.getJob(jobId) ?? retried };
+    }
+    const reason = job.state === "unknown_external_state" ? "acknowledged_retry" : "retry";
+    if (reason === "acknowledged_retry" && !options.acknowledgeUnknown) {
+      return {
+        ok: false,
+        failure: jobError(
+          "RETRY_NEEDS_ACKNOWLEDGEMENT",
+          `Job ${jobId} is in unknown_external_state: the provider may already have accepted and billed the first submit, so a retry can start (and bill) a second job.`,
+          `Check the provider's dashboard first. To submit again anyway: vibe job retry ${jobId} --acknowledge-unknown`,
+        ),
+      };
+    }
+
+    // A new attempt is checked and priced again, and takes its own reservation.
+    const { operation, params, cwd, via } = job.request;
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts + 1 });
+    if (!prepared.ok) return { ok: false, failure: prepared.failure };
+    const current = this.require(jobId);
+    if (current.state !== job.state) {
+      return { ok: false, failure: jobError("JOB_NOT_RETRYABLE", `Job ${jobId} moved to ${current.state} while the retry was checked; try again.`) };
+    }
+    const decision = prepared.decision;
+    const reserve = reservationFor(prepared.estimate, prepared.policy);
+    // Without a new reservation, a hold the previous attempt kept (it may have been billed) is committed.
+    const budget: TransitionBudget | undefined = reserve ? { reserve } : commitHeld(current);
+    const target = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
+    let retried: Job;
+    try {
+      retried = this.store.transition(
+        jobId,
+        target,
+        { error: null, cancelError: null, external: null, takeId: null, receipt: null, artifacts: [], usage: null, estimate: prepared.estimate, policy: decision },
+        reason,
+        budget,
+      );
+    } catch (error) {
+      if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, operation) };
+      throw error;
+    }
+    if (prepared.policy) retried = this.recordDecision(retried, decision, prepared.estimate);
     this.schedule();
     return { ok: true, job: this.store.getJob(jobId) ?? retried };
   }
 
-  private requeue(jobId: string, reason: "retry" | "acknowledged_retry"): Job {
-    return this.store.transition(
-      jobId,
-      "queued",
-      { error: null, cancelError: null, external: null, takeId: null, receipt: null, artifacts: [], usage: null },
-      reason,
+  /** The policy's refusal of one more attempt of `job`, if its maximum attempts is reached. */
+  private attemptsDenied(job: Job): StructuredError | undefined {
+    const loaded = loadPolicy(this.stateDir);
+    // An unreadable policy is refused by the contract when the retry is checked.
+    if (!loaded.ok || loaded.policy?.maxAttempts === undefined) return undefined;
+    const descriptor = getCapability(job.operation);
+    const entry = descriptor?.providers.find((p) => p.id === job.provider);
+    const verdict = evaluatePolicy(
+      { maxAttempts: loaded.policy.maxAttempts },
+      {
+        operation: job.operation,
+        provider: job.provider,
+        model: job.model,
+        location: entry?.location ?? descriptor?.location ?? "remote",
+        mock: entry?.mock ?? false,
+        estimate: job.estimate ?? { status: "unknown", basis: "none", source: "job" },
+        attempts: job.attempts + 1,
+      },
     );
+    return verdict.ok ? undefined : { ...verdict.failure, data: { ...verdict.failure.data, jobId: job.id } };
+  }
+
+  // ── approval ────────────────────────────────────────────────────────────
+
+  async approve(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
+    const job = this.store.getJob(jobId);
+    if (!job) return { ok: false, failure: this.notFound(jobId) };
+    if (job.state !== "waiting_approval") return { ok: false, failure: this.notWaiting(job) };
+    const at = this.now().toISOString();
+    const policy: PolicyDecision = { ...(job.policy ?? NO_POLICY), approvedBy: { via, at } };
+    const approved = this.store.transition(jobId, "queued", { policy }, "approved");
+    this.store.appendEvent(jobId, "approved", { via, at });
+    this.schedule();
+    return { ok: true, job: this.store.getJob(jobId) ?? approved };
+  }
+
+  async reject(jobId: string, via: JobVia, reason?: string): Promise<EngineResult<{ job: Job }>> {
+    const job = this.store.getJob(jobId);
+    if (!job) return { ok: false, failure: this.notFound(jobId) };
+    if (job.state !== "waiting_approval") return { ok: false, failure: this.notWaiting(job) };
+    const why = reason?.trim();
+    const error: JobError = {
+      code: JOB_REJECTED,
+      message: `Rejected via ${via}${why ? `: ${why}` : ""}. Nothing was sent to the provider, and its reservation was released.`,
+    };
+    const rejected = this.store.transition(jobId, "cancelled", { error }, "rejected", { release: true });
+    this.store.appendEvent(jobId, "rejected", { via, ...(why ? { reason: why } : {}) });
+    return { ok: true, job: this.store.getJob(jobId) ?? rejected };
+  }
+
+  private notWaiting(job: Job): StructuredError {
+    return jobError(
+      "JOB_NOT_WAITING_APPROVAL",
+      `Job ${job.id} is ${job.state}, not waiting for approval; only a waiting_approval job can be approved or rejected.`,
+      "List the jobs that wait with: vibe job list --state waiting_approval",
+      { jobId: job.id, state: job.state },
+    );
+  }
+
+  budget(): BudgetSnapshot {
+    const loaded = loadPolicy(this.stateDir);
+    return this.store.budget(loaded.ok ? (loaded.policy?.maxSpendUsd ?? null) : null);
   }
 
   private notFound(jobId: string): StructuredError {
@@ -844,6 +1226,12 @@ class Engine implements JobEngine {
 
   // ── recovery ────────────────────────────────────────────────────────────
 
+  /**
+   * Jobs waiting for approval stay as they are, and every reservation comes
+   * back from the journal untouched: only a job that ran locally and was cut
+   * off is failed, which releases what it held (nothing, since local work
+   * reserves nothing). A paid call cut off keeps its hold.
+   */
   async recover(): Promise<RecoveryReport> {
     const actions: RecoveryAction[] = [];
     const resumed: string[] = [];
@@ -861,6 +1249,7 @@ class Engine implements JobEngine {
               },
             },
             reason,
+            { release: true },
           );
           actions.push({ jobId: job.id, from: "running", to: "failed", reason });
         } else {

@@ -230,6 +230,18 @@ export interface SimulateAsyncVideoOptions {
    */
   download?: "ok" | "truncated" | "corrupt-digest";
   /**
+   * How a released job ends: `done` (default) finishes with a video;
+   * `failed` reports the job failed (Runway `FAILED`, Grok `failed`) with
+   * no video and no charge.
+   */
+  outcome?: "done" | "failed";
+  /**
+   * False: a finished job reports no charge (no Runway `cost`, no Grok
+   * `usage`), as a provider that does not report what it billed. Default
+   * true.
+   */
+  reportUsage?: boolean;
+  /**
    * Append every request to this file as one JSON line
    * (`SimulatedRequestLogEntry`), written synchronously, so the counts
    * survive a SIGKILL of the process hosting the network.
@@ -286,6 +298,8 @@ function sha256Of(bytes: Buffer): Buffer {
  */
 export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: SimulateAsyncVideoOptions = {}): SimulatedAsyncVideo {
   const pollsUntilDone = options.pollsUntilDone ?? 1;
+  const failed = options.outcome === "failed";
+  const reportUsage = options.reportUsage !== false;
   const counts = { runway: zeroCounts(), grok: zeroCounts() };
   const polled = new Map<string, number>();
   const cancelled = new Set<string>();
@@ -332,7 +346,8 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
       const state = advance(id);
       if (state === "cancelled") return jsonResponse({ id, status: "CANCELLED" });
       if (state === "running") return jsonResponse({ id, status: "RUNNING", progress: 0.5 });
-      return jsonResponse({ id, status: "SUCCEEDED", output: [videoUrl("runway", id)], cost: { credits: FAKE_RUNWAY_CREDITS } });
+      if (failed) return jsonResponse({ id, status: "FAILED", failure: "The simulated generation failed." });
+      return jsonResponse({ id, status: "SUCCEEDED", output: [videoUrl("runway", id)], ...(reportUsage ? { cost: { credits: FAKE_RUNWAY_CREDITS } } : {}) });
     })
     .on("DELETE", "api.dev.runwayml.com", /^\/v1\/tasks\/[^/]+$/, (req) => {
       const id = req.path.split("/").at(-1) ?? "";
@@ -346,7 +361,8 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
       const id = req.path.split("/").at(-1) ?? "";
       record("grok", "poll", req, id);
       if (advance(id) !== "done") return jsonResponse({ status: "pending", progress: 50 });
-      return jsonResponse({ status: "done", video: { url: videoUrl("grok", id), duration: 5 }, usage: { cost_in_usd_ticks: FAKE_GROK_TICKS } });
+      if (failed) return jsonResponse({ status: "failed", error: { code: "generation_failed", message: "The simulated generation failed." } });
+      return jsonResponse({ status: "done", video: { url: videoUrl("grok", id), duration: 5 }, ...(reportUsage ? { usage: { cost_in_usd_ticks: FAKE_GROK_TICKS } } : {}) });
     })
     .on("GET", "fake.media", /^\/sim\/(runway|grok)\/[^/]+\.mp4$/, (req) => {
       const [, , provider, file] = req.path.split("/");

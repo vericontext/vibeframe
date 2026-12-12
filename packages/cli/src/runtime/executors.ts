@@ -2,18 +2,24 @@
  * The job and runtime executors behind `vibe job`, `vibe runtime status`,
  * and their MCP tools.
  *
- * Mutations (`submit`, `cancel`, `retry`) go to the running runtime, the
- * only writer. Reads (`inspect`, `list`, `events`, `runtime status`) fold
- * the journal read-only, so they answer whether or not a runtime is
- * running, and say so when a job is not finished and nothing will advance
- * it.
+ * Mutations (`submit`, `cancel`, `retry`, `approve`, `reject`) go to the
+ * running runtime, the only writer of the job store. Reads (`inspect`,
+ * `list`, `events`, `runtime status`, `budget show`) fold the journal
+ * read-only, so they answer whether or not a runtime is running, and say
+ * so when a job is not finished and nothing will advance it.
+ *
+ * The policy file is read here and written only by `executePolicySet`,
+ * which the CLI calls and no MCP tool does: an agent can read the policy
+ * and the budget but never set or loosen them.
  */
 
-import { executorFailure, jobError, usageError, type ExecutorFailure } from "../commands/output.js";
+import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { runtimeLiveness } from "../jobs/lock.js";
-import { resolveStateDir } from "../jobs/paths.js";
+import { policyPath, resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
 import { openJobStore, type Job, type JobEvent, type JobStore, type JobVia } from "../jobs/store.js";
+import type { BudgetSnapshot } from "../policy/accounting.js";
+import { loadPolicy, unknownCostMode, writePolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { staysInside } from "../utils/path-confine.js";
 import { callRuntime, probeNonce, runtimeStartHint } from "./client.js";
 
@@ -215,6 +221,112 @@ export async function executeJobRetry(
   const called = await callRuntime(stateDir, "retry", { id: options.id, acknowledgeUnknown: options.acknowledgeUnknown === true });
   if (!called.ok) return executorFailure(called.failure);
   return { success: true, job: (called.result as { job: Job }).job, stateDir };
+}
+
+// ── approval ─────────────────────────────────────────────────────────────
+
+export async function executeJobApprove(options: StateDirOption & WorkspaceScope & { id: string; via: JobVia }): Promise<JobMutationResult | ExecutorFailure> {
+  const stateDir = resolveStateDir(options.stateDir);
+  const refused = outOfScope(stateDir, options.id, options);
+  if (refused) return refused;
+  const called = await callRuntime(stateDir, "approve", { id: options.id, via: options.via });
+  if (!called.ok) return executorFailure(called.failure);
+  return { success: true, job: (called.result as { job: Job }).job, stateDir };
+}
+
+export async function executeJobReject(
+  options: StateDirOption & WorkspaceScope & { id: string; via: JobVia; reason?: string },
+): Promise<JobMutationResult | ExecutorFailure> {
+  const stateDir = resolveStateDir(options.stateDir);
+  const refused = outOfScope(stateDir, options.id, options);
+  if (refused) return refused;
+  const called = await callRuntime(stateDir, "reject", {
+    id: options.id,
+    via: options.via,
+    ...(options.reason !== undefined ? { reason: options.reason } : {}),
+  });
+  if (!called.ok) return executorFailure(called.failure);
+  return { success: true, job: (called.result as { job: Job }).job, stateDir };
+}
+
+// ── policy and budget ────────────────────────────────────────────────────
+
+export interface PolicyShowResult {
+  success: true;
+  stateDir: string;
+  /** Where the policy is read from. */
+  path: string;
+  /** False when no policy file exists: nothing is restricted. */
+  configured: boolean;
+  policy: ExecutionPolicy | null;
+  /** The defaults the runtime applies to what the policy leaves unset; null when no policy is configured. */
+  effective: { unknownCost: "allow" | "approve" | "deny" } | null;
+}
+
+/** Read the policy of the state directory. A file that cannot be read or is invalid is `POLICY_INVALID`. */
+export function executePolicyShow(options: StateDirOption = {}): PolicyShowResult | ExecutorFailure {
+  const stateDir = resolveStateDir(options.stateDir);
+  const loaded = loadPolicy(stateDir);
+  if (!loaded.ok) return executorFailure(loaded.failure);
+  const policy = loaded.policy;
+  return {
+    success: true,
+    stateDir,
+    path: policyPath(stateDir),
+    configured: policy !== null,
+    policy,
+    effective: policy ? { unknownCost: unknownCostMode(policy) } : null,
+  };
+}
+
+export interface PolicySetResult {
+  success: true;
+  stateDir: string;
+  path: string;
+  policy: ExecutionPolicy;
+}
+
+/**
+ * Replace the policy of the state directory (CLI only). `policy` is the
+ * document, or its JSON text. An invalid document is refused with
+ * `POLICY_INVALID` and nothing is written. The runtime reads the file at
+ * each decision, so the change applies without a restart.
+ */
+export function executePolicySet(options: StateDirOption & { policy: unknown }): PolicySetResult | ExecutorFailure {
+  const stateDir = resolveStateDir(options.stateDir);
+  let doc = options.policy;
+  if (typeof doc === "string") {
+    try {
+      doc = JSON.parse(doc) as unknown;
+    } catch (error) {
+      return executorFailure(
+        policyError("POLICY_INVALID", `The policy is not valid JSON (${error instanceof Error ? error.message : String(error)}); nothing was written.`, "Run 'vibe schema policy.set' for the accepted fields.", {
+          path: policyPath(stateDir),
+        }),
+      );
+    }
+  }
+  const written = writePolicy(stateDir, doc);
+  if (!written.ok) return executorFailure(written.failure);
+  return { success: true, stateDir, path: written.path, policy: written.policy };
+}
+
+export interface BudgetShowResult {
+  success: true;
+  stateDir: string;
+  /** Decimal-string USD; `limit` and `remaining` are null when the policy sets no spend limit. */
+  budget: BudgetSnapshot;
+  runtimeRunning: boolean;
+}
+
+/** Where the shared budget stands: the policy's limit and the ledger folded from the journal, read-only. */
+export async function executeBudgetShow(options: StateDirOption = {}): Promise<BudgetShowResult | ExecutorFailure> {
+  const stateDir = resolveStateDir(options.stateDir);
+  const loaded = loadPolicy(stateDir);
+  if (!loaded.ok) return executorFailure(loaded.failure);
+  const budget = readStore(stateDir, (store) => store.budget(loaded.policy?.maxSpendUsd ?? null));
+  const runtimeRunning = (await runtimeLiveness(stateDir, probeNonce)).running;
+  return { success: true, stateDir, budget, runtimeRunning };
 }
 
 // ── runtime status ───────────────────────────────────────────────────────

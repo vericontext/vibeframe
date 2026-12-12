@@ -17,7 +17,7 @@ import type { StructuredError } from "../commands/output.js";
 /** The longest request or response line either side accepts. */
 export const MAX_LINE_BYTES = 1024 * 1024;
 
-export const RUNTIME_METHODS = ["ping", "submit", "cancel", "retry"] as const;
+export const RUNTIME_METHODS = ["ping", "submit", "cancel", "retry", "approve", "reject"] as const;
 export type RuntimeMethod = (typeof RUNTIME_METHODS)[number];
 
 export interface RuntimeRequest {
