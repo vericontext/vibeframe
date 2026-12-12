@@ -132,6 +132,14 @@ async function remoteJobs(target: RuntimeTarget, state?: string): Promise<Remote
   return { ok: true, value: jobs };
 }
 
+/** Refuse a job on the runtime outside the caller's workspace, as if it did not exist (`outOfScope` over HTTP). */
+async function remoteOutOfScope(target: RuntimeTarget, stateDir: string, id: string, scope: WorkspaceScope): Promise<ExecutorFailure | undefined> {
+  if (scope.workspace === undefined) return undefined;
+  const found = await remoteJob(target, id);
+  if (!found.ok) return found.failure;
+  return inScope(found.value, scope) ? undefined : jobNotFound(id, stateDir);
+}
+
 /** POST a job action on the runtime, refusing a job outside the caller's workspace first. */
 async function remoteMutation(
   target: RuntimeTarget,
@@ -143,11 +151,8 @@ async function remoteMutation(
   const runtime = await remoteRuntime(target);
   if (!runtime.ok) return runtime.failure;
   const { stateDir, runtimeUrl } = runtime.value;
-  if (scope.workspace !== undefined) {
-    const found = await remoteJob(target, id);
-    if (!found.ok) return found.failure;
-    if (!inScope(found.value, scope)) return jobNotFound(id, stateDir);
-  }
+  const refused = await remoteOutOfScope(target, stateDir, id, scope);
+  if (refused) return refused;
   const called = await callApi(target, "POST", jobPath(id, action), { body });
   if (!called.ok) return executorFailure(called.failure);
   return { success: true, job: (called.result as { job: Job }).job, stateDir, runtimeUrl };
@@ -304,9 +309,8 @@ export async function executeJobList(options: StateDirOption & WorkspaceScope & 
 async function listRemote(target: RuntimeTarget, options: WorkspaceScope & { state?: string }): Promise<JobListResult | ExecutorFailure> {
   const runtime = await remoteRuntime(target);
   if (!runtime.ok) return runtime.failure;
-  const zero = () => Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
   let jobs: Job[];
-  const counts = zero();
+  const counts = Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
   if (options.workspace === undefined) {
     const listed = await remoteJobs(target, options.state);
     if (!listed.ok) return listed.failure;
@@ -340,11 +344,8 @@ export async function executeJobEvents(
     const target = options.runtime;
     const runtime = await remoteRuntime(target);
     if (!runtime.ok) return runtime.failure;
-    if (options.workspace !== undefined) {
-      const found = await remoteJob(target, options.id);
-      if (!found.ok) return found.failure;
-      if (!inScope(found.value, options)) return jobNotFound(options.id, runtime.value.stateDir);
-    }
+    const refused = await remoteOutOfScope(target, runtime.value.stateDir, options.id, options);
+    if (refused) return refused;
     const called = await callApi(target, "GET", jobPath(options.id, "/events"), {
       query: { lastEventId: options.after },
       headers: { Accept: "application/json" },

@@ -46,26 +46,20 @@ interface RuntimeUrlOptions {
 }
 
 /**
- * The runtime to reach by URL, or undefined for the state directory. A flag
- * wins over its environment variable; an explicit --state-dir also wins
- * over $VIBEFRAME_RUNTIME_URL, but --runtime-url with --state-dir is a
- * usage error, since they name two runtimes.
+ * The local state directory, or the runtime to reach by URL, for an
+ * executor call. A flag wins over its environment variable; an explicit
+ * --state-dir also wins over $VIBEFRAME_RUNTIME_URL, but --runtime-url with
+ * --state-dir is a usage error, since they name two runtimes.
  */
-function runtimeTarget(options: RuntimeUrlOptions): { runtime?: RuntimeTarget } {
+function targetOptions(options: RuntimeUrlOptions): { stateDir?: string; runtime?: RuntimeTarget } {
   if (options.runtimeUrl !== undefined && options.stateDir !== undefined) {
     exitWithError(usageError("--runtime-url and --state-dir name two different runtimes; give one of them.", "Use --runtime-url for a runtime reached over HTTP, or --state-dir for one on this machine."));
   }
-  const url = options.runtimeUrl ?? (options.stateDir === undefined ? process.env.VIBEFRAME_RUNTIME_URL || undefined : undefined);
+  if (options.stateDir !== undefined) return { stateDir: options.stateDir };
+  const url = options.runtimeUrl ?? (process.env.VIBEFRAME_RUNTIME_URL || undefined);
   if (url === undefined) return {};
   const token = options.runtimeToken ?? (process.env.VIBEFRAME_RUNTIME_TOKEN || undefined);
   return { runtime: { url, ...(token !== undefined ? { token } : {}) } };
-}
-
-/** The local state directory, or the runtime URL, for an executor call. */
-function targetOptions(options: RuntimeUrlOptions): { stateDir?: string; runtime?: RuntimeTarget } {
-  const target = runtimeTarget(options);
-  if (target.runtime) return target;
-  return options.stateDir !== undefined ? { stateDir: options.stateDir } : {};
 }
 
 /** The flag that names the same runtime again, for a follow-up hint. */
