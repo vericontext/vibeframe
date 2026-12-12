@@ -267,11 +267,13 @@ vibe run <file> --resume --run-id <runId>   # a given run
 
 Resume reads the file and inputs again and keeps what already succeeded:
 
-- A completed step whose request did not change, and whose output files are still there with the same sha256, is reused: it is not sent again, and its job, receipt and cost appear unchanged in the new receipt.
+- A completed step whose request did not change, whose input files still have the sha256 they had when the step was sent, and whose output files are still there with the same sha256, is reused: it is not sent again, and its job, receipt and cost appear unchanged in the new receipt.
 - A completed step whose request changed (you edited its params or inputs, or a step it reads runs again) runs again as a new job, with the steps after it.
+- A completed step that reads a file you changed in place (a `file` or `image` input, or a literal input path in its params) runs again as a new job, with the steps after it, even though its params still name the same path.
+  The stale output is never reused; a step with a fixed `output` path then fails on the existing file, so move that file away before you resume.
 - A completed step whose request did not change but whose output was deleted or modified stops the resume with `WORKFLOW_OUTPUT_CHANGED`, and nothing runs.
   Restore the file, or change the step (for example its output path) so that it runs as a new step.
-- A failed step is retried, then the steps after it run.
+- A failed step is retried as the same job when its request and input files are unchanged, or runs as a new job when they changed; then the steps after it run.
 - A step whose outcome is `unknown` is never sent again, because the provider may already have it (and may bill it); the run stays failed.
   Check it with `vibe job inspect <jobId>`; if you accept paying for it again, retry that job yourself with `vibe job retry <jobId> --acknowledge-unknown`.
 

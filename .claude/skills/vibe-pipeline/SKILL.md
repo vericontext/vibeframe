@@ -225,6 +225,6 @@ Agent rules for workflows:
 1. Validate and estimate before running; confirm any paid step with the user.
 2. A refusal names its step in `data.step`; fix that step, not the whole file.
 3. When `vibe run` returns `waiting_approval`, stop and ask the user to run the `nextActions` command (`requiresConfirmation: true`); never approve for them.
-4. After a failure, read `vibe workflow inspect <runId>`, fix the cause, then resume; completed steps are reused, not paid for again.
+4. After a failure, read `vibe workflow inspect <runId>`, fix the cause, then resume; completed steps are reused, not paid for again, unless their request or a file they read changed, in which case they run again with what follows them.
 5. A step in `unknown` state is never resubmitted by resume; tell the user, who may retry its job with `vibe job retry <jobId> --acknowledge-unknown`.
 6. Over MCP, use `workflow_validate`, `workflow_estimate`, `workflow_run` and `workflow_inspect`; the `run` tool is for legacy pipelines only.

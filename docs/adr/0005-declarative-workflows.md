@@ -144,13 +144,17 @@ These alternatives were considered and rejected:
 `vibe run <file> --resume [--run-id <id>]` continues a run that ended without completing; without `--run-id` it takes the newest run of the same workflow name from the same directory.
 It validates the current file and inputs again, then decides per step, in plan order:
 
-- completed, with the same request hash, and every recorded output still on disk with its recorded sha256: reused as it is, with its job, receipt and cost;
+- completed, with the same request hash, the same input file hashes, and every recorded output still on disk with its recorded sha256: reused as it is, with its job, receipt and cost;
 - completed, but its request changed (the file or the inputs changed, or a step it reads runs again): it and its dependents run as new jobs, under a new idempotency key;
+- completed, but a file it reads changed in place: it and its dependents run as new jobs, like a changed request;
 - completed with the same request, but an output is gone or changed: the resume is refused with `WORKFLOW_OUTPUT_CHANGED` and nothing is written, because running it again would spend again without anyone asking;
-- failed or cancelled: retried through `engine.retry` as the same job when the request is unchanged, or submitted as a new job when it changed;
+- failed or cancelled: retried through `engine.retry` as the same job when the request and its input files are unchanged, or submitted as a new job when either changed;
 - in `unknown_external_state`: left as it is, never resubmitted, so the run stays failed;
 - never started: submitted when its turn comes.
 
+The request hash covers a file input only by its path, so when a step is submitted the orchestrator also records the sha256 of every file its params name for reading (`file: "input"` parameters, whether the path came from a workflow input, a literal or an earlier step's output) as the step's `inputHashes`.
+Resume compares them with the files as they are now, so a file overwritten in place is never answered with the output made from its old content.
+A file that cannot be read when the step is submitted gets no entry, and the job reports it.
 An approval step that was approved stays approved unless a step before it runs again.
 Resuming a completed, running or waiting run changes nothing and returns it (a completed run with its stored receipt); a rejected run is not resumable (`WORKFLOW_NOT_RESUMABLE`).
 

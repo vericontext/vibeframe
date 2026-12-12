@@ -13,14 +13,16 @@
  * with one submit per step.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
+import { hashFile } from "../takes/take.js";
 import { countRequestLog } from "../testing/fake-provider-network.js";
 import { openWorkflowHarness, until, workflowReceiptValidator, type WorkflowHarness } from "../testing/workflow-harness.js";
 import { executeWorkflowInspect, executeWorkflowRun } from "./executors.js";
@@ -167,6 +169,102 @@ describe("resuming a failed workflow run", () => {
     expect(shore.jobId).not.toBe(before.steps[1].jobId);
     expect(h.sim.counts.grok.submits).toBe(2);
     expect(h.sim.counts.runway.submits).toBe(2);
+  });
+});
+
+// ── an input file changed in place ─────────────────────────────────────────
+
+const FROM_PHOTO = `
+version: 1
+name: from photo
+inputs:
+  photo:
+    type: image
+steps:
+  - id: clip
+    operation: video.generate
+    params:
+      provider: mock
+      prompt: the photo comes alive
+      image: \${{ inputs.photo }}
+      duration: 1
+      output: clip.mp4
+  - id: final
+    operation: media.transcode
+    params:
+      input: \${{ steps.clip.output }}
+      output: final.mp4
+`;
+
+/** Write a small solid-colour PNG with FFmpeg. */
+function solidPng(path: string, color: string): void {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=64x36`, "-frames:v", "1", path]);
+}
+
+describe.skipIf(!ffmpegToolsAvailable())("resuming after an input file changed in place", () => {
+  it("runs the step that read the file again as a new job, with what follows it, instead of reusing its stale output", async () => {
+    h = await openWorkflowHarness();
+    const photo = join(h.cwd, "photo.png");
+    solidPng(photo, "red");
+    // The final step fails: its output already exists.
+    writeFileSync(join(h.cwd, "final.mp4"), "in the way");
+    const failed = await h.run(h.file("photo.yaml", FROM_PHOTO), { inputs: { photo: "photo.png" } });
+    expect(failed.success).toBe(false);
+    if (failed.success) return;
+    const runId = failed.failure.data!.runId as string;
+    const before = h.record(runId);
+    expect(before.steps.clip.status).toBe("completed");
+    expect(before.steps.clip.inputHashes).toEqual({ image: (await hashFile(photo)).sha256 });
+    expect(before.steps.final.status).toBe("failed");
+    const staleClip = before.steps.clip.jobId!;
+
+    solidPng(photo, "green");
+    renameSync(join(h.cwd, "final.mp4"), join(h.cwd, "moved.mp4"));
+    const green = (await hashFile(photo)).sha256;
+
+    // The clip runs again rather than being reused: it will not overwrite the stale clip.mp4, so the run fails instead of finishing on it.
+    const blocked = await h.run("photo.yaml", { resume: true, inputs: { photo: "photo.png" } });
+    expect(blocked.success).toBe(false);
+    if (blocked.success) return;
+    expect(blocked.failure.data).toMatchObject({ step: "clip", status: "failed" });
+    expect(h.record(runId).steps.clip.supersededJobIds).toEqual([staleClip]);
+
+    renameSync(join(h.cwd, "clip.mp4"), join(h.cwd, "stale-clip.mp4"));
+    const resumed = await h.run("photo.yaml", { resume: true, inputs: { photo: "photo.png" } });
+    if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
+    expect(resumed.resumed).toBe(true);
+    expect(resumed.run.id).toBe(runId);
+    expect(resumed.receipt?.status).toBe("completed");
+    expect(validate(resumed.receipt), JSON.stringify(validate.errors)).toBe(true);
+    const after = h.record(runId);
+    // The clip was made again from the green photo, under a new job; the stale one is kept as superseded.
+    expect(after.steps.clip.jobId).not.toBe(staleClip);
+    expect(after.steps.clip.supersededJobIds).toEqual([staleClip]);
+    expect(after.steps.clip.inputHashes).toEqual({ image: green });
+    const clip = resumed.receipt!.steps.find((step) => step.id === "clip")!;
+    expect(clip.receipt?.inputs[0].hash.value).toBe(green);
+    // The final step read the new clip, not the stale one.
+    const final = resumed.receipt!.steps.find((step) => step.id === "final")!;
+    expect(final.receipt?.inputs[0].hash.value).toBe(clip.artifacts[0].sha256);
+    expect(after.steps.final.jobId).toBeDefined();
+    expect(after.steps.final.jobId).not.toBe(before.steps.final.jobId);
+  });
+
+  it("reuses the completed step when the input file is unchanged", async () => {
+    h = await openWorkflowHarness();
+    solidPng(join(h.cwd, "photo.png"), "red");
+    writeFileSync(join(h.cwd, "final.mp4"), "in the way");
+    const failed = await h.run(h.file("photo.yaml", FROM_PHOTO), { inputs: { photo: "photo.png" } });
+    if (failed.success) throw new Error("the run should fail");
+    const runId = failed.failure.data!.runId as string;
+    const clipJob = h.record(runId).steps.clip.jobId;
+    rmSync(join(h.cwd, "final.mp4"));
+
+    const resumed = await h.run("photo.yaml", { resume: true, inputs: { photo: "photo.png" } });
+    if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
+    expect(resumed.receipt?.status).toBe("completed");
+    expect(h.record(runId).steps.clip.jobId).toBe(clipJob);
+    expect(h.record(runId).steps.clip.supersededJobIds).toBeUndefined();
   });
 });
 

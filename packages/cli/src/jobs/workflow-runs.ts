@@ -54,6 +54,12 @@ export interface WorkflowStepState {
   jobId?: string;
   /** The hash of the job request the step submitted, to tell on resume whether the request changed. */
   requestHash?: string;
+  /**
+   * sha256 hex of each file the step's job reads, by parameter, taken when
+   * the job was submitted. The request names an input file only by its
+   * path, so this is how a resume tells that a file changed in place.
+   */
+  inputHashes?: Record<string, string>;
   error?: WorkflowRunError;
   approval?: WorkflowStepApproval;
   /**

@@ -27,11 +27,13 @@
  * `waiting_approval`; only the CLI approves.
  *
  * `resume` continues a run that ended without completing, keeping what
- * already succeeded: a completed step whose request is unchanged and whose
- * outputs still hash to what was recorded is reused; one whose request
- * changed runs again as a new job with its dependents; one whose outputs
- * changed or vanished refuses the resume (`WORKFLOW_OUTPUT_CHANGED`) rather
- * than spend again; a failed step is retried as the same job.
+ * already succeeded: a completed step whose request is unchanged, whose
+ * input files still hash to what was recorded when it was submitted, and
+ * whose outputs still hash to what was recorded is reused; one whose
+ * request or input files changed runs again as a new job with its
+ * dependents; one whose outputs changed or vanished refuses the resume
+ * (`WORKFLOW_OUTPUT_CHANGED`) rather than spend again; a failed step is
+ * retried as the same job when its request and input files are unchanged.
  *
  * Every record write and decision runs one at a time, so a pass, an
  * approval and a resume never interleave.
@@ -174,6 +176,31 @@ function stateFromJob(state: WorkflowStepState, job: Job, stepId: string): Workf
   delete next.error;
   if (status === "failed" || status === "rejected" || status === "unknown") next.error = errorOfJob(job, stepId);
   return next;
+}
+
+/**
+ * sha256 hex of each file a step's params name for reading, by parameter.
+ * A file that cannot be read gets no entry: the job reports it.
+ */
+async function inputHashesOf(operation: string, params: Record<string, unknown>, cwd: string): Promise<Record<string, string>> {
+  const properties = getCapability(operation)?.parameters.properties ?? {};
+  const hashes: Record<string, string> = {};
+  for (const [name, value] of Object.entries(params)) {
+    if (properties[name]?.file !== "input" || typeof value !== "string") continue;
+    try {
+      hashes[name] = (await hashFile(resolve(cwd, value))).sha256;
+    } catch {
+      continue;
+    }
+  }
+  return hashes;
+}
+
+/** True when two sets of input hashes name the same files with the same content. */
+function sameInputHashes(recorded: Record<string, string> | undefined, current: Record<string, string>): boolean {
+  const before = recorded ?? {};
+  const names = Object.keys(current);
+  return names.length === Object.keys(before).length && names.every((name) => before[name] === current[name]);
 }
 
 /** True when a provider failure of this kind may succeed if tried again. */
@@ -407,9 +434,12 @@ class Orchestrator implements WorkflowOrchestrator {
     const readable: Record<string, StepState> = {};
     const rerun = new Set<string>();
     const cwd = resolve(run.cwd);
-    const hashOf = (step: NormalizedStep): string | undefined => {
+    // The same request reading the same file contents: a file changed in place leaves the request hash as it was.
+    const unchanged = async (step: NormalizedStep, old: WorkflowStepState): Promise<boolean> => {
       const resolved = resolveParams(step, inputs, readable);
-      return resolved.ok ? hashJobRequest({ operation: step.operation, params: resolved.params, cwd, via: run.via }) : undefined;
+      if (!resolved.ok) return false;
+      if (hashJobRequest({ operation: step.operation, params: resolved.params, cwd, via: run.via }) !== old.requestHash) return false;
+      return sameInputHashes(old.inputHashes, await inputHashesOf(step.operation, resolved.params, cwd));
     };
     const supersede = (old: WorkflowStepState | undefined, jobId: string): WorkflowStepState => ({
       status: "pending",
@@ -445,8 +475,7 @@ class Orchestrator implements WorkflowOrchestrator {
         continue;
       }
       if (old.status === "completed" && job.state === "completed") {
-        const hash = upstreamRuns ? undefined : hashOf(step);
-        if (hash !== undefined && hash === old.requestHash) {
+        if (!upstreamRuns && (await unchanged(step, old))) {
           for (const artifact of job.artifacts) {
             let sha256: string | undefined;
             try {
@@ -475,11 +504,10 @@ class Orchestrator implements WorkflowOrchestrator {
         continue;
       }
       if (job.state === "failed" || job.state === "cancelled") {
-        const hash = upstreamRuns ? undefined : hashOf(step);
-        // The same request is retried as the same job; a changed one runs as a new job.
+        // The same request on the same files is retried as the same job; a changed one runs as a new job.
         const kept: WorkflowStepState = { ...old, status: "pending" };
         delete kept.error;
-        steps[id] = hash !== undefined && hash === old.requestHash ? kept : supersede(old, job.id);
+        steps[id] = !upstreamRuns && (await unchanged(step, old)) ? kept : supersede(old, job.id);
         rerun.add(id);
         continue;
       }
@@ -775,6 +803,8 @@ class Orchestrator implements WorkflowOrchestrator {
     }
     const cwd = resolve(run.cwd);
     const requestHash = hashJobRequest({ operation: step.operation, params, cwd, via: run.via });
+    const inputHashes = await inputHashesOf(step.operation, params, cwd);
+    if (this.halted) return state;
     const submitted = await this.engine.submit({
       operation: step.operation,
       params,
@@ -783,7 +813,7 @@ class Orchestrator implements WorkflowOrchestrator {
       idempotencyKey: stepIdempotencyKey(run.id, step.id, requestHash, state.supersededJobIds?.length ?? 0),
       workflow: { runId: run.id, stepId: step.id, budgetUsd: run.budgetUsd },
     });
-    if (submitted.ok) return stateFromJob({ ...state, requestHash }, submitted.job, step.id);
+    if (submitted.ok) return stateFromJob({ ...state, requestHash, inputHashes }, submitted.job, step.id);
     if (submitted.failure.code === "BUDGET_EXCEEDED") {
       run.error = budgetStopError(submitted.failure, step.id, run);
       return { ...state, status: "not_run", error: run.error };
