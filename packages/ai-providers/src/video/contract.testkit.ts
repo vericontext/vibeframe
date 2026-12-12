@@ -86,6 +86,18 @@ export function describeVideoContract(name: string, fixture: VideoContractFixtur
       expect(Buffer.from(await generator.downloadVideo(job, state))).toEqual(FAKE_MP4);
     });
 
+    it("fetches the same bytes with fetchVideo as with downloadVideo", async () => {
+      fixture.scriptSuccess(net);
+      const generator = await fixture.create();
+      if (!generator.fetchVideo) return;
+      const job = await generator.submitVideo(fixture.request);
+      const state = await waitForVideoJob(generator, job, { intervalMs: 1 });
+      const fetched = await generator.fetchVideo(job, state);
+
+      expect(Buffer.from(fetched.bytes)).toEqual(Buffer.from(await generator.downloadVideo(job, state)));
+      expect(Buffer.from(fetched.bytes)).toEqual(FAKE_MP4);
+    });
+
     it.each(["moderation", "provider"] as const)("reports a job that fails for %s with that error kind", async (reason) => {
       fixture.scriptJobFailure(net, reason);
       const generator = await fixture.create();

@@ -1,10 +1,10 @@
 import type { AIProvider, AICapability, ProviderConfig } from "../interface/types.js";
 import { defaultModel, findModel, modelAliases } from "../catalog/catalog.js";
-import type { VideoContinuation, VideoGenerator, VideoJob, VideoJobState, VideoRequest, VideoUsage } from "../video/contract.js";
+import type { VideoContinuation, VideoDownload, VideoGenerator, VideoJob, VideoJobState, VideoRequest, VideoUsage } from "../video/contract.js";
 import { fromBase64, type ImageGenerator, type ImageRequest, type ImageResultSet } from "../image/contract.js";
 import { resolveCatalogModel } from "../video/models.js";
 import { ProviderError, classifyProviderError } from "../shared/errors.js";
-import { providerRequest } from "../shared/http.js";
+import { fetchDeclaredBytes, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 
 /**
@@ -287,12 +287,15 @@ export class GrokProvider implements AIProvider, VideoGenerator, ImageGenerator 
     return state;
   }
 
-  async downloadVideo(_job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+  async downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+    return (await this.fetchVideo(job, state)).bytes;
+  }
+
+  async fetchVideo(_job: VideoJob, state: VideoJobState): Promise<VideoDownload> {
     if (!state.videoUrl) {
       throw new ProviderError({ kind: "not-found", provider: this.id, message: "Grok job has no video to download." });
     }
-    const response = await providerRequest(this.id, state.videoUrl);
-    return new Uint8Array(await response.arrayBuffer());
+    return fetchDeclaredBytes(this.id, state.videoUrl);
   }
 
   /** The finished video URL an edit or extension starts from. */

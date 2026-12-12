@@ -6,9 +6,9 @@ import type {
   MediaReference,
 } from "../interface/types.js";
 import { findModel, modelAliases } from "../catalog/catalog.js";
-import type { VideoContinuation, VideoGenerator, VideoJob, VideoJobState, VideoRequest } from "../video/contract.js";
+import type { VideoContinuation, VideoDownload, VideoGenerator, VideoJob, VideoJobState, VideoRequest } from "../video/contract.js";
 import { ProviderError, classifyProviderError, isProviderError } from "../shared/errors.js";
-import { providerRequest } from "../shared/http.js";
+import { fetchDeclaredBytes } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 
 /**
@@ -273,12 +273,15 @@ export class FalProvider implements AIProvider, VideoGenerator {
     await this.falCall(() => client.queue.cancel(this.endpointOf(job), { requestId: job.id }));
   }
 
-  async downloadVideo(_job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+  async downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+    return (await this.fetchVideo(job, state)).bytes;
+  }
+
+  async fetchVideo(_job: VideoJob, state: VideoJobState): Promise<VideoDownload> {
     if (!state.videoUrl) {
       throw new ProviderError({ kind: "not-found", provider: this.id, message: "Seedance job has no video to download." });
     }
-    const response = await providerRequest(this.id, state.videoUrl);
-    return new Uint8Array(await response.arrayBuffer());
+    return fetchDeclaredBytes(this.id, state.videoUrl);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────

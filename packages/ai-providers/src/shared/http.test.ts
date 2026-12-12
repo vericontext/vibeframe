@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { FakeProviderNetwork, jsonResponse } from "../testing/fake-provider-network.js";
 import { ProviderError } from "./errors.js";
-import { parseErrorBody, providerRequest } from "./http.js";
+import { declaredOf, fetchDeclaredBytes, parseErrorBody, providerRequest, withSingleAttempt } from "./http.js";
 
 let net: FakeProviderNetwork;
 
@@ -78,6 +79,97 @@ describe("providerRequest", () => {
   it("reports a network failure as retryable", async () => {
     const error = await rejection(providerRequest("test", "https://unrouted.test/x", {}, { backoffMs: 1, attempts: 2 }));
     expect(error).toMatchObject({ kind: "network", retryable: true });
+  });
+});
+
+describe("withSingleAttempt", () => {
+  const dropped = () => {
+    throw new Error("socket hang up");
+  };
+
+  it("makes exactly one attempt on a network error, where the default retries", async () => {
+    net.on("POST", "api.test", /\/jobs$/, dropped);
+
+    await rejection(providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3 }));
+    expect(net.requests).toHaveLength(3);
+
+    const error = await rejection(
+      withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3 }))
+    );
+    expect(error).toMatchObject({ kind: "network" });
+    expect(net.requests).toHaveLength(4);
+  });
+
+  it("makes one attempt on a retryable status", async () => {
+    net.on("POST", "api.test", /\/jobs$/, () => new Response("busy", { status: 503 }));
+
+    const error = await rejection(withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1 })));
+    expect(error).toMatchObject({ kind: "provider", status: 503 });
+    expect(net.requests).toHaveLength(1);
+  });
+
+  it("applies only inside its callback", async () => {
+    let calls = 0;
+    net.on("GET", "api.test", /\/jobs$/, () => (++calls === 1 ? new Response("busy", { status: 503 }) : jsonResponse({ ok: true })));
+
+    await withSingleAttempt(async () => undefined);
+    const response = await providerRequest("test", "https://api.test/jobs", {}, { backoffMs: 1 });
+    expect(await response.json()).toEqual({ ok: true });
+    expect(net.requests).toHaveLength(2);
+  });
+});
+
+describe("fetchDeclaredBytes", () => {
+  const body = Buffer.from("declared video bytes");
+  const sha256 = createHash("sha256").update(body).digest();
+
+  it("returns the bytes with the declared length and a Repr-Digest sha-256", async () => {
+    net.on("GET", "cdn.test", /\/v\.mp4$/, () =>
+      new Response(new Uint8Array(body), {
+        headers: { "content-length": String(body.length), "repr-digest": `sha-512=:AAAA:, sha-256=:${sha256.toString("base64")}:` },
+      })
+    );
+
+    const result = await fetchDeclaredBytes("test", "https://cdn.test/v.mp4");
+
+    expect(Buffer.from(result.bytes)).toEqual(body);
+    expect(result.declaredBytes).toBe(body.length);
+    expect(result.declaredSha256).toBe(sha256.toString("hex"));
+  });
+
+  it("reads Content-Digest and the older Digest header", async () => {
+    net.on("GET", "cdn.test", /\/a\.mp4$/, () =>
+      new Response(new Uint8Array(body), { headers: { "content-digest": `sha-256=:${sha256.toString("base64")}:` } })
+    );
+    net.on("GET", "cdn.test", /\/b\.mp4$/, () =>
+      new Response(new Uint8Array(body), { headers: { digest: `SHA-256=${sha256.toString("base64")}` } })
+    );
+
+    expect((await fetchDeclaredBytes("test", "https://cdn.test/a.mp4")).declaredSha256).toBe(sha256.toString("hex"));
+    expect((await fetchDeclaredBytes("test", "https://cdn.test/b.mp4")).declaredSha256).toBe(sha256.toString("hex"));
+  });
+
+  it("declares nothing for a body without the headers or a content-encoded one", async () => {
+    net.on("GET", "cdn.test", /\/plain\.mp4$/, () => new Response(new Uint8Array(body)));
+    const plain = await fetchDeclaredBytes("test", "https://cdn.test/plain.mp4");
+    expect(Buffer.from(plain.bytes)).toEqual(body);
+    expect(plain.declaredBytes).toBeUndefined();
+    expect(plain.declaredSha256).toBeUndefined();
+
+    const encoded = declaredOf(
+      new Headers({ "content-encoding": "gzip", "content-length": "5", "repr-digest": `sha-256=:${sha256.toString("base64")}:` })
+    );
+    expect(encoded).toEqual({});
+  });
+
+  it("returns a short body as is, for the caller to judge against the declared length", async () => {
+    net.on("GET", "cdn.test", /\/short\.mp4$/, () =>
+      new Response(new Uint8Array(body.subarray(0, 5)), { headers: { "content-length": String(body.length) } })
+    );
+
+    const result = await fetchDeclaredBytes("test", "https://cdn.test/short.mp4");
+    expect(result.bytes.length).toBe(5);
+    expect(result.declaredBytes).toBe(body.length);
   });
 });
 

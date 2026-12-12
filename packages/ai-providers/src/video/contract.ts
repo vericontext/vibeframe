@@ -77,6 +77,15 @@ export interface VideoJobState {
   usage?: VideoUsage;
 }
 
+/** A downloaded video and what the server declared about it. */
+export interface VideoDownload {
+  bytes: Uint8Array;
+  /** The size the server declared (`Content-Length` of an unencoded body), when it did. */
+  declaredBytes?: number;
+  /** The sha-256 the server declared in a digest header, as lowercase hex, when it did. */
+  declaredSha256?: string;
+}
+
 /** How a provider takes an input image: a public URL, an inline data URI, or either. */
 export type VideoImageInput = "url" | "data-uri" | "either";
 
@@ -100,6 +109,13 @@ export interface VideoGenerator {
   cancelVideoJob?(job: VideoJob): Promise<void>;
   /** Fetch a completed job's video bytes (some providers need auth to download). */
   downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array>;
+  /**
+   * Fetch the same bytes as `downloadVideo`, with the size and digest the
+   * server declared for them, so a caller that stores the video can detect
+   * a truncated or corrupted download before keeping it. Unchecked: a
+   * mismatch is the caller's to judge.
+   */
+  fetchVideo?(job: VideoJob, state: VideoJobState): Promise<VideoDownload>;
   /**
    * What submitting `request` bills, in the unit and size the catalog prices
    * it: the same record `submitVideo` meters (`recordUsage`) when the

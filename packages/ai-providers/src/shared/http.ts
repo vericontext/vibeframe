@@ -2,7 +2,11 @@
  * The one way providers talk HTTP: retries on rate limits and transient
  * server errors, honours `Retry-After`, and turns every failure into a
  * classified `ProviderError` that never carries the API key.
+ * `withSingleAttempt` turns the retries off for one call tree, and
+ * `fetchDeclaredBytes` downloads with the size and digest the server declared.
  */
+
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import { ProviderError, classifyProviderError, type ProviderErrorKind } from "./errors.js";
 
@@ -24,6 +28,23 @@ export interface ProviderRequestOptions {
 }
 
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
+
+/** Set while `withSingleAttempt` runs: every `providerRequest` in it makes one attempt. */
+const singleAttempt = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` with every `providerRequest` it makes (directly or through a
+ * provider) limited to one attempt, whatever its `attempts` option says.
+ *
+ * A request that dies on the network may still have reached the provider,
+ * so retrying a paid submit can start a second paid job. A caller that
+ * records each submit durably, and treats an ambiguous failure as "the
+ * provider may have it", wraps the submit in this instead of letting the
+ * transport retry it. Calls outside it keep their retries.
+ */
+export function withSingleAttempt<T>(fn: () => Promise<T>): Promise<T> {
+  return singleAttempt.run(true, fn);
+}
 
 /**
  * Read `message` / `error` / `detail` from the JSON error bodies providers
@@ -72,7 +93,7 @@ export async function providerRequest(
   init: RequestInit = {},
   options: ProviderRequestOptions = {}
 ): Promise<Response> {
-  const attempts = options.attempts ?? 3;
+  const attempts = singleAttempt.getStore() ? 1 : (options.attempts ?? 3);
   const backoffMs = options.backoffMs ?? 1000;
   const parse = options.parseError ?? parseErrorBody;
   const method = (init.method ?? "GET").toUpperCase();
@@ -110,6 +131,61 @@ export async function providerRequest(
     }
     throw error;
   }
+}
+
+/** Downloaded bytes with what the server declared about them, so a caller can verify them. */
+export interface DeclaredBytes {
+  bytes: Uint8Array;
+  /** The `Content-Length` the server sent, when the body was not content-encoded. */
+  declaredBytes?: number;
+  /** The sha-256 the server declared (`Repr-Digest`, `Content-Digest`, or `Digest`), as lowercase hex. */
+  declaredSha256?: string;
+}
+
+/** The sha-256 in one digest header (`sha-256=:base64:`, or the older `SHA-256=base64`), as lowercase hex. */
+function sha256FromDigestHeader(header: string): string | undefined {
+  for (const member of header.split(",")) {
+    const at = member.indexOf("=");
+    if (at < 0 || member.slice(0, at).trim().toLowerCase() !== "sha-256") continue;
+    const value = member.slice(at + 1).trim().replace(/^:|:$/g, "");
+    if (/^[0-9a-f]{64}$/i.test(value)) return value.toLowerCase();
+    const bytes = Buffer.from(value, "base64");
+    if (bytes.length === 32) return bytes.toString("hex");
+  }
+  return undefined;
+}
+
+/**
+ * What a response's headers declare about its body. Content-Length and the
+ * digest headers describe the bytes as sent, and `fetch` decodes a
+ * content-encoded body, so for one neither is declared.
+ */
+export function declaredOf(headers: Headers): Omit<DeclaredBytes, "bytes"> {
+  const encoding = headers.get("content-encoding")?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") return {};
+  const declared: Omit<DeclaredBytes, "bytes"> = {};
+  const length = headers.get("content-length")?.trim();
+  if (length && /^\d+$/.test(length)) declared.declaredBytes = Number(length);
+  for (const name of ["repr-digest", "content-digest", "digest"]) {
+    const header = headers.get(name);
+    const sha256 = header ? sha256FromDigestHeader(header) : undefined;
+    if (sha256) {
+      declared.declaredSha256 = sha256;
+      break;
+    }
+  }
+  return declared;
+}
+
+/**
+ * GET `url` through `providerRequest` and return its bytes with the size
+ * and digest the server declared, unchecked: the caller decides what a
+ * mismatch means (a truncated or corrupted download).
+ */
+export async function fetchDeclaredBytes(provider: string, url: string, init: RequestInit = {}): Promise<DeclaredBytes> {
+  const response = await providerRequest(provider, url, init);
+  const declared = declaredOf(response.headers);
+  return { bytes: new Uint8Array(await response.arrayBuffer()), ...declared };
 }
 
 export function sleep(ms: number): Promise<void> {

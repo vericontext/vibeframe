@@ -1,7 +1,7 @@
 import type { AIProvider, AICapability, ProviderConfig } from "../interface/types.js";
-import type { VideoContinuation, VideoGenerator, VideoJob, VideoJobState, VideoRequest } from "../video/contract.js";
+import type { VideoContinuation, VideoDownload, VideoGenerator, VideoJob, VideoJobState, VideoRequest } from "../video/contract.js";
 import { ProviderError, classifyProviderError } from "../shared/errors.js";
-import { providerRequest } from "../shared/http.js";
+import { fetchDeclaredBytes, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 
 /**
@@ -173,12 +173,15 @@ export class RunwayProvider implements AIProvider, VideoGenerator {
     });
   }
 
-  async downloadVideo(_job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+  async downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+    return (await this.fetchVideo(job, state)).bytes;
+  }
+
+  async fetchVideo(_job: VideoJob, state: VideoJobState): Promise<VideoDownload> {
     if (!state.videoUrl) {
       throw new ProviderError({ kind: "not-found", provider: this.id, message: "Runway job has no video to download." });
     }
-    const response = await providerRequest(this.id, state.videoUrl);
-    return new Uint8Array(await response.arrayBuffer());
+    return fetchDeclaredBytes(this.id, state.videoUrl);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────
