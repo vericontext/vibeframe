@@ -1,6 +1,6 @@
 /**
  * Approval, on the fake provider network through the runtime and the
- * executors behind `vibe job approve|reject` and MCP `job_approve|job_reject`.
+ * executors behind `vibe job approve|reject` and MCP `job_reject` (only the CLI approves).
  * A request over the policy's approval threshold waits in waiting_approval
  * with its reservation held and nothing sent. Approving it dispatches it
  * once and it completes; rejecting it ends it cancelled with a structured
@@ -161,6 +161,20 @@ describe("AC-4: approval", () => {
 
     const missing = await executeJobApprove({ stateDir, id: "job_missing", via: "cli" });
     expect(missing.success ? "approved" : missing.failure.code).toBe("JOB_NOT_FOUND");
+  });
+
+  it("refuses an approval from an agent (via mcp) with APPROVAL_NOT_ALLOWED, leaving the job waiting with nothing sent", async () => {
+    simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
+    const id = await waitingJob();
+    const fromAgent = await executeJobApprove({ stateDir, id, via: "mcp" });
+    expect(fromAgent.success ? "approved" : fromAgent.failure.code).toBe("APPROVAL_NOT_ALLOWED");
+    if (!fromAgent.success) expect(fromAgent.failure.suggestion).toContain(`vibe job approve ${id}`);
+    await tick();
+    expect(runtime.store.getJob(id)?.state).toBe("waiting_approval");
+    expect(net.requests).toHaveLength(0);
+    // An agent may still reject: that only tightens.
+    const rejected = await executeJobReject({ stateDir, id, via: "mcp" });
+    expect(rejected.success).toBe(true);
   });
 
   it("keeps an MCP caller to its own workspace", async () => {

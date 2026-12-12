@@ -20,7 +20,6 @@ import { defineTool, type AnyTool, type ToolExecuteResult } from "../define-tool
 import { executorFailure, failureFromError, type ExecutorFailure } from "../../commands/output.js";
 import type { Job } from "../../jobs/store.js";
 import {
-  executeJobApprove,
   executeJobCancel,
   executeJobEvents,
   executeJobInspect,
@@ -195,24 +194,6 @@ export const jobRetryTool = defineTool({
   },
 });
 
-export const jobApproveTool = defineTool({
-  name: "job_approve",
-  category: "job",
-  cost: "high",
-  title: "Approve Durable Job",
-  annotations: { readOnly: false, destructive: false, openWorld: true },
-  description:
-    "Approve a durable job waiting in waiting_approval (the execution policy held it because its estimate is above the approval threshold, or its cost is unknown and the policy asks for approval). The running runtime then queues and runs it, and a paid operation is billed, so ask the user before approving. The job keeps the budget reservation it took when it was submitted, and its policy decision records who approved it. A job that is not waiting for approval is refused with JOB_NOT_WAITING_APPROVAL. Only jobs submitted from this workspace can be approved.",
-  schema: z.object({
-    id: z.string().describe("Job id."),
-  }),
-  async execute(args, ctx) {
-    const result = await settle("job_approve", () => executeJobApprove({ id: args.id, via: "mcp", workspace: ctx.workingDirectory }));
-    if (!result.success) return failed(result);
-    return { success: true, data: { job: compactJob(result.job), stateDir: result.stateDir, costUsd: 0 }, humanLines: [jobLine(result.job)] };
-  },
-});
-
 export const jobRejectTool = defineTool({
   name: "job_reject",
   category: "job",
@@ -220,7 +201,7 @@ export const jobRejectTool = defineTool({
   title: "Reject Durable Job",
   annotations: { readOnly: false, destructive: false, openWorld: false },
   description:
-    "Reject a durable job waiting in waiting_approval: it ends cancelled with a JOB_REJECTED error carrying the reason, nothing is sent to the provider, and its budget reservation is released. A job that is not waiting for approval is refused with JOB_NOT_WAITING_APPROVAL. Only jobs submitted from this workspace can be rejected.",
+    "Reject a durable job waiting in waiting_approval (there is no MCP approve: only the user approves, with `vibe job approve <id>` at the CLI, so ask them to run it when a job should go ahead): it ends cancelled with a JOB_REJECTED error carrying the reason, nothing is sent to the provider, and its budget reservation is released. A job that is not waiting for approval is refused with JOB_NOT_WAITING_APPROVAL. Only jobs submitted from this workspace can be rejected.",
   schema: z.object({
     id: z.string().describe("Job id."),
     reason: z.string().optional().describe("Why the job is rejected; recorded in the job's error."),
@@ -288,7 +269,6 @@ export const jobTools: readonly AnyTool[] = [
   jobListTool as unknown as AnyTool,
   jobCancelTool as unknown as AnyTool,
   jobRetryTool as unknown as AnyTool,
-  jobApproveTool as unknown as AnyTool,
   jobRejectTool as unknown as AnyTool,
   jobEventsTool as unknown as AnyTool,
   runtimeStatusTool as unknown as AnyTool,

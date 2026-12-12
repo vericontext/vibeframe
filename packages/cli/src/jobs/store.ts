@@ -250,15 +250,17 @@ export interface NewJob {
  *   the provider reported or metered the charge, `committed` otherwise.
  * - `release`: close the open reservation with no spend.
  *
- * Settling or releasing a job with no open reservation changes nothing in
- * the ledger.
+ * Settling a job with no open reservation (unpriced work the policy let
+ * run without one) at a `confirmed` charge records it as a charge: it is
+ * spend all the same. A `committed` settle or a release of a job with no
+ * open reservation changes nothing, since no estimate was held.
  */
 export type TransitionBudget =
   | { reserve: ReserveRequest }
   | { settle: { usd: string; status: "committed" | "confirmed" } }
   | { release: true };
 
-export type BudgetOpKind = "reserve" | "settle" | "release";
+export type BudgetOpKind = "reserve" | "settle" | "release" | "charge";
 
 export interface BudgetOp {
   op: "budget";
@@ -266,7 +268,7 @@ export interface BudgetOp {
   jobId: string;
   /** Decimal-string USD: the amount reserved, settled, or released. */
   usd: string;
-  /** For `settle`: how the spend is known. */
+  /** For `settle` and `charge`: how the spend is known. */
   status?: "committed" | "confirmed";
   /** For `reserve`: the limit the reservation was checked against, when there was one. */
   limit?: string;
@@ -626,6 +628,9 @@ class JournalJobStore implements JobStore {
     } else if (op.kind === "settle") {
       // Spend is settled only against a reservation it closes.
       if (this.openReservations.delete(op.jobId)) this.settledSpend = add(this.settledSpend, usd);
+    } else if (op.kind === "charge") {
+      // Spend with no reservation to close: unpriced work allowed to run without one.
+      this.settledSpend = add(this.settledSpend, usd);
     } else if (op.kind === "release") {
       this.openReservations.delete(op.jobId);
     } else {
@@ -691,7 +696,18 @@ class JournalJobStore implements JobStore {
       record(op, "reserved", data);
       return { ops, reservation: { usd, state: "reserved" } };
     }
-    if (held === undefined) return { ops, reservation: undefined };
+    if (held === undefined) {
+      // A charge the provider reported is spend even with no reservation to close; a committed estimate needs one.
+      if ("settle" in budget && budget.settle.status === "confirmed" && compare(parseUsd(budget.settle.usd), ZERO) > 0) {
+        const usd = formatUsd(parseUsd(budget.settle.usd));
+        record({ op: "budget", kind: "charge", jobId: job.id, usd, status: budget.settle.status }, "settled", {
+          usd,
+          status: budget.settle.status,
+          reserved: null,
+        });
+      }
+      return { ops, reservation: undefined };
+    }
     if ("settle" in budget) {
       const usd = formatUsd(parseUsd(budget.settle.usd));
       const status = budget.settle.status;

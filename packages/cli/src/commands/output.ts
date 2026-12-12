@@ -215,12 +215,14 @@ export function jobError(code: JobErrorCode, msg: string, suggestion?: string, d
  * The refusals of the execution policy and the shared budget, each with a
  * fixed exit code. None is retryable as is: the request, the policy or the
  * budget has to change first (or, for `APPROVAL_REQUIRED`, someone has to
- * approve the job).
+ * approve the job). `APPROVAL_NOT_ALLOWED` refuses an approval that did not
+ * come from the user at the CLI.
  */
 const POLICY_ERROR_EXIT = {
   POLICY_DENIED: ExitCode.GENERAL,
   BUDGET_EXCEEDED: ExitCode.GENERAL,
   APPROVAL_REQUIRED: ExitCode.GENERAL,
+  APPROVAL_NOT_ALLOWED: ExitCode.USAGE,
   POLICY_INVALID: ExitCode.USAGE,
 } as const;
 

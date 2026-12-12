@@ -602,6 +602,21 @@ const NO_POLICY: PolicyDecision = { outcome: "allowed", rules: [] };
  * policy. A policy that cannot be read refuses only paid remote work; local
  * work and the mock provider go on as if there were no policy.
  */
+/** The rules that depend on the price, which an estimator's refusal leaves undecided. */
+const COST_RULES = new Set(["unknown_cost", "approval_threshold"]);
+
+function policyRequest(operation: string, target: OperationTarget, estimate: CostEstimate, ctx: ExecutionContext) {
+  return {
+    operation,
+    provider: target.provider,
+    model: target.model,
+    location: target.location,
+    mock: target.mock,
+    estimate,
+    ...(ctx.attempts !== undefined ? { attempts: ctx.attempts } : {}),
+  };
+}
+
 async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise<{ failure: StructuredError } | Assessed> {
   const checked = checkRequest(request);
   if ("failure" in checked) return checked;
@@ -610,28 +625,26 @@ async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise
   if ("failure" in resolved) return resolved;
   const target = resolved.target;
 
+  const loaded = loadPolicy(ctx.stateDir ?? resolveStateDir());
   let estimate: CostEstimate;
   try {
     estimate = await estimateFor(descriptor, target.provider, target.model, params);
   } catch (error) {
-    // A provider that meters its submissions refuses a request it cannot take.
+    // A provider that meters its submissions refuses a request it cannot take,
+    // unless the policy refuses it first on what does not depend on a price.
+    if (loaded.ok) {
+      const unpriced = evaluatePolicy(loaded.policy, policyRequest(descriptor.operation, target, { status: "unknown", basis: "none", source: "estimator" }, ctx));
+      if (!unpriced.ok && !COST_RULES.has(String(unpriced.failure.data?.rule))) return refuse(unpriced.failure);
+    }
     return refuse(failureFromError(error, `${descriptor.operation} refused`));
   }
 
-  const loaded = loadPolicy(ctx.stateDir ?? resolveStateDir());
+
   if (!loaded.ok) {
     const verdict = isLocalRequest(target) ? ({ ok: true, decision: NO_POLICY } as const) : ({ ok: false, failure: loaded.failure } as const);
     return { descriptor, params, target, estimate, policy: null, verdict };
   }
-  const verdict = evaluatePolicy(loaded.policy, {
-    operation: descriptor.operation,
-    provider: target.provider,
-    model: target.model,
-    location: target.location,
-    mock: target.mock,
-    estimate,
-    ...(ctx.attempts !== undefined ? { attempts: ctx.attempts } : {}),
-  });
+  const verdict = evaluatePolicy(loaded.policy, policyRequest(descriptor.operation, target, estimate, ctx));
   return {
     descriptor,
     params,

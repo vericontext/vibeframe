@@ -516,7 +516,7 @@ ADR 0004 lists what can take settled spend past the limit.
 | CLI command | `vibe policy set [--file <json>] [rule flags]` | `executePolicySet()`, CLI only |
 | CLI command | `vibe budget show` | `executeBudgetShow()`, read-only |
 | MCP tool | `operation_validate`, `operation_estimate` (cost tier `free`) | `validateOperation()`, `estimateOperation()` |
-| MCP tool | `job_approve` (cost tier `high`, as `job_submit`), `job_reject` (cost tier `free`) | the same executors |
+| MCP tool | `job_reject` (cost tier `free`); there is no MCP approve, only the user approves at the CLI | the same executor |
 | MCP tool | `policy_show`, `budget_show` (cost tier `free`, read-only) | the same executors |
 
 - `vibe policy set` has no MCP tool: no MCP tool can set or loosen the policy or the spend limit.
@@ -565,11 +565,11 @@ Run alone with `pnpm -F @vibeframe/cli exec vitest run src/runtime/budget.networ
 | A job over the approval threshold waits in `waiting_approval` with its reservation shown in the budget and no provider request; after `approve` it is submitted once and completes, and its receipt records who approved it. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "holds an over-threshold job in waiting_approval with its reservation and nothing sent, then approve dispatches it once and it completes" |
 | `reject` ends the job `cancelled` with a structured `JOB_REJECTED` reason, sends nothing, releases the reservation and leaves settled spend unchanged; `cancel` withdraws a waiting job and releases its reservation. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "reject ends the job cancelled with a structured reason, sends nothing, releases the reservation and leaves settled spend unchanged", "withdraws a waiting job on cancel and releases its reservation" |
 | `approve` and `reject` of a job that is not waiting for approval are refused with `JOB_NOT_WAITING_APPROVAL`, and an MCP caller reaches only jobs from its workspace. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses approve and reject of a job that is not waiting for approval with JOB_NOT_WAITING_APPROVAL", "keeps an MCP caller to its own workspace" |
-| `job_approve` and `job_reject` through the MCP dispatcher approve or reject a waiting job from the agent's workspace and do not reach one from another workspace. | MOCK-VERIFIED | `tools/manifest/policy.network.test.ts`: "do not reach a waiting job submitted from another workspace", "approve a waiting job from this workspace, which then runs once", "reject a waiting job from this workspace: cancelled with the reason, nothing sent, reservation released" |
+| `job_reject` through the MCP dispatcher rejects a waiting job from the agent's workspace and does not reach one from another workspace; a job an agent submits over the threshold waits for the user, with no MCP approve tool. | MOCK-VERIFIED | `tools/manifest/policy.network.test.ts`: "do not reach a waiting job submitted from another workspace", "leave a waiting job submitted over MCP to the user to approve: no approve tool, nothing sent", "reject a waiting job from this workspace: cancelled with the reason, nothing sent, reservation released", "has no approve tool, only job_reject, which is free" |
 | The runtime transport answers `approve` and `reject`, checks their parameters, and refuses a missing job and one that does not wait. | UNIT-VERIFIED | `runtime/transport.test.ts`: "answers approve and reject: parameter checks, a missing job, and a job that does not wait for approval" |
 | `waiting_approval` is in `JOB_STATES` and `TRANSITIONS`: it leaves for `queued` only with `approved`, or ends `cancelled` or `failed`, and a retry enters it only with the retry's gating reason. | UNIT-VERIFIED | `jobs/states.test.ts`: "leaves waiting_approval for queued only when approved, or ends it", "lets a retry wait for approval only with the retry's own gating reason", "accepts exactly the table's pairs, honouring the gating reason" |
 | The store creates a job in `waiting_approval` with its reservation, and releases it on reject. | UNIT-VERIFIED | `jobs/store.test.ts`: "creates a job waiting for approval and moves it only by approval, rejection or failure"; `jobs/budget.test.ts`: "holds a waiting_approval job's reservation and releases it on reject" |
-| `job approve` and `job reject` map to `job_approve` and `job_reject`. | UNIT-VERIFIED | `packages/mcp-server/src/tools/cli-sync.test.ts`: "every CLI subcommand has a CLI_TO_MANIFEST entry (mapped or null)", "every mapped manifest tool name in CLI_TO_MANIFEST exists in the manifest" |
+| `job approve` is CLI-only and `job reject` maps to `job_reject`. | UNIT-VERIFIED | `packages/mcp-server/src/tools/cli-sync.test.ts`: "every CLI subcommand has a CLI_TO_MANIFEST entry (mapped or null)", "every mapped manifest tool name in CLI_TO_MANIFEST exists in the manifest" |
 
 #### AC-5: unknown cost
 
@@ -666,7 +666,21 @@ Run alone with `pnpm -F @vibeframe/cli exec vitest run src/runtime/budget.networ
 | --- | --- | --- |
 | `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check` and `pnpm agent-sync:check` exit 0. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
 | ADR 0004, the M3 slice of the migration plan and this section match the implementation, claim no unconditional hard spending guarantee, use one sentence per line and no em dash, and leave `CHANGELOG.md` and package versions untouched. | UNVERIFIED | No test covers documents; the planner's `docs-present`, `no-added-em-dash` and `no-version-or-changelog-change` checks are the tester's to run |
-| `job approve`, the one new non-free command, is classified for cost reporting; the MCP server exposes 83 tools in sync with the CLI. | UNIT-VERIFIED | `commands/cost-reporting.test.ts`: "classifies every non-free command"; `packages/mcp-server/src/index.test.ts`: "should have 83 tools total"; `packages/mcp-server/src/tools/cli-sync.test.ts`: "every manifest entry shows up in mcp-server's tools array" |
+| `job approve`, the one new non-free command, is classified for cost reporting; the MCP server exposes 82 tools in sync with the CLI (no approve tool). | UNIT-VERIFIED | `commands/cost-reporting.test.ts`: "classifies every non-free command"; `packages/mcp-server/src/index.test.ts`: "should have 82 tools total"; `packages/mcp-server/src/tools/cli-sync.test.ts`: "every manifest entry shows up in mcp-server's tools array" |
+
+### Fixes after the M3 gate
+
+The commit security review and the judge's notes found five gaps after M3 passed its gate.
+Each has a test that fails on the gated code and passes now.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Only the user approves: the engine refuses an approval that is not from the CLI with `APPROVAL_NOT_ALLOWED`, whose suggestion is `vibe job approve <id>`; the job keeps waiting, nothing is sent, and an agent can still reject. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses an approval from an agent (via mcp) with APPROVAL_NOT_ALLOWED, leaving the job waiting with nothing sent" |
+| A queued job the policy now holds for approval, and that nobody approved, fails with `APPROVAL_REQUIRED` at dispatch with no provider request. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "does not dispatch a queued job the policy now holds for approval, and sends nothing" |
+| A sync job that `max_duration` ended in `running` stays failed when its run finishes later, and the outputs the run still wrote are recorded as its artifacts and in a `late_result` event. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "keeps a sync job that max_duration ended failed, and records the result its run still produced" |
+| A charge the provider reported for unpriced work that reserved nothing is settled spend and lowers `remaining`, once, across reopen. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "counts the reported charge of a job that reserved nothing toward settled spend"; `jobs/budget.test.ts`: "counts a confirmed charge of a job with no reservation as settled spend, once, across reopen" |
+| A disallowed provider is refused with `POLICY_DENIED` even when its estimator would refuse the request first. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "refuses a disallowed provider with POLICY_DENIED even when its estimator would refuse the request" |
+| An agent host that lets an agent run `vibe job approve` without asking still clears the threshold; the CLI does not authenticate a person. | UNVERIFIED | Known limit, recorded in ADR 0004 |
 
 ### Keyless command sequence
 

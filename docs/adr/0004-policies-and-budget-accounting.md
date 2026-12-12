@@ -9,7 +9,7 @@ tags: [adr, architecture, policy, budget, jobs]
 
 - Status: Accepted
 - Date: 2026-12-12
-- Scope: execution policies and budget accounting as built in M3 (`packages/cli/src/policy/`, `execution/estimate.ts`, the policy step in `execution/execute.ts`, the budget ledger in `jobs/store.ts`, the `waiting_approval` state in `jobs/states.ts`, reservation and settlement in `runtime/engine.ts`, `vibe operation validate|estimate`, `vibe job approve|reject`, `vibe policy show|set`, `vibe budget show`, and the MCP tools `operation_validate`, `operation_estimate`, `job_approve`, `job_reject`, `policy_show` and `budget_show`)
+- Scope: execution policies and budget accounting as built in M3 (`packages/cli/src/policy/`, `execution/estimate.ts`, the policy step in `execution/execute.ts`, the budget ledger in `jobs/store.ts`, the `waiting_approval` state in `jobs/states.ts`, reservation and settlement in `runtime/engine.ts`, `vibe operation validate|estimate`, `vibe job approve|reject`, `vibe policy show|set`, `vibe budget show`, and the MCP tools `operation_validate`, `operation_estimate`, `job_reject`, `policy_show` and `budget_show`)
 
 ## Context
 
@@ -213,6 +213,9 @@ The new edges are:
 | `waiting_approval` | `queued` | `approved` | `job approve` |
 | `waiting_approval` | `cancelled` | | `job reject`, or `job cancel` withdrawing it |
 | `waiting_approval` | `failed` | | allowed by the table; no M3 path takes it |
+
+The decision is taken again when a queued job is dispatched.
+A job the policy now holds for approval (the threshold was set or lowered after it was queued, or the runtime restarted under a new policy) and that nobody approved fails with `APPROVAL_REQUIRED` before any provider request, and its reservation is released; `job retry` submits it again, to wait for approval.
 | `failed`, `cancelled` | `waiting_approval` | `retry` | a retry over the threshold |
 | `unknown_external_state` | `waiting_approval` | `acknowledged_retry` | an acknowledged retry over the threshold |
 
@@ -223,6 +226,8 @@ They are runtime methods (`approve` and `reject` in `RUNTIME_METHODS`), so the s
 
 ### Attempts and duration
 
+The policy is evaluated before the request is priced where the price does not matter: when a provider's estimator refuses a request, a provider, model, operation, local-only or attempts rule that refuses it anyway answers first, with `POLICY_DENIED`.
+
 `maxAttempts` is checked when a retry is asked for, before the request is checked, priced or written: attempt `n + 1` past the maximum is refused with `POLICY_DENIED` rule `max_attempts`, and nothing is sent.
 `prepareOperation` checks it again at dispatch with the job's attempt number.
 
@@ -231,6 +236,7 @@ A job past it is ended with a `POLICY_DENIED` job error whose message names `max
 
 - a local job in `running` fails and releases;
 - a paid job in `running` fails, and its hold is committed, because the paid call may still bill;
+- a sync run cannot be interrupted, so a job ended in `running` may still finish its run: the job stays failed, and what the run produced (its outputs, the take, the receipt status and cost) is recorded on the job as its artifacts and in a `late_result` event, so the record matches the files on disk;
 - a job in `waiting_external` is cancelled at the provider where the provider can cancel (`cancel_requested`, released once a poll confirms the cancel), and otherwise fails with its hold committed.
 
 Jobs in `submitting` or `collecting` are left to finish, and `queued` and `waiting_approval` jobs are not timed.
@@ -274,6 +280,7 @@ A job is admitted only if its estimate fits, and once the limit is reached no fu
   The settlement records the reported charge, and `remaining` can go negative.
 - A job already accepted is not stopped when the limit is lowered; it keeps its reservation and runs.
 - Unpriced work reserves nothing; it runs under a spend limit only when the policy explicitly allows or approves unknown cost.
+  When the provider reports what it charged, that charge is settled spend all the same (a `charge` budget operation with a `settled` event whose `reserved` is null), so it lowers `remaining`; unpriced work whose provider reports nothing adds nothing.
 - Jobs accepted while no limit was set reserved nothing and are not in the ledger.
 - `vibe generate *`, `vibe edit *`, `vibe build`, `vibe run`, `vibe take extend|edit` and `vibe remix` are not gated by the policy and do not reserve against the shared budget; they keep their own `--max-cost` ceiling.
 - Spend outside VibeFrame, on the same provider keys, is not seen at all.
@@ -281,13 +288,16 @@ A job is admitted only if its estimate fits, and once the limit is reached no fu
 There is no unconditional hard cap on provider spend.
 The budget is a guard that refuses new work against the operator's limit using the best figure available, and the take ledger stays the record of what was billed.
 
-### The MCP self-approval limit
+### Only the user approves
 
-`job_approve` exists so that an approval can come from wherever the user is, including an agent host.
-An agent with that tool can approve a job it submitted itself, so the approval threshold does not stop an agent on its own.
-The tool carries the `high` cost tier of `job_submit` and its description says to ask the user first, which lets a host require confirmation for it; the decision records `approvedBy.via` (`cli` or `mcp`) so an agent's approval is visible in the job and the receipt.
-A threshold that only a person can clear needs the host to withhold `job_approve` from the agent.
-The policy itself and the spend limit cannot be changed through MCP.
+An approval threshold an agent could clear itself would be no control, so approval comes only from the user at the CLI (`vibe job approve <id>`).
+There is no MCP approve tool, and the engine refuses an approval that arrives with `via` other than `cli` with `APPROVAL_NOT_ALLOWED` (exit 2), whose suggestion is the CLI command to ask the user to run; the job keeps waiting and nothing is sent.
+An agent can still reject with `job_reject`, since rejecting only tightens.
+The policy itself and the spend limit cannot be changed through MCP either.
+`approvedBy.via` stays in the decision, and in M3 it is always `cli`.
+
+The CLI is not authenticated against an agent that can run shell commands: an agent host that lets an agent run `vibe job approve` without asking clears the threshold all the same.
+The boundary is the host's confirmation of that command, as for any paid CLI command; VibeFrame no longer hands the agent a tool that skips it.
 
 ### Receipts record the policy decision, the reservation and the cost basis
 
@@ -316,5 +326,5 @@ Negative:
 - The policy covers only `operation execute` and durable jobs; the legacy paid commands are outside it until they move onto the contract.
 - A budget is a guard against new work, not a hard cap: overruns of a reported charge, unpriced work an operator allows, and limits lowered after acceptance can all take settled spend past the limit.
 - Paid sync work cannot run through `operation execute` while a spend limit is set, so callers have to submit a job and run a runtime.
-- An agent with `job_approve` can approve its own job unless the host withholds the tool.
+- Approval needs the user at the CLI; an agent can only reject or ask.
 - One policy and one budget per state directory: there are no per-project, per-team or time-windowed budgets.

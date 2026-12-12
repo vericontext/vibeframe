@@ -188,6 +188,18 @@ describe("settle and release", () => {
     });
   });
 
+  it("counts a confirmed charge of a job with no reservation as settled spend, once, across reopen", () => {
+    const s = store();
+    const unpriced = s.createJob({ request: request("unpriced") });
+    s.transition(unpriced.id, "running");
+    const done = s.transition(unpriced.id, "completed", {}, "done", { settle: { usd: "0.8125", status: "confirmed" } });
+    expect(done.reservation).toBeUndefined();
+    expect(s.events(unpriced.id).find((e) => e.type === "settled")?.data).toEqual({ usd: "0.8125", status: "confirmed", reserved: null });
+    expect(s.budget("1.00")).toEqual({ limit: "1.00", reserved: "0.00", settled: "0.8125", remaining: "0.1875" });
+    s.close();
+    expect(store({ readOnly: true }).budget("1.00")).toMatchObject({ settled: "0.8125" });
+  });
+
   it("can settle above the reservation, leaving a negative remaining figure", () => {
     const s = store();
     const job = s.createJob({ request: request(), reserve: { usd: "0.90", limit: "1.00" } });

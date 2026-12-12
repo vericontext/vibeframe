@@ -13,7 +13,7 @@
  * catalog is not changed), so a priced job can be cancelled at the provider.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +202,79 @@ describe("AC-10: maximum duration", () => {
     await tick();
     expect(job(id).state).toBe("waiting_approval");
     expect(job(id).reservation?.state).toBe("reserved");
+    expect(net.requests).toHaveLength(0);
+  });
+});
+
+describe("approval decided again at dispatch", () => {
+  it("does not dispatch a queued job the policy now holds for approval, and sends nothing", async () => {
+    simulateAsyncVideoProvider(net, { held: true });
+    // Queued under a policy with no threshold (or before the runtime restarted), then the policy changed.
+    const queued = store.createJob({ request: { operation: "video.generate", params: GROK, cwd: project, via: "cli" }, provider: "grok", policy: { outcome: "allowed", rules: [] } });
+    setPolicy({ maxSpendUsd: LIMIT, approvalThresholdUsd: "0.01" });
+    await tick();
+    const ended = job(queued.id);
+    expect(ended.state).toBe("failed");
+    expect(ended.error?.code).toBe("APPROVAL_REQUIRED");
+    expect(net.requests).toHaveLength(0);
+  });
+});
+
+describe("maximum duration of a sync job", () => {
+  it("keeps a sync job that max_duration ended failed, and records the result its run still produced", async () => {
+    setPolicy({ maxDurationSeconds: 60 });
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    const slow = createJobEngine({ store, stateDir, concurrency: 1, pollIntervalMs: 1000, now: () => new Date(Date.now() + ahead), hooks: { beforeRun: () => held } });
+    try {
+      const params = { provider: "mock", prompt: "card", width: 32, height: 18, output: "late.png" };
+      const submitted = await slow.submit({ operation: "image.generate", params, cwd: project, via: "cli" });
+      if (!submitted.ok) throw new Error(`${submitted.failure.code}: ${submitted.failure.error}`);
+      const id = submitted.job.id;
+      expect(job(id).state).toBe("running");
+
+      ahead = 61_000;
+      await slow.tick();
+      expect(job(id).state).toBe("failed");
+
+      release();
+      await slow.idle();
+      const ended = job(id);
+      expect(ended.state).toBe("failed");
+      expect(ended.error?.message).toContain("max_duration");
+      expect(existsSync(join(project, "late.png"))).toBe(true);
+      expect(ended.artifacts?.map((a) => a.path)).toEqual([join(project, "late.png")]);
+      expect(store.events(id).find((e) => e.type === "late_result")?.data).toMatchObject({ status: "completed" });
+    } finally {
+      slow.halt();
+    }
+  });
+});
+
+describe("charges of unpriced work", () => {
+  it("counts the reported charge of a job that reserved nothing toward settled spend", async () => {
+    vi.mocked(expectedVideoCostUsd).mockImplementation(async () => undefined);
+    setPolicy({ maxSpendUsd: LIMIT, unknownCost: "allow" });
+    simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
+    const id = await submit(GROK);
+    expect(job(id).reservation).toBeUndefined();
+    await tick();
+    await tick();
+    expect(job(id).state).toBe("completed");
+    const charged = formatUsd(fromEstimatorUsd(0.8125));
+    expect(store.budget(LIMIT)).toMatchObject({ reserved: "0.00", settled: charged });
+  });
+});
+
+describe("policy before estimate", () => {
+  it("refuses a disallowed provider with POLICY_DENIED even when its estimator would refuse the request", async () => {
+    vi.mocked(expectedVideoCostUsd).mockImplementation(async (provider, request) => {
+      if (provider === "runway") throw new Error("runway cannot take this request");
+      return actualExpectedCost(provider, request);
+    });
+    setPolicy({ allowedProviders: ["grok"] });
+    const submitted = await engine.submit({ operation: "video.generate", params: RUNWAY, cwd: project, via: "cli" });
+    expect(submitted.ok ? "submitted" : submitted.failure.code).toBe("POLICY_DENIED");
     expect(net.requests).toHaveLength(0);
   });
 });

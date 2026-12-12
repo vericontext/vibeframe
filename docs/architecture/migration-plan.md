@@ -123,7 +123,7 @@ This section was added at commit `9f68cbc` and describes what was built; the dec
   `vibe budget show` and `budget_show` report limit, reserved, settled and remaining.
 - **Jobs reserve, settle and wait for approval.**
   The engine reserves a priced paid job's estimate when it is accepted or retried, and closes the reservation on the state that ends the attempt: settled when the provider may have billed, released when it did not, and held in `unknown_external_state`.
-  A request over the approval threshold waits in the new `waiting_approval` state until `vibe job approve|reject` or `job_approve`, `job_reject`.
+  A request over the approval threshold waits in the new `waiting_approval` state until the user runs `vibe job approve|reject`, or an agent rejects it with `job_reject` (only the user approves).
   The runtime enforces the policy's maximum attempts at retry and its maximum duration on each tick.
 - **Receipts carry accounting.**
   A receipt gains an optional `accounting` object (the policy decision, the reservation as a decimal string with its final state, and the cost status and basis), described in `receipt.schema.json` under contract version 1.

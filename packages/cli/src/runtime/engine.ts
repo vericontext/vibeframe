@@ -269,6 +269,21 @@ function settleUnfinished(job: Job, cost: ReceiptCost | null | undefined, mayHav
   return { release: true };
 }
 
+/**
+ * The refusal of a job whose request the policy now holds for approval but
+ * that nobody approved: the policy changed after it was queued. Retrying it
+ * submits it again, to wait for approval.
+ */
+function unapproved(job: Job, decision: PolicyDecision, operation: string): StructuredError | undefined {
+  if (decision.outcome !== "approval_required" || job.policy?.approvedBy) return undefined;
+  return policyError(
+    "APPROVAL_REQUIRED",
+    `The policy now requires approval for job ${job.id} (${operation}), which was queued without it; nothing was sent.`,
+    `Retry it to wait for approval: vibe job retry ${job.id}`,
+    { jobId: job.id },
+  );
+}
+
 /** Keep the hold of a job the provider may still bill, settled at its estimate. */
 function commitHeld(job: Job): TransitionBudget | undefined {
   const held = heldBy(job);
@@ -610,10 +625,12 @@ class Engine implements JobEngine {
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
     const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
     this.check();
-    if (!prepared.ok) {
-      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started", { release: true });
+    const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
+    if (refused) {
+      this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
       return;
     }
+    if (!prepared.ok) return;
     if (prepared.mode !== "sync") {
       this.store.transition(
         id,
@@ -640,6 +657,18 @@ class Engine implements JobEngine {
     let receipt = await buildReceipt(prepared.descriptor, prepared.params, outcome, startedAt, newExecutionId(startedAt), { jobId: id });
     this.check();
     const current = this.require(id);
+    if (current.state !== "running") {
+      // Ended while it ran (max_duration): it stays ended, but its record says what the run still produced.
+      this.store.patchJob(
+        id,
+        {
+          artifacts: receipt.outputs.map((o) => ({ hash: o.hash, bytes: o.bytes, mimeType: o.mimeType, path: o.path })),
+          ...(receipt.takeId ? { takeId: receipt.takeId } : {}),
+        },
+        { type: "late_result", data: { status: receipt.status, state: current.state, outputs: receipt.outputs.map((o) => o.path), cost: receipt.cost } },
+      );
+      return;
+    }
     // An output that failed validation was still produced (and billed); a provider error of an ambiguous kind may have been billed.
     const mayHaveBeenBilled = !this.ranLocally(current) && (!outcome.error || AMBIGUOUS_KINDS.has(outcome.error.kind ?? ""));
     const budget = receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, mayHaveBeenBilled);
@@ -676,10 +705,12 @@ class Engine implements JobEngine {
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
     const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
     this.check();
-    if (!prepared.ok) {
-      this.store.transition(id, "failed", { error: jobErrorOf(prepared.failure) }, "the request was refused when the job started", { release: true });
+    const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
+    if (refused) {
+      this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
       return;
     }
+    if (!prepared.ok) return;
     if (prepared.mode !== "async") {
       this.store.transition(
         id,
@@ -1181,6 +1212,18 @@ class Engine implements JobEngine {
   // ── approval ────────────────────────────────────────────────────────────
 
   async approve(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
+    // An approval threshold an agent could clear itself would be no control: only a person, through the CLI, approves.
+    if (via !== "cli") {
+      return {
+        ok: false,
+        failure: policyError(
+          "APPROVAL_NOT_ALLOWED",
+          `Job ${jobId} can be approved only by the user from the CLI, not via ${via}.`,
+          `Ask the user to run: vibe job approve ${jobId}`,
+          { jobId, via },
+        ),
+      };
+    }
     const job = this.store.getJob(jobId);
     if (!job) return { ok: false, failure: this.notFound(jobId) };
     if (job.state !== "waiting_approval") return { ok: false, failure: this.notWaiting(job) };

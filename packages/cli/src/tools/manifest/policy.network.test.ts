@@ -5,9 +5,10 @@
  *
  * policy_show and budget_show read what `vibe policy set` wrote, and the
  * budget's decimal strings move as a job submitted with job_submit
- * reserves its estimate and then settles it. job_approve and job_reject
- * reach only jobs submitted from the agent's workspace, and refuse a job
- * that is not waiting for approval with JOB_NOT_WAITING_APPROVAL. The
+ * reserves its estimate and then settles it. There is no job_approve: only
+ * the user approves, at the CLI. job_reject reaches only jobs submitted from
+ * the agent's workspace, and refuses a job that is not waiting for approval
+ * with JOB_NOT_WAITING_APPROVAL. The
  * manifest has no tool that writes the policy or the budget.
  */
 
@@ -154,7 +155,7 @@ describe("budget_show", () => {
   });
 });
 
-describe("job_approve and job_reject", () => {
+describe("approval and job_reject over MCP", () => {
   beforeEach(async () => {
     // Any priced Grok request is over a threshold of one cent.
     setPolicy({ maxSpendUsd: "100.00", approvalThresholdUsd: "0.01" });
@@ -170,30 +171,22 @@ describe("job_approve and job_reject", () => {
     expect(foreign.job.state).toBe("waiting_approval");
     const id = foreign.job.id;
 
-    expect(await call("job_approve", { id })).toMatchObject({ success: false, code: "JOB_NOT_FOUND" });
     expect(await call("job_reject", { id, reason: "not mine" })).toMatchObject({ success: false, code: "JOB_NOT_FOUND" });
     await tick();
     expect(runtime!.store.getJob(id)?.state).toBe("waiting_approval");
     expect(net.requests).toHaveLength(0);
   });
 
-  it("approve a waiting job from this workspace, which then runs once", async () => {
+  it("leave a waiting job submitted over MCP to the user to approve: no approve tool, nothing sent", async () => {
     const sim = simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
     const submitted = await call("job_submit", { operation: "video.generate", params: GROK });
     const id = (submitted.job as { id: string; state: string }).id;
     expect((submitted.job as { state: string }).state).toBe("waiting_approval");
     expect(submitted.job).toMatchObject({ policy: { outcome: "approval_required" } });
-    expect(sim.counts.grok.submits).toBe(0);
-
-    const approved = await call("job_approve", { id });
-    expect(approved).toMatchObject({ success: true, costUsd: 0, job: { id, policy: { approvedBy: { via: "mcp" } } } });
-    await runtime!.engine.idle();
+    expect(manifest.some((tool) => tool.name === "job_approve")).toBe(false);
     await tick();
-    expect(runtime!.store.getJob(id)?.state).toBe("completed");
-    expect(sim.counts.grok.submits).toBe(1);
-
-    expect(await call("job_approve", { id })).toMatchObject({ success: false, code: "JOB_NOT_WAITING_APPROVAL" });
-    expect(await call("job_reject", { id })).toMatchObject({ success: false, code: "JOB_NOT_WAITING_APPROVAL" });
+    expect(runtime!.store.getJob(id)?.state).toBe("waiting_approval");
+    expect(sim.counts.grok.submits).toBe(0);
   });
 
   it("reject a waiting job from this workspace: cancelled with the reason, nothing sent, reservation released", async () => {
@@ -227,9 +220,9 @@ describe("the manifest", () => {
     }
   });
 
-  it("marks job_approve with the same cost tier as job_submit, since approving runs the paid work", () => {
+  it("has no approve tool, only job_reject, which is free", () => {
     const tools = Object.fromEntries(manifest.map((tool) => [tool.name, tool]));
-    expect(tools.job_approve.cost).toBe(tools.job_submit.cost);
+    expect(tools.job_approve).toBeUndefined();
     expect(tools.job_reject.cost).toBe("free");
   });
 });

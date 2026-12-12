@@ -163,7 +163,7 @@ const CLI_TO_MANIFEST: Record<string, string | null> = {
   "job list":          "job_list",
   "job cancel":        "job_cancel",
   "job retry":         "job_retry",
-  "job approve":       "job_approve",
+  "job approve":       null, // CLI-only: only the user approves spend, never an agent
   "job reject":        "job_reject",
   "job events":        "job_events",
   "runtime start":     null, // CLI-only: a long-lived foreground process the user starts
