@@ -1,13 +1,13 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3) And Workflows (M4)"
-description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, and the M4 declarative media workflows actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, policy, budget, workflows, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4) And The Execution API (M5)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, and the M5 HTTP execution API and SDK actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3) And Workflows (M4)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4) And The Execution API (M5)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, and in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, and in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -852,3 +852,228 @@ These are out of scope for M4 and are not claimed anywhere above:
 - an HTTP API, an SDK or event subscriptions for workflows;
 - provider routing, outcome contracts or quality evaluation steps;
 - live paid provider runs.
+
+## M5: The HTTP execution API and SDK
+
+This section maps every M5 done-when item (AC-1 to AC-19) to the tests that cover it.
+It was written on 2026-12-13 against commit `bd5b091` (`feat: target a runtime by URL from the vibe job commands`) and the describe snapshot commit after it.
+The design and its reasons are in [ADR 0006](../adr/0006-execution-api-and-sdk.md); the M5 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the user guide is [the execution API page](../execution-api.md), and the SDK's own page is `packages/sdk/README.md`.
+
+The tags are the ones defined above.
+A test that serves the API on a loopback socket, in process or from a spawned runtime, and runs jobs on the mock provider or the fake provider network is tagged MOCK-VERIFIED, because no real provider and no remote host takes part; a test of pure logic with no socket is UNIT-VERIFIED.
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep -F` in the file named beside it; a name with `%s` or `${...}` is a parameterized test, and its cases are named beside it.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M5.
+Nothing here was verified against a live provider or against a runtime on a real remote host.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| Route | `GET /v1/health` | `store.countsByState()` |
+| Route | `GET /v1/capabilities`, `GET /v1/providers`, `GET /v1/models` | `listCapabilities()` |
+| Route | `POST /v1/operations/validate`, `POST /v1/operations/estimate` | `validateOperation()`, `estimateOperation()` |
+| Route | `POST /v1/jobs` (`Idempotency-Key`, `correlationId`) | `engine.submit()` with `via: "http"` |
+| Route | `GET /v1/jobs` (`limit`, `cursor`, `state`), `GET /v1/jobs/{id}` | `store.listJobs()`, `store.getJob()` |
+| Route | `POST /v1/jobs/{id}/cancel`, `/retry`, `/approve` | `engine.cancel()`, `engine.retry()`, `engine.approve()` |
+| Route | `GET /v1/jobs/{id}/events` (SSE, `Last-Event-ID`, `lastEventId`, or JSON) | `store.subscribe()`, `store.events()` |
+| Route | `GET /v1/jobs/{id}/receipt`, `GET /v1/receipts/{executionId}` | `store.getJob()`, `store.listJobs()` |
+| Route | `POST /v1/workflows/validate`, `/estimate`, `/execute`; `GET /v1/workflows/runs/{runId}` | `validateWorkflow()`, `validateSteps()`, `estimateWorkflow()`, `orchestrator.start()`, `store.getWorkflowRun()` |
+| Route | `POST /v1/artifacts`, `POST /v1/artifacts/import`, `GET /v1/artifacts/{sha256}` | `putArtifact()`, `fetchRemote()`, the artifact store |
+| Runtime start options | `vibe runtime start [--api-host <host>] [--api-port <port>] [--api-token-file <file>] [--api-allow-root <dir>]... [--api-no-auth] [--show-api-token]` | `startRuntime({ api })`, `checkApiOptions()`, `resolveApiConfig()`, `startApiServer()` |
+| Job URL options | `vibe job submit\|inspect\|list\|events\|cancel\|retry --runtime-url <url> [--runtime-token <token>]`, or `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN` | the same executors in `runtime/executors.ts`, through `callApi()` in `api/client.ts` |
+| SDK call | `createClient()`, `health()`, `capabilities.list()`, `providers.list()`, `models.list()`, `operations.validate()`, `operations.estimate()` | the discovery and check routes |
+| SDK call | `jobs.submit()`, `jobs.get()`, `jobs.list()`, `jobs.wait()`, `jobs.subscribe()`, `jobs.cancel()`, `jobs.retry()`, `jobs.approve()` | the job routes |
+| SDK call | `artifacts.upload()`, `artifacts.download()`, `receipts.get()`, `receipts.forJob()` | the artifact and receipt routes |
+
+- The API is in `packages/cli/src/api/`: the route table `routes.ts`, the server `server.ts`, and `config.ts`, `errors.ts`, `pagination.ts`, `sse.ts`, `ssrf.ts`, `openapi.ts` and `client.ts`.
+- The OpenAPI document is `packages/cli/schemas/api/openapi.json`, written by `pnpm gen:openapi` from the route table.
+- The redactor is `packages/cli/src/utils/redact.ts`, and the source redaction is in `packages/ai-providers/src/shared/http.ts`.
+- The SDK is `packages/sdk` (`@vibeframe/sdk`, private), with the example `packages/sdk/examples/generate-image.mjs`.
+- M5 adds no MCP tool and no command path; the job and runtime commands gain options.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/` or `docs/`.
+
+#### AC-1: every route family is served under `/v1`
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Health, capabilities, providers and models answer with the schema version, and providers and models are derived from the capability descriptors. | MOCK-VERIFIED | `api/contract.test.ts`: "GET /v1/health answers status, version, pid, state directory and counts with the schema version", "GET /v1/capabilities lists every operation's descriptor", "GET /v1/providers and GET /v1/models are derived from the capability descriptors" |
+| Operations validate and estimate answer without creating a job, and bad params are a structured 400. | MOCK-VERIFIED | `api/contract.test.ts`: "validates a request without creating a job, and refuses bad params with a structured 400", "estimates a request: the mock costs exactly zero" |
+| Jobs submit (201, in a runtime workspace, `via: "http"`), get, cancel, retry and approve answer with their status codes and shapes; a malformed submission is 400 and an unknown job 404. | MOCK-VERIFIED | `api/contract.test.ts`: "submits a job (201) that runs in a runtime workspace, and gets it back completed", "refuses a malformed submission with a structured 400 and an unknown job with a structured 404", "cancels a queued job (and refuses to retry it with 409), and retries a failed one", "approves a job that waits for approval over HTTP, recorded as approved via http; a job that does not wait is a 409" |
+| Walking `GET /v1/jobs` with a limit smaller than the job count returns every job exactly once. | MOCK-VERIFIED | `api/contract.test.ts`: "walks the job list in pages smaller than the job count and returns every job exactly once"; `packages/sdk/src/client.test.ts`: "walks every job with jobs.list pages smaller than the job count, each job once" |
+| Job events are served as SSE and, with `Accept: application/json`, as one list after a seq. | MOCK-VERIFIED | `api/sse.test.ts`: "drops the stream mid-job, reconnects with Last-Event-ID, and the two connections equal the store's events with the job completed and nothing cancelled"; `api/contract.test.ts`: "returns the job's events once with Accept: application/json, and after a seq with lastEventId" |
+| Receipts by job and by execution id, and artifact download, answer after the submitting connection closed; unknown ids are structured 404s. | MOCK-VERIFIED | `api/contract.test.ts`: "reads a completed job's receipt by job and by execution id, and downloads its output by hash", "answers an unknown receipt, a job without a receipt, and an unknown artifact with structured 404s" |
+| Workflows validate and estimate without running, and execute runs in the runtime's orchestrator and reads back completed with its receipt. | MOCK-VERIFIED | `api/contract.test.ts`: "validates and estimates a definition without running it, and refuses an invalid one with a structured 400", "executes a workflow in the runtime's orchestrator (201) and reads the run back completed with its receipt" |
+| Artifact upload, import and download are served. | MOCK-VERIFIED | `api/artifacts.test.ts`: "stores a streamed upload under the sha256 of its bytes and downloads the same bytes"; `api/import.test.ts`: "stores a file inside a root, by absolute or root-relative path, as an upload would", "fetches a public URL through the injected seams and stores it under its sha256" |
+| An unknown path is a structured 404 and a known path with another method a 405. | MOCK-VERIFIED | `api/contract.test.ts`: "answers an unknown path with a structured 404 and a known path with another method with a 405" |
+
+Run the route tests with `pnpm -F @vibeframe/cli exec vitest run src/api`.
+
+#### AC-2: the SDK example end to end as separate processes
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With a runtime spawned from the built CLI on a scratch state directory, `examples/generate-image.mjs` run as its own process exits 0 and prints a receipt with `operation: "image.generate"`, `status: "completed"` and the mock provider, and the downloaded file's sha256 equals the receipt's output hash. | MOCK-VERIFIED | `packages/sdk/src/example.test.ts`: "generates an image on the mock provider, downloads it and prints the completed receipt" |
+| With a wrong token the example exits 1 with `RUNTIME_UNAUTHORIZED` on stderr and writes no file. | MOCK-VERIFIED | `packages/sdk/src/example.test.ts`: "exits non-zero with the error code when the token is wrong" |
+| The guide's commands (start the runtime, run the example) give the same output. | UNVERIFIED | The tester follows [the execution API page](../execution-api.md#run-the-example); this ledger records no run |
+
+#### AC-3: SSE reconnection
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A stream dropped while the job is held in `waiting_external` by the simulated async provider, then reopened with `Last-Event-ID`, gives events whose concatenation equals the store's list for the job (same seqs, strictly increasing, no gap, no duplicate); the job ends `completed`, no cancel event is recorded and the provider got no cancel; the store keeps no listener after the stream ends. | MOCK-VERIFIED | `api/sse.test.ts`: "drops the stream mid-job, reconnects with Last-Event-ID, and the two connections equal the store's events with the job completed and nothing cancelled" |
+| `?lastEventId=` resumes the same way, a stream opened on a finished job sends what is left and ends, and stopping the runtime ends an open stream without cancelling the job. | MOCK-VERIFIED | `api/sse.test.ts`: "resumes with the lastEventId query parameter, and a stream opened on a finished job sends what is left and ends", "ends an open stream when the runtime stops, without cancelling the job" |
+| The SDK's `jobs.subscribe`, with the stream cut mid-job by an error or a clean close while the fixture's gate holds the job, yields every event exactly once through the terminal one, equal to the stored list, and resumes after `lastEventId`. | MOCK-VERIFIED | `packages/sdk/src/subscribe.test.ts`: "after the stream is cut (%s) mid-job, yields every event exactly once through the terminal event" (cases `error` and `close`), "starts after lastEventId, and on a terminal job reads what is left and ends" |
+| The store hands every committed event to its subscribers in seq order, after the commit, and a failing listener does not fail the commit. | UNIT-VERIFIED | `jobs/store.test.ts`: "hears exactly the committed events, in seq order, until unsubscribed", "commits even when a listener throws, and other listeners still hear the event", "hands each listener its own copy of the event" |
+
+#### AC-4: authentication and bind safety
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| No token and a wrong token each get a structured 401 on every method and path in the OpenAPI document, and the journal stays byte-identical; the valid token succeeds. | MOCK-VERIFIED | `api/auth.test.ts`: "answers no token and a wrong token with a structured 401 on every route and leaves the journal byte-identical" |
+| The default bind is a loopback address; a non-loopback host without authentication is refused before the lock is taken or anything binds; a loopback host may run without it. | MOCK-VERIFIED | `api/auth.test.ts`: "binds a loopback address by default", "refuses a non-loopback host without authentication before taking the lock or binding anything", "serves a loopback host without authentication when asked" |
+| `localhost`, `127.0.0.0/8`, `::1` and the IPv4-mapped loopback are loopback hosts, and others are not. | UNIT-VERIFIED | `api/auth.test.ts`: "tells loopback hosts from others" |
+| From the built CLI, `vibe runtime start --api-host <non-loopback> --api-no-auth` exits non-zero with `API_BIND_UNSAFE`, nothing listening and no lock; the ready line carries `apiUrl` and no token, the token file is owner-only, `vibe runtime status` reports the URL, and `--show-api-token` prints the token. | MOCK-VERIFIED | `api/process.test.ts`: "refuses a non-loopback --api-host with --api-no-auth: exit non-zero, API_BIND_UNSAFE, nothing listening and no lock", "prints the API URL and no token in the ready line, serves the token from its owner-only file, and reports the URL in status", "prints the token with --show-api-token" |
+| The token file is generated owner-only and reused after a restart, `VIBEFRAME_API_TOKEN` wins over it, and a token file others can read is refused with the lock released. | MOCK-VERIFIED | `api/auth.test.ts`: "generates an owner-only token file in the state directory and reuses it after a restart", "takes the token from VIBEFRAME_API_TOKEN over the token file", "refuses a token file other users can read, releasing the lock" |
+| The SDK throws a typed 401 with its code for a wrong or missing token. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "throws a VibeFrameApiError with status 401 and a code for a wrong or missing token" |
+
+#### AC-5: error parity with the CLI and MCP
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Under one policy in the state directory, a disallowed provider, model and operation submitted over HTTP, through `executeJobSubmit` and through the MCP `job_submit` tool are each refused with `POLICY_DENIED` and the same `data.rule`; a submission over the shared budget is `BUDGET_EXCEEDED` on all three; no job is created and the fake network receives nothing. | MOCK-VERIFIED | `api/parity.network.test.ts`: "refuses a disallowed provider with rule allowed_providers on all three", "refuses a disallowed model with rule allowed_models on all three", "refuses a disallowed operation with rule allowed_operations on all three", "refuses a submission over the shared budget on all three, sending nothing" |
+| The SDK throws `POLICY_DENIED` with status 403 and `data.rule`, and no job is created. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "throws POLICY_DENIED with status 403 and data.rule for a policy refusal, and creates no job" |
+
+#### AC-6: path containment
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Over the API, an output and an input outside the allowed roots (an absolute path, a `..` traversal out of a root, and a symlink inside a root that resolves outside it) are refused with 403 `PATH_NOT_ALLOWED`; no job is created, nothing is written and the input file is unchanged; an output inside an allowed root and a `cwd` inside one are accepted, and a `cwd` outside is refused. | MOCK-VERIFIED | `api/paths.test.ts`: "refuses an output outside the roots (absolute, .. traversal, symlink escape) with 403 PATH_NOT_ALLOWED, creating no job and writing nothing", "refuses an input outside the roots in the same three ways and leaves the file as it was", "accepts an output inside an allowed root and a cwd inside one, and refuses a cwd outside" |
+| An artifact import by local path is refused in the same three ways with 403 and stores nothing, is accepted inside a root, and with no root every path is refused. | MOCK-VERIFIED | `api/import.test.ts`: "refuses a path outside the roots (absolute, .. traversal, symlink escape) with 403 and stores nothing", "stores a file inside a root, by absolute or root-relative path, as an upload would", "refuses every path when the runtime has no allowed root" |
+| The engine refuses the three escapes for `http` jobs at submit, creating no job, also when no root is allowed, and runs a job whose output is in an allowed root or the workspace. | MOCK-VERIFIED | `runtime/engine.http.test.ts`: "refuses an absolute path outside the roots, a .. traversal out of a root, and a symlink in a root that resolves outside, creating no job", "refuses an absolute path outside the workspace when the runtime allows no root", "runs a job whose output is inside an allowed root, and one whose relative output lands in the workspace" |
+| The contract's `resolveFileParam` for `http` accepts the workspace, an allowed root and (inputs only) the artifact store, refuses the three escapes, refuses a missing input outside the roots as `PATH_NOT_ALLOWED` before probing it, and writes nothing for a refused output. | MOCK-VERIFIED | `execution/execute.http.test.ts`: "accepts a path in the job workspace and in an allowed root, and an input in the artifact store", "refuses an absolute path outside every root with PATH_NOT_ALLOWED naming the parameter and the path", "refuses an absolute path outside the workspace when no root is allowed", "refuses a .. traversal out of the workspace and out of an allowed root", "refuses a symlink inside an allowed root or the workspace that resolves outside them", "refuses an output in the artifact store: only inputs may name it", "refuses an input outside the roots before probing it: a missing file is PATH_NOT_ALLOWED, not NOT_FOUND", "writes a mock image into an allowed root, and writes nothing for a refused output" |
+
+#### AC-7: SSRF protection
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `127.0.0.1` and its short, decimal, hex and octal forms, `localhost`, a `.localhost` name, `[::1]`, `169.254.169.254`, `10.0.0.0/8`, both ends of `172.16.0.0/12`, `192.168.0.0/16`, carrier-grade NAT, `0.0.0.0`, IPv6 unique-local and link-local, IPv4-mapped loopback and link-local, NAT64 of a private address, and names the stubbed resolver maps to private, link-local, mixed public and private, or mapped loopback addresses are each refused with `URL_NOT_ALLOWED`, and the injected request function records no attempt. | MOCK-VERIFIED | `api/ssrf.test.ts`: "refuses ${label} (${url}) with URL_NOT_ALLOWED and sends nothing" (one case per entry of its `refused` list), "names the refused address" |
+| `file:`, `ftp:`, `gopher:`, `data:` and `javascript:` URLs are refused with reason `scheme`, and nothing is sent. | MOCK-VERIFIED | `api/ssrf.test.ts`: "refuses the scheme of ${url} and sends nothing" (one case per scheme) |
+| A permitted URL that redirects to a private address is refused after the one request to the public host; a relative redirect to a name that resolves privately and a redirect to another scheme are refused; more than five redirects fail. | MOCK-VERIFIED | `api/ssrf.test.ts`: "refuses a public URL that redirects to a private address after one request, to the public host only", "refuses a relative redirect to a name that resolves privately, and a redirect to another scheme", "stops after five redirects" |
+| A URL resolving to a public address is fetched from the checked address (against the fake request function, no network), through a redirect to another public host, and stored under its sha256; an IP literal skips the resolver; a refusal never shows URL userinfo; a name that does not resolve and a non-2xx answer are `REMOTE_FETCH_FAILED`. | MOCK-VERIFIED | `api/ssrf.test.ts`: "connects to the checked address, follows a redirect to another public host, and the bytes store under their sha256", "checks an IP literal without asking the resolver", "does not show a URL's userinfo in a refusal", "reports a name that does not resolve and a non-2xx answer as REMOTE_FETCH_FAILED" |
+| The default request function connects to the pinned address rather than a lookup of the name, keeps the URL's `Host` header and forwards none of the caller's headers (against a loopback server). | MOCK-VERIFIED | `api/ssrf.test.ts`: "connects to the pinned address, not to a lookup of the name, keeps the Host header and forwards nothing of the caller's" |
+| The address check allows public addresses and blocks every listed range. | UNIT-VERIFIED | `api/ssrf.test.ts`: "allows public addresses and blocks every listed range" |
+| Over the API, import by URL refuses private targets with 403 `URL_NOT_ALLOWED` and sends no request, fetches a public URL through the injected seams, and answers a remote failure with 502. | MOCK-VERIFIED | `api/import.test.ts`: "refuses private targets with 403 URL_NOT_ALLOWED and sends no request to them", "fetches a public URL through the injected seams and stores it under its sha256", "answers a remote failure with 502 REMOTE_FETCH_FAILED" |
+
+#### AC-8: schema versioning
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| An unsupported version in the `VibeFrame-Schema-Version` header or in the body's `schemaVersion` gets 400 `SCHEMA_VERSION_UNSUPPORTED` naming the requested and supported versions, and nothing is stored; the supported version and no version are both served, each response stating the version. | MOCK-VERIFIED | `api/version.test.ts`: "refuses an unsupported version in the header and in the body with SCHEMA_VERSION_UNSUPPORTED, storing nothing", "serves a request stating the supported version and one stating none, each response stating the version" |
+| `curl` with the unsupported version, as the guide documents it, shows the error. | UNVERIFIED | The tester runs the command in [the guide's security section](../execution-api.md#security); this ledger records no run |
+
+#### AC-9: OpenAPI
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The committed `packages/cli/schemas/api/openapi.json` is exactly what the generator renders from the route table the server dispatches from, every route in that table is documented and nothing else, and every documented method and path is served (never a route 404 or a 405 with a valid token). | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)", "documents every route in the table and nothing else", "documents only method and path pairs the server serves: none is a route 404 or a 405 with a valid token" |
+
+#### AC-10: secret redaction
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With a fake OpenAI key in the runtime's environment and its log captured, a successful job, a failing job whose fake upstream echoes the key, requests without and with a wrong token, and a refused request leave the key and the API token in no response body or header (JSON, SSE and download), no log line, no job event and no receipt; the failing job's error holds `[REDACTED]`; a key a client puts in its request is redacted from what the API sends back. | MOCK-VERIFIED | `api/redaction.network.test.ts`: "keeps the provider key and the API token out of responses, log lines, job events and receipts", "redacts a key a client put into a request from what the API sends back" |
+| `providerRequest` strips the request's own bearer key, key-named header values and query parameters, and their URL-encoded forms, from its errors, including a network failure, and leaves ordinary text alone. | MOCK-VERIFIED | `packages/ai-providers/src/shared/http.redact.test.ts`: "removes a bearer key the provider echoes in its error body and code", "removes key-named header values, key-named query parameters and their URL-encoded forms", "removes the key from a network failure's message", "leaves ordinary text, short header values and non-credential parameters alone", "collects the authorization value with and without its scheme, key-named headers and query parameters" |
+| The redactor replaces a secret in its raw, JSON-escaped, URL-encoded and base64 forms, leaves short values alone, picks up secrets added later, and covers every provider key variable the registry declares plus the tokens. | UNIT-VERIFIED | `utils/redact.test.ts`: "replaces a secret in its raw, JSON-escaped, URL-encoded and base64 forms", "leaves values shorter than 8 characters and ordinary text alone", "asks for the secrets on every call, so one added later is covered", "gathers every provider key variable the registry declares, and the tokens passed in" |
+| A key in a config file or a workspace `.env` file, a key in a form the redactor does not know, and a provider that does not use `providerRequest` are covered. | UNVERIFIED | Known limits, recorded in ADR 0006; no test covers them |
+
+#### AC-11: idempotency and correlation over HTTP
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The same idempotency key and request (in the header or the body) return the same job with 200 and `replay: true` and one job in the store; the same key with another request is 409 `IDEMPOTENCY_CONFLICT`; a correlation id sent at submission comes back from job get and job list. | MOCK-VERIFIED | `api/contract.test.ts`: "replays the same idempotency key and request (200, one job), refuses the key with another request (409), and keeps the correlation id" |
+| The engine keeps the correlation id on the job through `getJob` and `listJobs`, and a replay returns the job untouched; the store keeps it through close and reopen, outside the request hash. | MOCK-VERIFIED | `runtime/engine.http.test.ts`: "keeps the correlation id on the job from getJob and listJobs, and a replay returns the job untouched"; `jobs/store.test.ts`: "keeps a correlation id on the job through close and reopen, outside the request hash" |
+
+#### AC-12: artifact transfer
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A streamed upload returns a reference whose sha256 matches the bytes, downloading it returns the same bytes, an uploaded image is detected and readable by a job, and an empty upload is a structured 400. | MOCK-VERIFIED | `api/artifacts.test.ts`: "stores a streamed upload under the sha256 of its bytes and downloads the same bytes", "detects the type of an uploaded image and lets a job read it as an input", "refuses an empty upload with a structured 400" |
+| An upload over the limit is refused with 413 whether it declares its size or not, and nothing is stored; the upload handler passes the request stream to `putArtifact` and the download handler pipes the stored file to the response, neither buffering the body whole. | MOCK-VERIFIED | `api/artifacts.test.ts`: "refuses an upload over the limit with 413 when it declares its size, and when it does not, storing nothing"; `uploadArtifact` and `downloadArtifact` in `api/routes.ts` |
+| A completed job's receipt and output are retrievable by id after the submitting connection closed, and unknown ids are structured 404s. | MOCK-VERIFIED | `api/contract.test.ts`: "reads a completed job's receipt by job and by execution id, and downloads its output by hash", "answers an unknown receipt, a job without a receipt, and an unknown artifact with structured 404s" |
+| The server keeps serving after a client drops mid-body, mid-upload and mid-download. | MOCK-VERIFIED | `api/robustness.test.ts`: "keeps serving after a client drops mid-request body and mid-upload", "keeps serving after a client drops mid-download" |
+
+#### AC-13: the SDK package
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Against a runtime spawned from the built CLI, the SDK submits a mock image job, waits for it, downloads its artifact and reads its receipt both ways, uploads and downloads bytes, and walks the job list. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "submits an image job on the mock provider, waits for it, downloads its artifact and reads its receipt both ways", "uploads bytes as a stream and downloads the same bytes by their hash", "walks every job with jobs.list pages smaller than the job count, each job once" |
+| Against the CLI's runtime fixture on the fake provider network, `jobs.cancel` cancels a running job and `jobs.wait` sees it end cancelled, and `jobs.wait` rejects with `TIMEOUT` while the job keeps running. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "cancels a running job with jobs.cancel and waits for it to end cancelled", "rejects jobs.wait with TIMEOUT when the job does not end in time, and the job keeps running" |
+| `jobs.subscribe` resumes after a dropped stream (see AC-3). | MOCK-VERIFIED | `packages/sdk/src/subscribe.test.ts`: "after the stream is cut (%s) mid-job, yields every event exactly once through the terminal event" |
+| Typed errors carry `code` and the HTTP status for a 401, a policy refusal, and an error body that is not JSON. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "throws a VibeFrameApiError with status 401 and a code for a wrong or missing token", "throws POLICY_DENIED with status 403 and data.rule for a policy refusal, and creates no job", "throws a typed error with the status for an error body that is not JSON" |
+| The package has no dependencies, and no source file outside the tests imports the CLI or the providers; its built output imports neither. | UNIT-VERIFIED | `packages/sdk/src/client.test.ts`: "has no dependencies, and no source file outside the tests imports the CLI or the providers"; the planner's `sdk has no runtime dependency on the cli or providers` check over `packages/sdk/dist` |
+
+#### AC-14: the CLI targets a runtime by URL
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| From the built CLI, with a runtime on state directory A and the calling processes' default state directory an empty B, `job submit --wait`, `inspect`, `list`, `events`, `cancel` and `retry` with the URL and token (flags, and once the environment variables) answer with the local path's JSON keys plus `runtimeUrl`, the jobs land in A, and B stays empty. | MOCK-VERIFIED | `api/cli-remote.test.ts`: "runs submit --wait, inspect, list, events, cancel and retry over HTTP with the local path's JSON keys; the jobs are in A and B stays empty" |
+| A wrong token exits non-zero with `RUNTIME_UNAUTHORIZED` and submits nothing; `--runtime-url` with `--state-dir` is a usage error; a URL where nothing listens is `RUNTIME_NOT_RUNNING` naming it; `vibe schema job.submit` shows the options. | MOCK-VERIFIED | `api/cli-remote.test.ts`: "exits non-zero with RUNTIME_UNAUTHORIZED on stderr for a wrong token, and submits nothing", "refuses --runtime-url with --state-dir as a usage error, and answers RUNTIME_NOT_RUNNING naming a URL where nothing listens", "shows the runtime URL and token options in vibe schema job.submit" |
+| The client rebuilds the runtime's structured errors, and the executors give the same result keys over the URL as through the state directory, with no `runtimeUrl` without a URL. | MOCK-VERIFIED | `api/client.test.ts`: "returns the body of a served route, and rebuilds the structured error of a refusal", "answers RUNTIME_NOT_RUNNING naming the URL when nothing listens, and USAGE_ERROR for a URL that is not http", "answers RUNTIME_PROTOCOL_ERROR when the answer is not JSON or an error carries no structured error", "give the same result keys over the URL as through the state directory, plus runtimeUrl; without a URL there is none" |
+
+#### AC-15: no execution logic in handlers
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The API modules import no provider adapter and never call `evaluatePolicy`, a state transition or a reservation; handlers call the contract, engine, store, orchestrator and artifact store. | UNIT-VERIFIED | `grep -rEn 'evaluatePolicy\|\.transition\(\|@vibeframe/ai-providers' packages/cli/src/api --include='*.ts' --exclude='*.test.ts'` matches nothing (the planner's `api modules contain no execution logic imports` check); the imports of `api/routes.ts` and `api/server.ts` |
+| Workflow execute over HTTP goes through the M4 orchestrator, and its step jobs are `http` jobs. | MOCK-VERIFIED | `api/contract.test.ts`: "executes a workflow in the runtime's orchestrator (201) and reads the run back completed with its receipt" |
+
+#### AC-16: nothing built in M1 to M4 regresses
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every command path listed before M5 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path" |
+| The `--describe` schemas of `vibe job submit`, `inspect`, `list`, `cancel`, `retry`, `events` and `vibe runtime start` gain the new options and lose nothing. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates for those commands; their snapshots in `commands/__snapshots__/envelope-snapshots.test.ts.snap` gained lines and none was removed (commit `c1e5c8d`) |
+| An approval over MCP is still refused with `APPROVAL_NOT_ALLOWED`, leaving the job waiting with nothing sent, while the CLI and HTTP may approve (HTTP recorded as `approvedBy.via: "http"`). | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses an approval from an agent (via mcp) with APPROVAL_NOT_ALLOWED, leaving the job waiting with nothing sent"; `runtime/engine.http.test.ts`: "still refuses an approval from an agent over mcp with APPROVAL_NOT_ALLOWED, leaving the job waiting", "approves over http, recording approvedBy.via http, and delivers the result into the allowed root" |
+| A version 3 journal migrates to version 4 by the identity, its jobs unchanged. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 3 by an identity migration that names the http origin and the correlation id", "migrates a hand-written schema version 3 journal to version 4 on open, its jobs unchanged" |
+| No M1 to M4 assertion was removed or loosened. | UNVERIFIED | The only M1 to M4 test lines M5 changed are the two `STORE_SCHEMA_VERSION` expectations in `jobs/workflow-store.test.ts` (3 to 4); the tester reads `git diff bf7ec34..HEAD -- '*.test.ts'` and runs the suite |
+
+#### AC-17 to AC-19: project checks, documents and a fresh clone
+
+| Item | Claim | Tag | Evidence |
+| --- | --- | --- | --- |
+| AC-17 | `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check`, `pnpm agent-sync:check` and `bash scripts/sync-counts.sh --check` exit 0. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+| AC-18 | ADR 0006, this section, the M5 slice of the migration plan and the execution API page match the implementation, use one sentence per line and no em dash, and claim no live-provider or remote-host verification; the guide is linked from `docs/docs.json`. | UNVERIFIED | No test covers documents; every test name above can be checked with `grep -F` in its file |
+| AC-19 | After `pnpm install --frozen-lockfile` in a fresh clone, the build and the tests pass with the SDK package and the committed lockfile. | UNVERIFIED | The tester's fresh-clone run |
+
+### Other claims in ADR 0006
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| An oversized JSON body, declared or streamed, is a structured 413; malformed JSON, a non-object body and a missing body are structured 400s; a handler that throws is a structured 500; the server keeps serving after each. | MOCK-VERIFIED | `api/robustness.test.ts`: "answers an oversized JSON body with a structured 413 whether it declared its length or streamed it, and keeps serving", "answers malformed JSON, a non-object body and a missing body with a structured 400, and keeps serving", "answers a handler that throws with a structured 500 and keeps serving" |
+| An `http` write is confined to the root that allowed it, and its take records the API (`POST /v1/jobs`). | UNIT-VERIFIED | `execution/execute.http.test.ts`: "confines an http write to the root that allowed it and labels its takes as the API" |
+| Import by path answers a missing file and a directory inside a root with 400, and needs exactly one of `path` and `url`. | MOCK-VERIFIED | `api/import.test.ts`: "answers a missing file inside a root with 400, and a directory with 400", "needs exactly one of path and url" |
+| An agent handed the API token can approve its own spend. | UNVERIFIED | Known risk, recorded in ADR 0006 and the guide; VibeFrame cannot tell an application from an agent holding the token |
+| On a non-loopback bind the API is plain HTTP, and the token crosses the network in clear text without TLS in front. | UNVERIFIED | Known limit, recorded in ADR 0006 and the guide; no remote host was used |
+| The API, the SDK and `--runtime-url` work against a runtime on another machine. | UNVERIFIED | Every test binds loopback on one machine |
+
+### Keyless command sequence
+
+[The execution API page](../execution-api.md) is the keyless sequence for M5: it starts a runtime on a scratch state directory, calls every route family with `curl`, shows the three refusals, runs the SDK example and drives the job commands by URL, all on the mock provider with no key and no network beyond loopback.
+
+### Not built in M5
+
+These are out of scope for M5 and are not claimed anywhere above:
+
+- TLS termination, multiple users, scoped or per-route tokens, rate limiting, CORS and browser clients;
+- webhooks or callbacks, a WebSocket transport, and event streams for workflow runs or for all jobs;
+- HTTP routes for workflow resume, approve or reject, for job reject, and for the policy and budget;
+- new MCP tools, or routing the MCP server and commands other than the six `vibe job` commands through HTTP;
+- removing the newline-delimited loopback transport;
+- SDKs in other languages, a client generated from the OpenAPI document, and publishing the SDK;
+- the caller context block for integrations beyond a correlation id;
+- artifact retention and cleanup;
+- live paid provider runs and verification against a real remote host.

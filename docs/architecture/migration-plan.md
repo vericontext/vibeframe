@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3 and M4 sections, which record what those milestones built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4 and M5 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -212,6 +212,47 @@ Each further action moves when its executor moves behind the contract (see the s
 
 M4 delivers the pipeline item of the later direction for operations that are behind the contract: a workflow step's metadata, parameters and cost come from capability descriptors and `estimateOperation`, not from `ACTION_METADATA` and `COST_ESTIMATES`.
 Moving the remaining legacy actions is the same work as moving their executors behind the contract.
+
+## The M5 slice
+
+M5 puts a versioned HTTP API in front of the runtime that M2 to M4 built, and a TypeScript SDK on top of it.
+This section was added at commit `bd5b091` and describes what was built; the decisions and their reasons are in [ADR 0006](../adr/0006-execution-api-and-sdk.md), and the user guide is [the execution API page](../execution-api.md).
+
+### What moved in M5
+
+- **The runtime serves an HTTP API under `/v1`.**
+  `vibe runtime start` also starts a `node:http` server in the runtime process (`packages/cli/src/api/`), on `127.0.0.1` and an ephemeral port by default, behind a bearer token kept owner-only in `<state-dir>/api-token` or set with `VIBEFRAME_API_TOKEN`.
+  Its routes cover capabilities, providers and models, operation validate and estimate, job submit, list, get, cancel, retry and approve, job events as Server-Sent Events with resume, receipts, workflow validate, estimate and execute, workflow runs, and artifact upload, import and download.
+  The handlers call the same contract, engine, store, orchestrator and artifact store functions the CLI and MCP reach, and decide nothing themselves.
+- **A third job origin.**
+  A job submitted over the API is `via: "http"`, runs in a runtime-owned workspace (`<state-dir>/workspaces/<id>`), and may name files only there, in the artifact store (inputs) and in the directories given with `--api-allow-root`; anything else is `PATH_NOT_ALLOWED`.
+  The job store is at schema 4 (an identity migration from 3), which adds the `http` origin and an optional `correlationId` on jobs.
+- **Approval over HTTP.**
+  The engine accepts an approval from `cli` and from `http`, recorded as `approvedBy.via: "http"`, and still refuses one from `mcp`; workflow approval stays CLI-only.
+- **Committed events can be followed.**
+  The store gained an in-process `subscribe` that hears each committed job event, which the SSE stream uses to subscribe and then replay without a gap or a duplicate.
+- **Remote artifacts behind an SSRF guard, and redaction.**
+  An artifact can be imported from a public `http` or `https` URL, checked address by address, connected to by the checked address and re-checked at every redirect.
+  `providerRequest` strips a request's own credentials from provider errors, and the runtime redacts provider keys and its tokens from every response, stream frame and log line.
+- **An OpenAPI document.**
+  `packages/cli/schemas/api/openapi.json` is generated from the route table (`pnpm gen:openapi`), and a test keeps it equal to the served routes.
+- **The SDK package.**
+  `packages/sdk` (`@vibeframe/sdk`, private, no dependencies) is a typed `fetch` client for the API, with an example that runs as its own process.
+- **The job commands can reach a runtime by URL.**
+  `vibe job submit`, `inspect`, `list`, `events`, `cancel` and `retry` take `--runtime-url` and `--runtime-token` (or `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN`) and then use the API instead of the state directory, with the same JSON shapes.
+
+### What stays in M5
+
+- The newline-delimited JSON loopback transport, the lock liveness probe, and every CLI and MCP path that used it behave as before; the loopback protocol still takes only `cli` and `mcp` jobs.
+- `vibe job` without a URL, `vibe job approve` and `reject`, `vibe workflow`, `vibe run`, the policy and budget commands, and every MCP tool are unchanged; M5 adds no MCP tool and no command path.
+- An agent over MCP still cannot approve a job or a workflow.
+- The take graph is still the only spend record, the catalog the only source of model ids, the journal the only job store, and the tool manifest the only place MCP tools are defined.
+- Execution receipts and takes keep their version `"1"`; the only change to them is the added `http` value of `via`.
+
+### Relation to the later direction
+
+M5 delivers the HTTP API and SDK item of the later direction for the operations and workflows that are behind the contract.
+What a caller can reach over HTTP grows with the contract: each executor that moves behind it is reachable from the API, the SDK and `--runtime-url` with no route change, through the job and workflow routes.
 
 ## What stays
 
