@@ -172,8 +172,28 @@ export interface WorkflowRunResult {
 
 const RUN_FAILURE_CODES: ReadonlySet<string> = new Set<WorkflowErrorCode>(["WORKFLOW_BUDGET_EXCEEDED", "WORKFLOW_STEP_FAILED", "WORKFLOW_REJECTED"]);
 
+/**
+ * Wait, reading the store read-only, until a run ends or waits for
+ * approval, or `timeoutMs` passes (default: no limit).
+ */
+export async function waitForWorkflowRun(
+  stateDir: string,
+  start: WorkflowRunRecord,
+  options: { pollMs?: number; timeoutMs?: number } = {},
+): Promise<{ run: WorkflowRunRecord; waitTimedOut: boolean }> {
+  const pollMs = options.pollMs ?? DEFAULT_WAIT_POLL_MS;
+  const deadline = options.timeoutMs !== undefined ? Date.now() + options.timeoutMs : Infinity;
+  let run = start;
+  for (;;) {
+    run = readStore(stateDir, (store) => store.getWorkflowRun(run.id)) ?? run;
+    if (isRunEnded(run.status) || run.status === "waiting_approval") return { run, waitTimedOut: false };
+    if (Date.now() >= deadline) return { run, waitTimedOut: true };
+    await new Promise((done) => setTimeout(done, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
+  }
+}
+
 /** The structured failure of a run that ended without completing, carrying its receipt. */
-function runFailure(run: WorkflowRunRecord, stateDir: string): ExecutorFailure {
+export function runFailure(run: WorkflowRunRecord, stateDir: string): ExecutorFailure {
   const error = run.error;
   const code: WorkflowErrorCode =
     error && RUN_FAILURE_CODES.has(error.code)
@@ -199,7 +219,7 @@ function runFailure(run: WorkflowRunRecord, stateDir: string): ExecutorFailure {
   );
 }
 
-function approvalNote(run: WorkflowRunRecord): string | undefined {
+export function approvalNote(run: WorkflowRunRecord): string | undefined {
   if (run.status !== "waiting_approval") return undefined;
   const waiting = Object.entries(run.steps)
     .filter(([, state]) => state.status === "waiting_approval")
@@ -247,17 +267,7 @@ export async function executeWorkflowRun(options: WorkflowRunOptions): Promise<W
   let run = answered.run;
   let waitTimedOut = false;
   if (options.wait !== false) {
-    const pollMs = options.waitPollMs ?? DEFAULT_WAIT_POLL_MS;
-    const deadline = options.waitTimeoutMs !== undefined ? Date.now() + options.waitTimeoutMs : Infinity;
-    for (;;) {
-      run = readStore(stateDir, (store) => store.getWorkflowRun(run.id)) ?? run;
-      if (isRunEnded(run.status) || run.status === "waiting_approval") break;
-      if (Date.now() >= deadline) {
-        waitTimedOut = true;
-        break;
-      }
-      await new Promise((done) => setTimeout(done, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
-    }
+    ({ run, waitTimedOut } = await waitForWorkflowRun(stateDir, run, { pollMs: options.waitPollMs, timeoutMs: options.waitTimeoutMs }));
   }
   if (isRunEnded(run.status) && run.status !== "completed") return runFailure(run, stateDir);
   const note = approvalNote(run);

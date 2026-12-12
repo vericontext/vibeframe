@@ -21,6 +21,7 @@ import { takeTools } from "./take.js";
 import { operationTools } from "./operation.js";
 import { jobTools } from "./job.js";
 import { policyTools } from "./policy.js";
+import { workflowTools } from "./workflow.js";
 
 export const manifest: readonly AnyTool[] = [
   ...sceneTools,
@@ -39,6 +40,7 @@ export const manifest: readonly AnyTool[] = [
   ...operationTools,
   ...jobTools,
   ...policyTools,
+  ...workflowTools,
 ];
 
 export {
@@ -58,4 +60,5 @@ export {
   operationTools,
   jobTools,
   policyTools,
+  workflowTools,
 };

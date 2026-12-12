@@ -63,6 +63,8 @@ const CLI_TREE: Record<string, string[]> = {
   // The execution policy and the shared budget of a runtime state directory.
   policy: ["show", "set"],
   budget: ["show"],
+  // Declarative media workflows (a workflow runs with top-level `vibe run`).
+  workflow: ["validate", "plan", "estimate", "inspect", "list", "approve", "reject"],
 };
 
 // Top-level CLI commands with no manifest equivalent — pure ergonomics
@@ -171,6 +173,17 @@ const CLI_TO_MANIFEST: Record<string, string | null> = {
   "policy show":       "policy_show",
   "policy set":        null, // CLI-only: no MCP tool may set or loosen the policy
   "budget show":       "budget_show",
+  "workflow validate": "workflow_validate",
+  "workflow estimate": "workflow_estimate",
+  "workflow inspect":  "workflow_inspect",
+  // CLI-only: workflow_validate already returns the plan, and an agent
+  // follows its own runs with workflow_inspect.
+  "workflow plan":     null,
+  "workflow list":     null,
+  // CLI-only: only the user approves spend, never an agent; a rejection
+  // stays next to the approval it answers.
+  "workflow approve":  null,
+  "workflow reject":   null,
 };
 
 describe("CLI ↔ manifest sync", () => {
