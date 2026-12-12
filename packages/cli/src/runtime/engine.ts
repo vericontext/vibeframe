@@ -61,8 +61,8 @@ import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
 import { failureFromError, jobError, notFoundError, policyError, providerFailure, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { executionModeOf, getCapability } from "../execution/capabilities.js";
-import type { Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
-import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, type Outcome } from "../execution/execute.js";
+import type { ExecutionContext, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
+import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, takeCommandFor, writeRootOf, type Outcome } from "../execution/execute.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
 import {
@@ -114,6 +114,8 @@ export interface JobSubmitInput {
   cwd: string;
   via: JobVia;
   idempotencyKey?: string;
+  /** The caller's own reference, kept on the job. A replay returns the existing job as it is. */
+  correlationId?: string;
   /**
    * The workflow run and step submitting the job, and the run's budget
    * (decimal-string USD, or null for none). Set only by the in-process
@@ -152,6 +154,11 @@ export interface JobEngineOptions {
    * waiting for the next tick.
    */
   onJobChange?: () => void;
+  /**
+   * The directories an `http` job's file parameters may name besides its
+   * workspace and (for inputs) the artifact store. None: only those two.
+   */
+  allowedRoots?: string[];
 }
 
 export interface RecoveryAction {
@@ -397,6 +404,7 @@ class Engine implements JobEngine {
   private readonly hooks: JobEngineHooks;
   private readonly log: (message: string) => void;
   private readonly onJobChange: () => void;
+  private readonly allowedRoots: string[];
   /** Work in flight, one entry per job: a start, a poll, a collect, or a cancel. */
   private readonly tasks = new Map<string, Promise<void>>();
   /** The last non-retryable poll error recorded per job, so a repeat is not appended every tick. */
@@ -415,6 +423,7 @@ class Engine implements JobEngine {
     this.hooks = options.hooks ?? {};
     this.log = options.log ?? (() => undefined);
     this.onJobChange = options.onJobChange ?? (() => undefined);
+    this.allowedRoots = (options.allowedRoots ?? []).map((root) => resolve(root));
   }
 
   /** Tell the listener a job changed; its failure never fails the engine's work. */
@@ -447,7 +456,7 @@ class Engine implements JobEngine {
     }
 
     // The policy is decided here, in the contract, from the policy file of this runtime's state directory.
-    const prepared = await prepareOperation({ operation: request.operation, params }, { cwd: request.cwd, via: request.via, stateDir: this.stateDir });
+    const prepared = await prepareOperation({ operation: request.operation, params }, { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
 
     let provider = typeof params.provider === "string" ? params.provider : null;
@@ -488,6 +497,7 @@ class Engine implements JobEngine {
         policy: decision,
         ...(reserve ? { reserve } : {}),
         ...(run ? { workflow: { runId: run.runId, stepId: run.stepId } } : {}),
+        ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
       });
     } catch (error) {
       if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, request.operation) };
@@ -698,7 +708,7 @@ class Engine implements JobEngine {
     this.check();
     const { operation, params, cwd, via } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts });
     this.check();
     const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
     if (refused) {
@@ -780,7 +790,7 @@ class Engine implements JobEngine {
     const job = this.store.transition(id, "submitting", {}, "submitting to the provider");
     const { operation, params, cwd, via } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts });
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts });
     this.check();
     const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
     if (refused) {
@@ -808,7 +818,7 @@ class Engine implements JobEngine {
         executeVideoGenerate({
           ...plan.options,
           wait: false,
-          take: plan.options.take ?? { via, command: via === "mcp" ? "job_submit" : "job submit", cwd },
+          take: plan.options.take ?? { via, command: takeCommandFor(via, "job submit", "job_submit"), cwd },
           onSubmitted: async (handle) => {
             accepted = handle;
             await this.hooks.onAccepted?.(this.require(id), handle);
@@ -971,7 +981,7 @@ class Engine implements JobEngine {
 
     const params = job.request.params;
     const output = typeof params.output === "string" ? resolve(job.request.cwd, params.output) : undefined;
-    const ctx = { cwd: job.request.cwd, via: job.request.via };
+    const ctx: ExecutionContext = { cwd: job.request.cwd, via: job.request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots };
     const outputMime = output ? mimeForExtension(output) : undefined;
     let ref: ArtifactRef;
     try {
@@ -1049,27 +1059,29 @@ class Engine implements JobEngine {
    * here, before and after its directory is made: the job may finish long
    * after it was accepted, and the workspace may have changed since.
    */
-  private async deliver(ref: ArtifactRef, raw: string, ctx: { cwd: string; via: JobVia }): Promise<string | undefined> {
+  private async deliver(ref: ArtifactRef, raw: string, ctx: ExecutionContext): Promise<string | undefined> {
     const checked = resolveFileParam("output", raw, ctx, "output");
     if ("failure" in checked) return `${checked.failure.error}`;
     const output = checked.path;
     try {
       await mkdir(dirname(output), { recursive: true });
-      if (ctx.via !== "mcp") {
+      // MCP writes stay in the workspace, HTTP writes in the root the output was allowed by.
+      const root = writeRootOf(output, ctx);
+      if (root === undefined) {
         await copyFile(ref.path, output, constants.COPYFILE_EXCL);
         return undefined;
       }
       let target: string;
       try {
-        target = confinedTarget(output, ctx.cwd);
+        target = confinedTarget(output, root);
       } catch {
-        return `${raw} now points outside the workspace (${ctx.cwd}); nothing was written there.`;
+        return `${raw} now points outside the workspace (${root}); nothing was written there.`;
       }
       await copyFile(ref.path, target, constants.COPYFILE_EXCL);
       try {
-        await confirmLanded(target, ctx.cwd);
+        await confirmLanded(target, root);
       } catch {
-        return `${raw} moved outside the workspace (${ctx.cwd}) while it was written; what was written was removed.`;
+        return `${raw} moved outside the workspace (${root}) while it was written; what was written was removed.`;
       }
       return undefined;
     } catch (error) {
@@ -1243,7 +1255,7 @@ class Engine implements JobEngine {
 
     // A new attempt is checked and priced again, and takes its own reservation.
     const { operation, params, cwd, via } = job.request;
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, attempts: job.attempts + 1 });
+    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts + 1 });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
     const current = this.require(jobId);
     if (current.state !== job.state) {
@@ -1311,8 +1323,9 @@ class Engine implements JobEngine {
   }
 
   private async approveJob(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
-    // An approval threshold an agent could clear itself would be no control: only a person, through the CLI, approves.
-    if (via !== "cli") {
+    // An approval threshold an agent could clear itself would be no control: an agent over MCP never approves.
+    // The user at the CLI and an application holding the runtime's API token (over HTTP) may.
+    if (via === "mcp") {
       return {
         ok: false,
         failure: policyError(

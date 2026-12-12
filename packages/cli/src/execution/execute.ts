@@ -11,7 +11,9 @@
  *
  * File access is bounded before anything runs. An MCP caller (an agent)
  * may only read and write inside its workspace, absolute paths and
- * symlinks included; a CLI caller may name any absolute path, but a
+ * symlinks included; an HTTP caller only inside its job workspace, the
+ * artifact store (inputs only) and the runtime's allowed roots, else
+ * PATH_NOT_ALLOWED; a CLI caller may name any absolute path, but a
  * relative output may not climb out of the working directory. An input
  * must be a media type the operation accepts by its magic bytes, not its
  * name, and an output that already exists is refused: operations never
@@ -45,9 +47,9 @@ import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
-import { failureFromError, generalError, notFoundError, policyError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
+import { failureFromError, generalError, httpApiError, notFoundError, policyError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
 import { InputError, validateOutputPath } from "../commands/validate.js";
-import { resolveStateDir } from "../jobs/paths.js";
+import { artifactsDir, resolveStateDir } from "../jobs/paths.js";
 import type { CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
 import { formatUsd, fromEstimatorUsd } from "../policy/money.js";
 import { evaluatePolicy, isLocalRequest, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
@@ -188,15 +190,56 @@ export function checkParameters(operation: string, schema: ParametersSchema, par
 // ── file access ────────────────────────────────────────────────────────────
 
 /**
+ * The directory an `http` caller's file at `path` stays inside, symlinks
+ * followed: the job workspace (ctx.cwd), for an input the artifact store,
+ * or one of ctx.allowedRoots. Undefined when it stays inside none of them.
+ */
+export function httpRootOf(path: string, ctx: ExecutionContext, role: "input" | "output"): string | undefined {
+  const roots = [ctx.cwd, ...(role === "input" ? [artifactsDir(ctx.stateDir ?? resolveStateDir())] : []), ...(ctx.allowedRoots ?? [])];
+  return roots.find((root) => staysInside(path, root));
+}
+
+/**
+ * The directory a write to `path` must stay inside right up to the write:
+ * the workspace for an MCP caller, the matching root for an HTTP caller,
+ * none for the CLI. An HTTP output outside every root (it moved since it
+ * was checked) gets the workspace, so the confined write refuses it.
+ */
+export function writeRootOf(path: string, ctx: ExecutionContext): string | undefined {
+  if (ctx.via === "mcp") return ctx.cwd;
+  if (ctx.via === "http") return httpRootOf(path, ctx, "output") ?? ctx.cwd;
+  return undefined;
+}
+
+/** The command a take records for a request from `via`. */
+export function takeCommandFor(via: ExecutionContext["via"], cli: string, mcp: string): string {
+  return via === "http" ? "POST /v1/jobs" : via === "mcp" ? mcp : cli;
+}
+
+/**
  * Resolve a file parameter within the caller's bounds. MCP callers stay
- * inside ctx.cwd after symlinks are followed; CLI callers keep the CLI's
- * rule (validateOutputPath) for outputs and may read any input.
+ * inside ctx.cwd after symlinks are followed; HTTP callers stay inside a
+ * root of httpRootOf, checked before anything is read; CLI callers keep
+ * the CLI's rule (validateOutputPath) for outputs and may read any input.
  */
 export function resolveFileParam(name: string, value: string, ctx: ExecutionContext, role: "input" | "output"): { path: string } | { failure: StructuredError } {
   if ([...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
     return { failure: usageError(`Parameter "${name}" contains control characters.`) };
   }
   const path = resolve(ctx.cwd, value);
+  if (ctx.via === "http") {
+    if (httpRootOf(path, ctx, role) === undefined) {
+      return {
+        failure: httpApiError(
+          "PATH_NOT_ALLOWED",
+          `Parameter "${name}" points outside the job workspace${role === "input" ? ", the artifact store" : ""} and the runtime's allowed roots; nothing was read or written.`,
+          "Upload the file as an artifact and pass its path, or start the runtime with --api-allow-root for the directory.",
+          { parameter: name, path },
+        ),
+      };
+    }
+    return { path };
+  }
   if (ctx.via === "mcp") {
     if (!staysInside(path, ctx.cwd)) {
       return { failure: usageError(`Parameter "${name}" points outside the workspace (${ctx.cwd}). Agents may only read and write files inside it.`) };
@@ -292,6 +335,7 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
   const catalogModel = target.model;
   const size = params.size as string | undefined;
   const sized = size?.match(/^(\d+)x(\d+)$/);
+  const writeRoot = writeRootOf(output, ctx);
   return {
     run: async () => {
       // The workspace's own key, and a write that re-checks the bounds and never replaces a file.
@@ -299,7 +343,7 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
       const result = await executeImageGenerate({
         prompt,
         apiKey,
-        write: { exclusive: true, ...(ctx.via === "mcp" ? { confineTo: ctx.cwd } : {}) },
+        write: { exclusive: true, ...(writeRoot !== undefined ? { confineTo: writeRoot } : {}) },
         provider,
         output,
         model: asked,
@@ -307,7 +351,7 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
         size,
         quality: params.quality as string | undefined,
         resolution: params.resolution as string | undefined,
-        take: { via: ctx.via, command: ctx.via === "mcp" ? "operation_execute" : "operation execute", cwd: ctx.cwd },
+        take: { via: ctx.via, command: takeCommandFor(ctx.via, "operation execute", "operation_execute"), cwd: ctx.cwd },
       });
       const model = result.model ?? catalogModel;
       const cost = await imageCost(result, provider, model, ctx.cwd, params);

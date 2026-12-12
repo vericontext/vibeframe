@@ -47,7 +47,7 @@ export interface PolicyDecision {
   /** The rules that were evaluated, in order. Empty when no policy is configured. */
   rules: string[];
   /** Who approved a request that required approval, and when (ISO 8601). */
-  approvedBy?: { via: "cli" | "mcp"; at: string };
+  approvedBy?: { via: "cli" | "mcp" | "http"; at: string };
 }
 
 /**

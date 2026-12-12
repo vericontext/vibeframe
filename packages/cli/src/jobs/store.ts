@@ -80,7 +80,7 @@ import type { WorkflowRunRecord } from "./workflow-runs.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
-export const STORE_SCHEMA_VERSION = 3;
+export const STORE_SCHEMA_VERSION = 4;
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -113,9 +113,15 @@ export const MIGRATIONS: readonly StoreMigration[] = [
       "Adds workflow runs (`workflow` ops) and the optional job field workflow, which tags a job with the run and step that submitted it. A version 2 job carries no tag and belongs to no run, so its ops stay as they are.",
     up: (ops) => ops,
   },
+  {
+    from: 3,
+    describe:
+      "Adds the `http` origin (a job submitted over the execution API) and the optional job field correlationId, the caller's own reference for the job. A version 3 job came from the CLI or MCP and carries no correlation id, so its ops stay as they are.",
+    up: (ops) => ops,
+  },
 ];
 
-export type JobVia = "cli" | "mcp";
+export type JobVia = "cli" | "mcp" | "http";
 
 /** The execution request as the job runs it. */
 export interface JobRequest {
@@ -195,6 +201,8 @@ export interface Job {
   policy?: PolicyDecision | null;
   /** The workflow run and step that submitted the job. Absent on a job no workflow submitted. */
   workflow?: JobWorkflowTag;
+  /** The caller's own reference for the job, returned as given. Not part of the request, so not of its hash. */
+  correlationId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -267,6 +275,8 @@ export interface NewJob {
   reserve?: ReserveRequest;
   /** The workflow run and step submitting the job. */
   workflow?: JobWorkflowTag;
+  /** The caller's own reference for the job. */
+  correlationId?: string;
 }
 
 /**
@@ -587,6 +597,13 @@ export interface JobStore {
   getWorkflowRun(runId: string): WorkflowRunRecord | undefined;
   /** Every workflow run, oldest first. */
   listWorkflowRuns(): WorkflowRunRecord[];
+  /**
+   * Hear every job event this store commits, in seq order, right after the
+   * commit that wrote it. A listener that throws never fails the commit. A
+   * read-only store commits nothing, so never calls it. Returns the
+   * function that stops the listener.
+   */
+  subscribe(listener: (event: JobEvent) => void): () => void;
   close(): void;
 }
 
@@ -602,6 +619,7 @@ class JournalJobStore implements JobStore {
   private readonly workflowRuns = new Map<string, WorkflowRunRecord>();
   /** Settled spend by workflow run id, from the jobs tagged with the run. */
   private readonly groupSettled = new Map<string, Usd>();
+  private readonly listeners = new Set<(event: JobEvent) => void>();
   private txSeq = 0;
   private eventSeq = 0;
   private fd: number | undefined;
@@ -848,6 +866,22 @@ class JournalJobStore implements JobStore {
     this.size += line.length;
     this.txSeq = seq;
     this.apply(ops);
+    this.publish(ops);
+  }
+
+  /** Hand the committed events to the listeners; a listener's failure stays its own. */
+  private publish(ops: JournalOp[]): void {
+    if (this.listeners.size === 0) return;
+    for (const op of ops) {
+      if (op.op !== "event") continue;
+      for (const listener of [...this.listeners]) {
+        try {
+          listener(clone(op.event));
+        } catch {
+          // The commit is durable; a failing listener does not undo it.
+        }
+      }
+    }
   }
 
   private require(jobId: string): Job {
@@ -915,6 +949,7 @@ class JournalJobStore implements JobStore {
     if (input.estimate) job.estimate = clone(input.estimate);
     if (input.policy !== undefined) job.policy = clone(input.policy);
     if (input.workflow) job.workflow = { runId: input.workflow.runId, stepId: input.workflow.stepId };
+    if (input.correlationId !== undefined) job.correlationId = input.correlationId;
     const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
     const step = input.reserve
       ? this.budgetStep(job, at, { reserve: input.reserve }, 2)
@@ -1078,9 +1113,17 @@ class JournalJobStore implements JobStore {
       .map(clone);
   }
 
+  subscribe(listener: (event: JobEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.listeners.clear();
     if (this.fd !== undefined) closeSync(this.fd);
     this.fd = undefined;
   }

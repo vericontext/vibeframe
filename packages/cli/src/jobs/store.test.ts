@@ -22,9 +22,11 @@ import { InvalidTransitionError } from "./states.js";
 import {
   JOURNAL_FILE,
   JobStoreError,
+  MIGRATIONS,
   STORE_SCHEMA_VERSION,
   hashJobRequest,
   openJobStore,
+  type JobEvent,
   type JobRequest,
   type JobStore,
 } from "./store.js";
@@ -487,5 +489,135 @@ describe("idempotency keys", () => {
     expect(hashJobRequest(a)).not.toBe(hashJobRequest(request("another")));
     const s = store();
     expect(s.createJob({ request: a }).requestHash).toBe(hashJobRequest(a));
+  });
+});
+
+describe("schema 4", () => {
+  const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
+
+  it("is reached from 3 by an identity migration that names the http origin and the correlation id", () => {
+    expect(STORE_SCHEMA_VERSION).toBe(4);
+    const step = MIGRATIONS.find((m) => m.from === 3);
+    expect(step).toBeDefined();
+    expect(step!.describe).toMatch(/http/);
+    expect(step!.describe).toMatch(/correlationId/);
+    const ops = [{ op: "budget" as const, kind: "reserve" as const, jobId: "job_x", usd: "0.10" }];
+    expect(step!.up(ops)).toEqual(ops);
+  });
+
+  it("migrates a hand-written schema version 3 journal to version 4 on open, its jobs unchanged", () => {
+    const at = "2026-12-05T00:00:00.000Z";
+    const req = request();
+    const m4Job = {
+      id: "job_m4",
+      operation: req.operation,
+      request: req,
+      requestHash: hashJobRequest(req),
+      provider: "mock",
+      model: null,
+      state: "queued",
+      history: [{ from: null, to: "queued", at, reason: "submitted", attempt: 1 }],
+      attempts: 1,
+      external: null,
+      takeId: null,
+      artifacts: [],
+      error: null,
+      cancelError: null,
+      idempotencyKey: "m4-key",
+      cost: null,
+      receipt: null,
+      policy: { outcome: "allowed", rules: [] },
+      workflow: { runId: "wfr_1", stepId: "hero" },
+      createdAt: at,
+      updatedAt: at,
+    };
+    const created = { seq: 1, jobId: "job_m4", at, type: "created", state: "queued", data: { operation: req.operation, attempt: 1 } };
+    const ops = [
+      { op: "put", job: m4Job },
+      { op: "event", event: created },
+    ];
+    const tx = { seq: 1, at, ops, crc: crc32(Buffer.from(JSON.stringify(ops), "utf-8")) };
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${JSON.stringify({ type: "header", schemaVersion: 3 })}\n${JSON.stringify(tx)}\n`, { mode: 0o600 });
+
+    const ro = store({ readOnly: true });
+    expect(ro.getJob("job_m4")).toEqual(m4Job);
+    expect(header().schemaVersion).toBe(3);
+
+    const s = store();
+    expect(header()).toEqual({ type: "header", schemaVersion: 4 });
+    expect(s.getJob("job_m4")).toEqual(m4Job);
+    expect(s.getJob("job_m4")!.correlationId).toBeUndefined();
+    expect(s.findByIdempotencyKey("m4-key")?.id).toBe("job_m4");
+    expect(s.events("job_m4")).toEqual([created]);
+    s.close();
+    expect(store({ readOnly: true }).getJob("job_m4")).toEqual(m4Job);
+  });
+});
+
+describe("correlation ids", () => {
+  it("keeps a correlation id on the job through close and reopen, outside the request hash", () => {
+    const s = store();
+    const req: JobRequest = { ...request(), via: "http" };
+    const job = s.createJob({ request: req, correlationId: "order-42" });
+    const plain = s.createJob({ request: request("plain") });
+    expect(job.correlationId).toBe("order-42");
+    expect(job.requestHash).toBe(hashJobRequest(req));
+    expect(plain.correlationId).toBeUndefined();
+    s.close();
+
+    const reopened = store();
+    expect(reopened.getJob(job.id)!.correlationId).toBe("order-42");
+    expect(reopened.getJob(job.id)!.request.via).toBe("http");
+    expect(reopened.listJobs().find((j) => j.id === job.id)!.correlationId).toBe("order-42");
+    expect(reopened.getJob(plain.id)!.correlationId).toBeUndefined();
+    reopened.close();
+    expect(store({ readOnly: true }).getJob(job.id)!.correlationId).toBe("order-42");
+  });
+});
+
+describe("event subscription", () => {
+  it("hears exactly the committed events, in seq order, until unsubscribed", () => {
+    const s = store();
+    const heard: JobEvent[] = [];
+    const stop = s.subscribe((event) => heard.push(event));
+    const job = s.createJob({ request: request(), reserve: { usd: "0.10", limit: "1.00" } });
+    s.transition(job.id, "running");
+    s.appendEvent(job.id, "progress", { percent: 50 });
+    s.transition(job.id, "completed", {}, "done", { settle: { usd: "0.10", status: "committed" } });
+    const other = s.createJob({ request: request("another") });
+
+    expect(heard.filter((e) => e.jobId === job.id)).toEqual(s.events(job.id));
+    expect(heard.filter((e) => e.jobId === other.id)).toEqual(s.events(other.id));
+    const seqs = heard.map((e) => e.seq);
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+
+    stop();
+    s.appendEvent(job.id, "after");
+    expect(heard.some((e) => e.type === "after")).toBe(false);
+  });
+
+  it("commits even when a listener throws, and other listeners still hear the event", () => {
+    const s = store();
+    const heard: string[] = [];
+    s.subscribe(() => {
+      throw new Error("listener failure");
+    });
+    s.subscribe((event) => heard.push(event.type));
+    const job = s.createJob({ request: request() });
+    expect(heard).toEqual(["created"]);
+    expect(s.getJob(job.id)!.state).toBe("queued");
+    s.close();
+    expect(store({ readOnly: true }).events(job.id).map((e) => e.type)).toEqual(["created"]);
+  });
+
+  it("hands each listener its own copy of the event", () => {
+    const s = store();
+    s.subscribe((event) => {
+      event.type = "mutated";
+    });
+    const job = s.createJob({ request: request() });
+    expect(s.events(job.id)[0].type).toBe("created");
   });
 });
