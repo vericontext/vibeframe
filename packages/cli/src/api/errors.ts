@@ -8,7 +8,8 @@
  * errors, 401 for a missing or wrong token, 402 for the budget, 403 for
  * the policy, approval and path or URL rules, 404 for anything not found,
  * 409 for idempotency and job-state conflicts, 413 for a body too large,
- * and 500 otherwise.
+ * 502 for a remote artifact URL that could not be fetched, and 500
+ * otherwise.
  */
 
 import { ExitCode, type StructuredError } from "../commands/output.js";
@@ -37,6 +38,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   WORKFLOW_NOT_WAITING_APPROVAL: 409,
   WORKFLOW_NOT_RESUMABLE: 409,
   PAYLOAD_TOO_LARGE: 413,
+  REMOTE_FETCH_FAILED: 502,
 };
 
 /** The HTTP status a structured error is answered with. */

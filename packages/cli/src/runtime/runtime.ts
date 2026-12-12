@@ -16,6 +16,10 @@
  * (`api/server.ts`), on 127.0.0.1 and an ephemeral port by default, behind
  * a bearer token. Its configuration is checked before the lock is taken,
  * so a refused one (`ApiConfigError`) leaves nothing bound and no lock.
+ *
+ * Everything the runtime logs, and everything its API answers, passes
+ * through one redactor (`utils/redact.ts`) that knows the provider keys in
+ * the environment, the API token and the loopback token.
  */
 
 import { randomBytes } from "node:crypto";
@@ -26,6 +30,7 @@ import { jobError } from "../commands/output.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
+import { collectSecrets, createRedactor } from "../utils/redact.js";
 import { createWorkflowOrchestrator, type WorkflowOrchestrator } from "../workflow/orchestrator.js";
 import { probeNonce } from "./client.js";
 import { createJobEngine, type JobEngine, type JobEngineHooks, type JobEngineOptions, type RecoveryReport } from "./engine.js";
@@ -183,7 +188,11 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   const stateDir = resolveStateDir(options.stateDir);
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const log = options.log ?? (() => undefined);
+  const sink = options.log ?? (() => undefined);
+  // The tokens are added once they exist; the provider keys are read from the environment on each call.
+  const tokens: string[] = [];
+  const redact = createRedactor(() => collectSecrets(tokens));
+  const log = (message: string) => sink(redact(message));
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("concurrency must be a positive integer");
   if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) throw new Error("pollIntervalMs must be a positive number");
   // Throws ApiConfigError before anything binds or the lock is taken.
@@ -213,9 +222,11 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     const recovery = await engine.recover();
     const workflowRecovery = await workflows.recover();
     const token = randomBytes(32).toString("hex");
+    tokens.push(token);
     server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce) });
     const apiConfig = resolveApiConfig(stateDir, apiOptions);
-    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, log });
+    if (apiConfig.token !== null) tokens.push(apiConfig.token);
+    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, log, redact });
     await lock.publishEndpoint({ port: server.port, token, api: { host: api.host, port: api.port } });
 
     let timer: NodeJS.Timeout | undefined;

@@ -52,6 +52,8 @@ export interface StreamOptions {
   /** Headers every response carries (the schema version). */
   headers: Record<string, string>;
   heartbeatMs?: number;
+  /** Replaces known secrets in each frame and header value (the runtime's redactor). */
+  redact?: (text: string) => string;
 }
 
 /** Start streaming a job's events on `res`. The job must exist. */
@@ -60,20 +62,22 @@ export function streamJobEvents(res: ServerResponse, options: StreamOptions): Ev
   let last = options.after ?? 0;
   let ended = false;
   let finishing = false;
+  const redact = options.redact ?? ((text: string) => text);
 
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     ...options.headers,
     "Content-Type": "text/event-stream; charset=utf-8",
     "Cache-Control": "no-store",
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
-  });
+  };
+  res.writeHead(200, Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, redact(value)])));
   res.flushHeaders();
 
   const write = (event: JobEvent) => {
     if (ended || event.jobId !== jobId || event.seq <= last) return;
     last = event.seq;
-    res.write(eventFrame(event));
+    res.write(redact(eventFrame(event)));
   };
 
   const heartbeat = setInterval(() => {

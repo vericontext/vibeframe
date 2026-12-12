@@ -2240,6 +2240,154 @@
         ]
       }
     },
+    "/v1/artifacts/import": {
+      "post": {
+        "operationId": "importArtifact",
+        "summary": "Put a file into the artifact store from a local path inside an allowed root, or from a public http or https URL (SSRF-guarded: private, loopback and link-local addresses are refused, redirects are checked hop by hop).",
+        "parameters": [
+          {
+            "name": "VibeFrame-Schema-Version",
+            "in": "header",
+            "required": false,
+            "description": "The schema version the client speaks; only \"1\" is supported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Exactly one of `path` (absolute, or relative to an allowed root) and `url`.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": {
+                    "type": "string",
+                    "const": "1"
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "A file inside one of the runtime's allowed roots, symlinks followed."
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "An http or https URL on a public address."
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "url"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored artifact, as an upload returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "artifact"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "string",
+                      "const": "1"
+                    },
+                    "artifact": {
+                      "$ref": "#/components/schemas/Artifact"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither or both of path and url, or no file at the path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The path is outside the allowed roots (`PATH_NOT_ALLOWED`), or the URL is refused by the SSRF rules (`URL_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Larger than the runtime's upload limit (`PAYLOAD_TOO_LARGE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The remote host could not be reached or did not answer 2xx (`REMOTE_FETCH_FAILED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/artifacts/{sha256}": {
       "get": {
         "operationId": "downloadArtifact",

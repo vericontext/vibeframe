@@ -23,6 +23,7 @@ import { httpApiError, usageError, type StructuredError } from "../commands/outp
 import { MAX_ARTIFACT_BYTES } from "../jobs/artifact-store.js";
 import { apiTokenPath } from "../jobs/paths.js";
 import { realPathOf } from "../utils/path-confine.js";
+import type { HostResolver, RemoteRequest } from "./ssrf.js";
 
 export const DEFAULT_API_HOST = "127.0.0.1";
 /** 0: an ephemeral port, so concurrent runtimes never collide. */
@@ -48,10 +49,17 @@ export interface ApiOptions {
   allowedRoots?: string[];
   /** The largest artifact upload accepted. Default `MAX_ARTIFACT_BYTES`. */
   maxUploadBytes?: number;
+  /** Test seam: how the SSRF guard resolves a remote artifact URL's host. Default `dns.promises.lookup`. */
+  resolveHost?: HostResolver;
+  /** Test seam: how the SSRF guard connects to a checked address. Default `node:http(s)`. */
+  remoteRequest?: RemoteRequest;
 }
 
+/** The test seams of the SSRF guard, passed through unchanged. */
+type RemoteSeams = Pick<ApiOptions, "resolveHost" | "remoteRequest">;
+
 /** The options after the checks that need nothing on disk. */
-export interface CheckedApiOptions {
+export interface CheckedApiOptions extends RemoteSeams {
   host: string;
   port: number;
   auth: boolean;
@@ -62,7 +70,7 @@ export interface CheckedApiOptions {
   maxUploadBytes: number;
 }
 
-export interface ApiConfig {
+export interface ApiConfig extends RemoteSeams {
   host: string;
   port: number;
   auth: boolean;
@@ -153,6 +161,8 @@ export function checkApiOptions(options: ApiOptions = {}): CheckedApiOptions {
     ...(options.tokenFile !== undefined ? { tokenFile: resolve(options.tokenFile) } : {}),
     allowedRoots,
     maxUploadBytes,
+    ...(options.resolveHost !== undefined ? { resolveHost: options.resolveHost } : {}),
+    ...(options.remoteRequest !== undefined ? { remoteRequest: options.remoteRequest } : {}),
   };
 }
 
@@ -204,6 +214,8 @@ export function resolveApiConfig(stateDir: string, checked: CheckedApiOptions): 
     allowedRoots: checked.allowedRoots,
     maxBodyBytes: MAX_JSON_BODY_BYTES,
     maxUploadBytes: checked.maxUploadBytes,
+    ...(checked.resolveHost !== undefined ? { resolveHost: checked.resolveHost } : {}),
+    ...(checked.remoteRequest !== undefined ? { remoteRequest: checked.remoteRequest } : {}),
   };
   if (!checked.auth) return { ...base, token: null, tokenFile: null };
   if (checked.token !== undefined) return { ...base, token: checkToken(checked.token, "the runtime options"), tokenFile: null };

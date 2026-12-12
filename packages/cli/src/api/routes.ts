@@ -15,11 +15,16 @@
  * (the id is a sha256 prefix of the idempotency key, so a replay names the
  * same request, else random). A caller may name another `cwd` only inside
  * one of the runtime's allowed roots.
+ *
+ * `POST /v1/artifacts/import` puts a file into the artifact store from a
+ * local path inside an allowed root (checked with symlinks followed, and
+ * again right before the file is opened) or from a remote URL fetched
+ * through the SSRF guard (`ssrf.ts`).
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { constants as fsConstants, createReadStream, existsSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -34,7 +39,7 @@ import { ArtifactIntegrityError, artifactPath, putArtifact } from "../jobs/artif
 import { workspacesDir } from "../jobs/paths.js";
 import type { Job, JobStore } from "../jobs/store.js";
 import type { JobEngine } from "../runtime/engine.js";
-import { staysInside } from "../utils/path-confine.js";
+import { isInside, realPathOf, staysInside } from "../utils/path-confine.js";
 import { estimateWorkflow } from "../workflow/estimate.js";
 import type { WorkflowOrchestrator } from "../workflow/orchestrator.js";
 import { planWorkflow } from "../workflow/plan.js";
@@ -42,6 +47,7 @@ import { validateSteps, validateWorkflow } from "../workflow/validate.js";
 import type { ApiConfig } from "./config.js";
 import { pageOfJobs, parseJobsQuery } from "./pagination.js";
 import { resumeSeqOf, streamJobEvents, type EventStream } from "./sse.js";
+import { RemoteFetchError, fetchRemote } from "./ssrf.js";
 
 export type HttpMethod = "GET" | "POST";
 
@@ -60,6 +66,10 @@ export interface RouteContext {
   req: IncomingMessage;
   /** The headers every response carries. */
   headers: Record<string, string>;
+  /** The runtime's redactor, for text a handler writes itself (never artifact bytes). */
+  redact(text: string): string;
+  /** `headers` with every value redacted. */
+  redactHeaders(headers: Record<string, string>): Record<string, string>;
   /** Register an open event stream, so the server ends it when it closes. */
   track(stream: EventStream): void;
 }
@@ -437,9 +447,145 @@ function jobEvents(ctx: RouteContext): RouteResult {
   if (wantsJson(ctx.req)) return ok(200, { jobId: id, state: job.state, events: ctx.store.events(id, after !== undefined ? { after } : {}) });
   return {
     send(res) {
-      ctx.track(streamJobEvents(res, { store: ctx.store, jobId: id, ...(after !== undefined ? { after } : {}), headers: ctx.headers }));
+      ctx.track(streamJobEvents(res, { store: ctx.store, jobId: id, ...(after !== undefined ? { after } : {}), headers: ctx.headers, redact: ctx.redact }));
     },
   };
+}
+
+const artifactBody = (ref: { sha256: string; bytes: number; mimeType: string; path: string }) => ({
+  artifact: { id: ref.sha256, sha256: ref.sha256, bytes: ref.bytes, mimeType: ref.mimeType, path: ref.path },
+});
+
+function tooLargeFor(max: number, what: string): StructuredError {
+  return httpApiError("PAYLOAD_TOO_LARGE", `${what} is larger than this runtime accepts (${max} bytes); nothing was stored.`, undefined, { maxBytes: max });
+}
+
+function pathNotAllowed(path: string, why: string): StructuredError {
+  return httpApiError(
+    "PATH_NOT_ALLOWED",
+    `${why}; nothing was read.`,
+    "Name a file inside one of the runtime's allowed roots (start it with --api-allow-root <dir>), or upload the bytes with POST /v1/artifacts.",
+    { parameter: "path", path },
+  );
+}
+
+/**
+ * The real path of the file `given` names, when it stays inside an
+ * allowed root once symlinks are followed: an absolute path as it is, a
+ * relative one against each root in turn (the first that stays inside a
+ * root and exists wins). With no root configured every path is refused.
+ */
+function importPath(roots: readonly string[], given: string): { real: string } | { failure: StructuredError } {
+  if (roots.length === 0) return { failure: pathNotAllowed(given, "This runtime has no allowed roots, so it imports no local path") };
+  const candidates = isAbsolute(given) ? [resolve(given)] : roots.map((root) => resolve(root, given));
+  let missing = false;
+  for (const candidate of candidates) {
+    let real: string;
+    try {
+      real = realPathOf(candidate);
+    } catch {
+      continue;
+    }
+    if (!roots.some((root) => isInside(real, root))) continue;
+    if (existsSync(real)) return { real };
+    missing = true;
+  }
+  if (missing) return { failure: usageError(`No file at ${given}.`) };
+  return { failure: pathNotAllowed(given, `${given} is outside the runtime's allowed roots`) };
+}
+
+async function importLocal(ctx: RouteContext, given: string): Promise<RouteResult> {
+  const roots = ctx.config.allowedRoots;
+  const found = importPath(roots, given);
+  if ("failure" in found) return fail(found.failure);
+  const max = ctx.config.maxUploadBytes;
+  // Check again right before opening, so a symlink planted since the first check cannot move the read.
+  let again: string | undefined;
+  try {
+    again = realPathOf(found.real);
+  } catch {
+    again = undefined;
+  }
+  if (again === undefined || again !== found.real || !roots.some((root) => isInside(again, root))) {
+    return fail(pathNotAllowed(given, `${given} now resolves outside the runtime's allowed roots`));
+  }
+  let handle;
+  try {
+    // O_NOFOLLOW: the last component cannot have become a symlink in between either.
+    handle = await open(found.real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    return fail(usageError(`Could not open ${given}: ${error instanceof Error ? error.message : String(error)}.`));
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return fail(usageError(`${given} is not a regular file.`));
+    if (info.size === 0) return fail(usageError(`${given} is empty.`));
+    if (info.size > max) return fail(tooLargeFor(max, given));
+    const ref = await putArtifact(ctx.stateDir, handle.createReadStream({ autoClose: false }), { declaredBytes: info.size, maxBytes: max });
+    return ok(201, artifactBody(ref));
+  } catch (error) {
+    if (error instanceof ArtifactIntegrityError) {
+      if (error.reason === "too-large") return fail(tooLargeFor(max, given));
+      return fail(usageError(`${given} changed while it was read (${error.message}); nothing was stored.`));
+    }
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function importRemote(ctx: RouteContext, url: string): Promise<RouteResult> {
+  const max = ctx.config.maxUploadBytes;
+  let fetched;
+  try {
+    fetched = await fetchRemote(url, {
+      ...(ctx.config.resolveHost ? { resolve: ctx.config.resolveHost } : {}),
+      ...(ctx.config.remoteRequest ? { request: ctx.config.remoteRequest } : {}),
+    });
+  } catch (error) {
+    if (error instanceof RemoteFetchError) return fail(error.failure);
+    throw error;
+  }
+  const { response } = fetched;
+  const header = (name: string) => {
+    const value = response.headers[name];
+    return Array.isArray(value) ? value[0] : value;
+  };
+  // The body is stored as it arrives (nothing decodes it), so Content-Length describes exactly those bytes.
+  const rawLength = header("content-length")?.trim();
+  const declared = rawLength !== undefined && /^\d+$/.test(rawLength) ? Number(rawLength) : undefined;
+  if (declared !== undefined && declared > max) {
+    response.discard();
+    return fail(tooLargeFor(max, "The remote file"));
+  }
+  const contentType = header("content-type")?.split(";")[0]?.trim();
+  try {
+    const ref = await putArtifact(ctx.stateDir, response.body, {
+      ...(declared !== undefined ? { declaredBytes: declared } : {}),
+      ...(contentType ? { mimeType: contentType } : {}),
+      maxBytes: max,
+    });
+    return ok(201, artifactBody(ref));
+  } catch (error) {
+    if (error instanceof ArtifactIntegrityError && error.reason === "too-large") return fail(tooLargeFor(max, "The remote file"));
+    const why = error instanceof Error ? error.message : String(error);
+    return fail(httpApiError("REMOTE_FETCH_FAILED", `Reading the remote file failed (${why}); nothing was stored.`, "Check that the URL serves the file, then try again.", { url }));
+  } finally {
+    response.discard();
+  }
+}
+
+async function importArtifact(ctx: RouteContext): Promise<RouteResult> {
+  const { path, url } = ctx.body;
+  const hasPath = path !== undefined && path !== null;
+  const hasUrl = url !== undefined && url !== null;
+  if (hasPath === hasUrl) return fail(usageError("Send exactly one of path and url."));
+  if (hasPath) {
+    if (typeof path !== "string" || path.length === 0) return fail(usageError("path must be a non-empty string."));
+    return importLocal(ctx, path);
+  }
+  if (typeof url !== "string" || url.length === 0) return fail(usageError("url must be a non-empty string."));
+  return importRemote(ctx, url);
 }
 
 async function uploadArtifact(ctx: RouteContext): Promise<RouteResult> {
@@ -476,13 +622,16 @@ async function downloadArtifact(ctx: RouteContext): Promise<RouteResult> {
   const mimeType = await detectFileMime(path);
   return {
     async send(res) {
-      res.writeHead(200, {
-        ...ctx.headers,
-        "Content-Type": mimeType,
-        "Content-Length": String(info.size),
-        ETag: `"${sha256}"`,
-        "Cache-Control": "private, max-age=31536000, immutable",
-      });
+      res.writeHead(
+        200,
+        ctx.redactHeaders({
+          ...ctx.headers,
+          "Content-Type": mimeType,
+          "Content-Length": String(info.size),
+          ETag: `"${sha256}"`,
+          "Cache-Control": "private, max-age=31536000, immutable",
+        }),
+      );
       try {
         await pipeline(createReadStream(path), res);
       } catch {
@@ -882,6 +1031,36 @@ export const routes: readonly Route[] = [
       413: { description: "Larger than the runtime's upload limit (`PAYLOAD_TOO_LARGE`)." },
     },
     handler: uploadArtifact,
+  },
+  {
+    method: "POST",
+    path: "/v1/artifacts/import",
+    operationId: "importArtifact",
+    summary:
+      "Put a file into the artifact store from a local path inside an allowed root, or from a public http or https URL (SSRF-guarded: private, loopback and link-local addresses are refused, redirects are checked hop by hop).",
+    auth: "bearer",
+    body: "json",
+    request: {
+      description: "Exactly one of `path` (absolute, or relative to an allowed root) and `url`.",
+      required: true,
+      schema: {
+        type: "object",
+        properties: {
+          schemaVersion: { type: "string", const: CONTRACT_VERSION },
+          path: { type: "string", description: "A file inside one of the runtime's allowed roots, symlinks followed." },
+          url: { type: "string", format: "uri", description: "An http or https URL on a public address." },
+        },
+        oneOf: [{ required: ["path"] }, { required: ["url"] }],
+      },
+    },
+    responses: {
+      201: { description: "The stored artifact, as an upload returns it.", schema: envelope({ artifact: ref("Artifact") }, ["artifact"]) },
+      400: { description: "Neither or both of path and url, or no file at the path." },
+      403: { description: "The path is outside the allowed roots (`PATH_NOT_ALLOWED`), or the URL is refused by the SSRF rules (`URL_NOT_ALLOWED`)." },
+      413: { description: "Larger than the runtime's upload limit (`PAYLOAD_TOO_LARGE`)." },
+      502: { description: "The remote host could not be reached or did not answer 2xx (`REMOTE_FETCH_FAILED`)." },
+    },
+    handler: importArtifact,
   },
   {
     method: "GET",

@@ -21,6 +21,11 @@
  * after the answer. A client never hangs and a large body is never held.
  * Every response carries the schema version in a header, and every JSON
  * body in `schemaVersion`.
+ *
+ * Every JSON body, SSE frame and response header value passes through the
+ * runtime's redactor (`deps.redact`), so a provider key or token that
+ * reached a job's data or an error message is never sent. Artifact bytes
+ * are streamed as they are.
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -51,6 +56,8 @@ export interface ApiDeps {
   orchestrator: WorkflowOrchestrator;
   stateDir: string;
   log?: (message: string) => void;
+  /** Replaces known secrets in what the API sends (bodies, SSE frames, header values); never applied to artifact bytes. */
+  redact?: (text: string) => string;
   /** The route table; the exported one unless a test swaps it. */
   routes?: readonly Route[];
 }
@@ -205,20 +212,27 @@ function settleBody(req: IncomingMessage): Promise<void> {
 export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<ApiServer> {
   const match = matcher(deps.routes ?? defaultRoutes);
   const log = deps.log ?? (() => undefined);
+  const redact = deps.redact ?? ((text: string) => text);
+  const redactHeaders = (headers: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, redact(value)]));
   const streams = new Set<EventStream>();
   const versionHeaders = { [SCHEMA_VERSION_HEADER]: CONTRACT_VERSION };
 
   /** Answer with a JSON body, after settling what is left of the request body. */
-  const sendText = async (res: ServerResponse, status: number, text: string, extra: Record<string, string>) => {
+  const sendText = async (res: ServerResponse, status: number, raw: string, extra: Record<string, string>) => {
     await settleBody(res.req);
     if (res.headersSent || res.destroyed) return;
-    res.writeHead(status, {
-      ...versionHeaders,
-      ...extra,
-      "Content-Type": "application/json; charset=utf-8",
-      "Content-Length": String(Buffer.byteLength(text)),
-      "Cache-Control": "no-store",
-    });
+    const text = redact(raw);
+    res.writeHead(
+      status,
+      redactHeaders({
+        ...versionHeaders,
+        ...extra,
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": String(Buffer.byteLength(text)),
+        "Cache-Control": "no-store",
+      }),
+    );
     res.end(text);
   };
   const sendJson = (res: ServerResponse, status: number, payload: Record<string, unknown>) =>
@@ -339,6 +353,8 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
       body,
       req,
       headers: versionHeaders,
+      redact,
+      redactHeaders,
       track(stream) {
         streams.add(stream);
         res.once("close", () => streams.delete(stream));
