@@ -4609,7 +4609,7 @@ exports[`CLI --describe schemas (drift detection) > vibe workflow reject --descr
 exports[`CLI --describe schemas (drift detection) > vibe workflow validate --describe 1`] = `
 {
   "cost": "free",
-  "description": "Check a workflow file and its inputs (schema, references, cycles, artifact types, paths) before anything runs",
+  "description": "Check a workflow file and its inputs (schema, references, cycles, artifact types, paths), and its first steps as their jobs would be checked (policy, files, key), before anything runs",
   "name": "workflow.validate",
   "note": "Workflow file check (schema, references, cycles, artifact types, paths) without running anything.",
   "parameters": {

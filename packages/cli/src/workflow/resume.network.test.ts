@@ -120,6 +120,7 @@ describe("resuming a failed workflow run", () => {
     const resumed = await h.run("boat.yaml", { resume: true });
     if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
     expect(resumed.resumed).toBe(true);
+    expect(resumed.reusedSteps).toEqual(["clip"]);
     expect(resumed.run.id).toBe(runId);
     expectResumedOnce(h, before, resumed.receipt!);
 
@@ -127,6 +128,7 @@ describe("resuming a failed workflow run", () => {
     const again = await h.run("boat.yaml", { resume: true, runId });
     if (!again.success) throw new Error(again.failure.error);
     expect(again.resumed).toBe(false);
+    expect(again.reusedSteps).toBeUndefined();
     expect(again.receipt).toEqual(resumed.receipt);
     expect(h.sim.counts.grok.submits + h.sim.counts.runway.submits).toBe(3);
   });
@@ -139,6 +141,7 @@ describe("resuming a failed workflow run", () => {
 
     const resumed = await executeWorkflowRun({ file: "boat.yaml", cwd: h.cwd, via: "cli", stateDir: h.stateDir, resume: true, runId, waitPollMs: 10, waitTimeoutMs: 20_000 });
     if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
+    expect(resumed.reusedSteps).toEqual(["clip"]);
     expectResumedOnce(h, before, resumed.receipt!);
   });
 
@@ -163,9 +166,13 @@ describe("resuming a failed workflow run", () => {
 
     const resumed = await h.run("boat.yaml", { resume: true });
     if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
+    expect(resumed.reusedSteps).toEqual([]);
     const [clip, shore] = resumed.receipt!.steps;
     expect(clip.jobId).not.toBe(before.steps[0].jobId);
     expect(h.record(resumed.run.id).steps.clip.supersededJobIds).toEqual([before.steps[0].jobId]);
+    const inspected = await h.inspect(resumed.run.id);
+    expect(inspected.steps.find((step) => step.id === "clip")?.supersededJobIds).toEqual([before.steps[0].jobId]);
+    expect(inspected.steps.find((step) => step.id === "card")?.supersededJobIds).toBeUndefined();
     expect(shore.jobId).not.toBe(before.steps[1].jobId);
     expect(h.sim.counts.grok.submits).toBe(2);
     expect(h.sim.counts.runway.submits).toBe(2);

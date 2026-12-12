@@ -52,7 +52,7 @@ import { planWorkflow } from "./plan.js";
 import { buildWorkflowReceipt, type WorkflowEndStatus } from "./receipt.js";
 import { evaluateWhen, parseTemplate, resolveParams, templateReferences } from "./resolve.js";
 import { APPROVAL_OPERATION, type NormalizedStep, type NormalizedWorkflow, type StepState } from "./types.js";
-import { insideAllowedRoots, validateWorkflow, type WorkflowContext } from "./validate.js";
+import { insideAllowedRoots, validateSteps, validateWorkflow, type WorkflowContext } from "./validate.js";
 
 export interface WorkflowStartInput {
   /** The parsed workflow definition. Untrusted: it is validated again here. */
@@ -79,9 +79,11 @@ export interface WorkflowOrchestrator {
   /**
    * Continue a run that ended without completing (see the module comment).
    * `resumed` is false when there was nothing to resume: the run completed
-   * (its stored receipt stands) or is still running.
+   * (its stored receipt stands) or is still running. `reused` lists, in
+   * plan order, the completed steps the resume kept rather than ran again
+   * (empty when nothing was resumed).
    */
-  resume(input: WorkflowResumeInput): Promise<OrchestratorResult<{ run: WorkflowRunRecord; resumed: boolean }>>;
+  resume(input: WorkflowResumeInput): Promise<OrchestratorResult<{ run: WorkflowRunRecord; resumed: boolean; reused: string[] }>>;
   /** Approve the steps of a run that wait for approval (one, with `step`). CLI only. */
   approve(runId: string, options: { step?: string; via: JobVia }): Promise<OrchestratorResult<{ run: WorkflowRunRecord; steps: string[] }>>;
   /** Reject the steps of a run that wait for approval (one, with `step`): the run ends `rejected` without running what follows. */
@@ -324,6 +326,9 @@ class Orchestrator implements WorkflowOrchestrator {
       const cwd = resolve(input.cwd);
       const validated = await validateWorkflow(input.definition, input.inputs ?? {}, this.ctx(cwd, input.via));
       if (!validated.ok) return validated;
+      // The contract's checks on the first steps, so a refusal their jobs would get starts no run.
+      const contract = await validateSteps(validated.validated, this.ctx(cwd, input.via));
+      if (!contract.ok) return contract;
       const { workflow, inputs } = validated.validated;
       const now = this.now();
       const at = now.toISOString();
@@ -349,14 +354,14 @@ class Orchestrator implements WorkflowOrchestrator {
     });
   }
 
-  resume(input: WorkflowResumeInput): Promise<OrchestratorResult<{ run: WorkflowRunRecord; resumed: boolean }>> {
+  resume(input: WorkflowResumeInput): Promise<OrchestratorResult<{ run: WorkflowRunRecord; resumed: boolean; reused: string[] }>> {
     return this.exclusive(async () => {
       if (this.stopped) return { ok: false as const, failure: this.stopping() };
       const found = this.findRun(input);
       if (!found.ok) return found;
       const previous = found.run;
       if (previous.status === "completed" || previous.status === "running" || previous.status === "waiting_approval") {
-        return { ok: true as const, run: previous, resumed: false };
+        return { ok: true as const, run: previous, resumed: false, reused: [] };
       }
       if (previous.status === "rejected") {
         return {
@@ -391,7 +396,7 @@ class Orchestrator implements WorkflowOrchestrator {
         steps: planned.steps,
       });
       this.kick();
-      return { ok: true as const, run, resumed: true };
+      return { ok: true as const, run, resumed: true, reused: planned.reused };
     });
   }
 
@@ -428,9 +433,10 @@ class Orchestrator implements WorkflowOrchestrator {
     run: WorkflowRunRecord,
     workflow: NormalizedWorkflow,
     inputs: Record<string, unknown>,
-  ): Promise<OrchestratorResult<{ steps: Record<string, WorkflowStepState> }>> {
+  ): Promise<OrchestratorResult<{ steps: Record<string, WorkflowStepState>; reused: string[] }>> {
     const byId = new Map(workflow.steps.map((step) => [step.id, step]));
     const steps: Record<string, WorkflowStepState> = {};
+    const reused: string[] = [];
     const readable: Record<string, StepState> = {};
     const rerun = new Set<string>();
     const cwd = resolve(run.cwd);
@@ -456,6 +462,7 @@ class Orchestrator implements WorkflowOrchestrator {
         if (old?.status === "completed" && old.approval?.decision === "approved" && !upstreamRuns) {
           steps[id] = old;
           readable[id] = { status: "completed" };
+          reused.push(id);
         } else {
           steps[id] = fresh;
           rerun.add(id);
@@ -497,6 +504,7 @@ class Orchestrator implements WorkflowOrchestrator {
           }
           steps[id] = old;
           readable[id] = readableState(old, job)!;
+          reused.push(id);
           continue;
         }
         steps[id] = supersede(old, job.id);
@@ -514,7 +522,7 @@ class Orchestrator implements WorkflowOrchestrator {
       // A job still in flight keeps its step; the next pass reads it.
       steps[id] = { ...old };
     }
-    return { ok: true, steps };
+    return { ok: true, steps, reused };
   }
 
   // ── approval ────────────────────────────────────────────────────────────

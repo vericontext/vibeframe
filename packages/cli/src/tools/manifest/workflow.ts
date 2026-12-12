@@ -54,7 +54,7 @@ export const workflowValidateTool = defineTool({
   title: "Validate Workflow",
   annotations: { readOnly: true, openWorld: false },
   description:
-    "Check a declarative media workflow (version: 1, steps that name a contract operation from capability_list, or approval) and its inputs before anything runs: the schema, step ids, operations and parameters, ${{ inputs.<name> }} and ${{ steps.<id>.output }} references, dependency cycles, artifact media types and that every file stays inside the workspace or the runtime's artifact store. A refusal is a structured error with a stable WORKFLOW_* code naming the step (and parameter or reference) at fault. Makes no provider request, starts no job and writes no file. Returns the checked workflow, the resolved inputs and the plan (dependencies and run groups).",
+    "Check a declarative media workflow (version: 1, steps that name a contract operation from capability_list, or approval) and its inputs before anything runs: the schema, step ids, operations and parameters, ${{ inputs.<name> }} and ${{ steps.<id>.output }} references, dependency cycles, artifact media types and that every file stays inside the workspace or the runtime's artifact store; then the steps that depend on no other step are checked as their jobs would be (the policy, input files, an output that already exists, a video provider's key). A refusal is a structured error naming the step (and parameter or reference) at fault, with a stable WORKFLOW_* code, or, for a first step's own check, the code its job would fail with (for example NOT_FOUND or API_KEY_MISSING). Makes no provider request, starts no job and writes no file. Returns the checked workflow, the resolved inputs and the plan (dependencies and run groups).",
   schema: z.object(sourceSchema),
   async execute(args, ctx) {
     const result = await settle("workflow_validate", () => executeWorkflowValidate(source(args, ctx.workingDirectory)));
@@ -75,7 +75,7 @@ export const workflowEstimateTool = defineTool({
   title: "Estimate Workflow Cost",
   annotations: { readOnly: true, openWorld: false },
   description:
-    "Estimate a declarative media workflow before it runs: for each step its operation, provider and model where known, and its catalog cost estimate (the same figure operation_estimate gives that request) or unknown; the total as a decimal-string USD amount (a lower bound when a step is unknown); and the comparison with the workflow's budget. Validates the workflow first, with the same refusals as workflow_validate. Makes no provider request, starts no job and writes no file. Use it before workflow_run and confirm paid steps with the user.",
+    "Estimate a declarative media workflow before it runs: for each step its operation, provider and model where known, and its catalog cost estimate (the same figure operation_estimate gives that request) or unknown; the total as a decimal-string USD amount (a lower bound when a step is unknown); and the comparison with the workflow's budget. Validates the workflow first, with the same definition refusals as workflow_validate (but not its first-step checks, so it needs no provider key). Makes no provider request, starts no job and writes no file. Use it before workflow_run and confirm paid steps with the user.",
   schema: z.object(sourceSchema),
   async execute(args, ctx) {
     const result = await settle("workflow_estimate", () => executeWorkflowEstimate(source(args, ctx.workingDirectory)));
@@ -142,13 +142,14 @@ export const workflowRunTool = defineTool({
       }),
     );
     if (!result.success) return failed(result);
-    const { run, resumed, stateDir, receipt, note } = result;
+    const { run, resumed, reusedSteps, stateDir, receipt, note } = result;
     return {
       success: true,
       data: {
         runId: run.id,
         status: run.status,
         resumed,
+        ...(reusedSteps ? { reusedSteps } : {}),
         stateDir,
         steps: run.steps,
         ...(receipt ? { receipt } : {}),

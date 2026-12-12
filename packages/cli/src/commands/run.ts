@@ -134,13 +134,13 @@ async function runWorkflowFile(path: string, options: Record<string, unknown>, s
     const receipt = result.failure.data?.receipt as WorkflowReceipt | undefined;
     if (!isJson && receipt) {
       console.log();
-      printRunSteps(receipt);
+      printRunSteps(receipt, undefined, result.failure.data?.reusedSteps as string[] | undefined);
       printReceiptSummary(receipt);
       console.log();
     }
     exitWithError(result.failure);
   }
-  const { run, resumed, stateDir, receipt, note, waitTimedOut } = result;
+  const { run, resumed, reusedSteps, stateDir, receipt, note, waitTimedOut } = result;
   const nextActions = approvalActions(run);
   if (isJson) {
     outputSuccess({
@@ -153,6 +153,7 @@ async function runWorkflowFile(path: string, options: Record<string, unknown>, s
         name: run.name,
         status: run.status,
         resumed,
+        ...(reusedSteps ? { reusedSteps } : {}),
         stateDir,
         ...(receipt ? { receipt } : {}),
         run,
@@ -166,7 +167,7 @@ async function runWorkflowFile(path: string, options: Record<string, unknown>, s
   console.log();
   console.log(chalk.bold.cyan(`  Workflow: ${run.name}`) + chalk.dim(`  ${run.id}${resumed ? " (resumed)" : ""}`));
   console.log(chalk.dim("  " + "─".repeat(50)));
-  printRunSteps(receipt, run);
+  printRunSteps(receipt, run, reusedSteps);
   if (receipt) printReceiptSummary(receipt);
   if (note) console.log(chalk.magenta(`\n  ${note}`));
   console.log();

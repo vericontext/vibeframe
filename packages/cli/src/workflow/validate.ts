@@ -19,7 +19,8 @@
  *    roots, checked before the file is read);
  * 6. each parameter's value: one that references no step is checked with
  *    the contract's own `checkParameters` (`WORKFLOW_INVALID_PARAMETER`), and
- *    a literal file path must stay inside the allowed roots
+ *    a literal file path must hold no control character
+ *    (`WORKFLOW_INVALID_PARAMETER`) and stay inside the allowed roots
  *    (`WORKFLOW_PATH_OUTSIDE_ROOT`); a reference to a step's output must
  *    carry a media kind the receiving parameter accepts
  *    (`WORKFLOW_ARTIFACT_TYPE_MISMATCH`).
@@ -30,9 +31,11 @@
  * path may not be built from another step's result, so every output path is
  * known, and checked, before the run.
  *
- * Validation resolves no key and makes no request. `validateSteps` is an
- * optional second pass that runs the contract's own checks (policy, paths,
- * inputs, key) on the steps that depend on no other step.
+ * Validation resolves no key and makes no request. `validateSteps` is the
+ * second pass, run by `vibe workflow validate` and when a run starts (not
+ * by plan, estimate, the dry run or resume): the contract's own checks
+ * (policy, paths, inputs, the output not taken, key) on the steps that
+ * depend on no other step.
  */
 
 import { existsSync, statSync } from "node:fs";
@@ -48,7 +51,7 @@ import { formatUsd, isUsdString, parseUsd } from "../policy/money.js";
 import { hasControlChars } from "../utils/input-validation.js";
 import { staysInside } from "../utils/path-confine.js";
 import { checkVersion, detectFormat, mixedFormat } from "./load.js";
-import { lookupIn, parseReference, parseTemplate, referencedStep, resolveParams, resolveTemplate, templateReferences, type Reference, type Template } from "./resolve.js";
+import { evaluateWhen, lookupIn, parseReference, parseTemplate, referencedStep, resolveParams, resolveTemplate, templateReferences, type Reference, type Template } from "./resolve.js";
 import {
   APPROVAL_OPERATION,
   DEFAULT_PARALLELISM,
@@ -625,6 +628,10 @@ function checkStepParams(step: ShapedStep, c: StepParamsContext, literals: Map<s
     const value = literal[parameter];
     const problem = checkParameters(descriptor.operation, { ...schema, required: [] }, { [parameter]: value });
     if (problem) return refuse("WORKFLOW_INVALID_PARAMETER", `Step "${step.id}": ${problem.error}`, data);
+    // A file path takes no control character at all, newlines and tabs included, as the contract's resolveFileParam rules.
+    if (spec.file && typeof value === "string" && [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
+      return refuse("WORKFLOW_INVALID_PARAMETER", `Parameter "${parameter}" of step "${step.id}" is a file path with a control character in it.`, data);
+    }
     if (spec.file && typeof value === "string" && !insideAllowedRoots(value, c.ctx)) {
       return outsideRoot(`Parameter "${parameter}" of step "${step.id}"`, value, c.ctx, data);
     }
@@ -722,15 +729,20 @@ export async function validateWorkflow(definition: unknown, inputs: Record<strin
 /**
  * The second pass: run the contract's checks, as a job submit runs them
  * (`prepareOperation`: the policy on the catalog estimate, paths, inputs,
- * FFmpeg, the provider key), on every operation step that depends on no
- * other step, so its params are fully known before the run. The first
- * refusal comes back with the step named in its `data`. Writes nothing and
- * makes no provider request, but resolves keys: estimate and dry run do not
- * call it.
+ * an output that already exists, FFmpeg, the provider key), on every
+ * operation step that depends on no other step, so its params are fully
+ * known before the run. A step whose `when` is false is left out: it will
+ * be skipped, so nothing it would need is demanded. The first refusal
+ * comes back with the step named in its `data`. Writes nothing and makes
+ * no provider request, but resolves keys: estimate and dry run do not call
+ * it, and resume does not either, since the outputs of completed steps
+ * exist by then.
  */
 export async function validateSteps(validated: ValidatedWorkflow, ctx: WorkflowContext): Promise<{ ok: true } | { ok: false; failure: StructuredError }> {
   for (const step of validated.workflow.steps) {
     if (step.operation === APPROVAL_OPERATION || step.dependsOn.length > 0) continue;
+    // A step with no dependency has a `when` that reads only inputs, so it is known now.
+    if (step.when && !evaluateWhen(step.when, validated.inputs, {})) continue;
     const resolved = resolveParams(step, validated.inputs, {});
     if (!resolved.ok) return resolved;
     const prepared = await prepareOperation({ operation: step.operation, params: resolved.params }, { cwd: ctx.cwd, via: ctx.via, stateDir: ctx.stateDir ?? resolveStateDir() });

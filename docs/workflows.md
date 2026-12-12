@@ -43,11 +43,14 @@ vibe workflow inspect <runId>              # step by step: status, job, outputs,
 
 `<repo>` is where you cloned VibeFrame.
 Validate, plan, estimate and the dry run need no runtime, make no provider request, start no job and write no file.
+`vibe workflow validate` also checks each step that depends on no other step as its job would be checked: the policy, its input files, an output that already exists, and a video provider's key.
+The runtime runs the same checks when a run starts, so a refusal the first jobs would get starts no run.
+Plan, estimate and the dry run skip these checks, so they work without any key.
 `vibe run` without `--dry-run` needs the runtime: without one it fails with `RUNTIME_NOT_RUNNING` and starts nothing.
 Each step's job is a normal durable job, so `vibe job list` and `vibe job inspect <jobId>` show it too.
 
 Steps never overwrite a file.
-Running the example a second time in the same directory fails on its first step, because `workflow-output/still.png` already exists; move the outputs away or run it from another directory.
+Running the example a second time in the same directory is refused before a run starts, naming the first step, because `workflow-output/still.png` already exists; move the outputs away or run it from another directory.
 
 ## The file format
 
@@ -284,6 +287,9 @@ Resuming a completed run returns its receipt and sends nothing; a rejected run c
 
 A run that ends returns a receipt (in `data.receipt` with `--json`, and on `vibe workflow inspect <runId>`).
 It lists every step with its status, job id, execution receipt, output files (path, media type, size, sha256) and cost; the totals as decimal strings; and the run's budget (limit, reserved, settled, remaining).
+A step is reported by its last job, and the totals sum those jobs only.
+When a resume ran a step again as a new job, the job it replaced is listed in the step's `supersededJobIds` on `vibe workflow inspect`, not in the receipt, and its cost is not in the totals.
+The budget's `settled` amount covers every job of the run, replaced ones included, so it is the whole run's spend.
 Its JSON Schema is [`packages/cli/schemas/workflow/receipt.schema.json`](../packages/cli/schemas/workflow/receipt.schema.json), and the file format's is [`packages/cli/schemas/workflow/workflow.schema.json`](../packages/cli/schemas/workflow/workflow.schema.json).
 
 ## Paths and safety
@@ -298,6 +304,7 @@ A workflow file is treated as untrusted, even at the CLI:
 
 Every refusal is a structured error with a stable code; with `--json` its `data` names the step, and the parameter, reference or input, at fault.
 Validation errors exit 2 and run nothing.
+A first step refused by its own operation's checks keeps the code its job would have failed with (for example `NOT_FOUND`, `API_KEY_MISSING` or `POLICY_DENIED`), with the step named in `data.step`, and runs nothing either.
 
 | Code | Exit | Meaning |
 | --- | --- | --- |
@@ -328,7 +335,7 @@ A run that ends `failed`, `budget_stopped` or `rejected` exits 1 and carries the
 
 | Command | Runtime | What it does |
 | --- | --- | --- |
-| `vibe workflow validate <file>` | not needed | Checks the file and its inputs. |
+| `vibe workflow validate <file>` | not needed | Checks the file, its inputs and its first steps. |
 | `vibe workflow plan <file>` | not needed | Shows dependencies and run groups. |
 | `vibe workflow estimate <file>` | not needed | Prices each step and the total. |
 | `vibe run <file> --dry-run` | not needed | The estimate and the plan, through `vibe run`. |

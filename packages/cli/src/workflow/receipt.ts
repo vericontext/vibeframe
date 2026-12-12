@@ -10,6 +10,12 @@
  * job with no receipt, from its reservation), never floats. It carries no
  * key and nothing derived from one.
  *
+ * A step is reported by its last job. When a resume ran a step again as a
+ * new job (its request or input files changed), the job it replaced is
+ * listed in the run record's `supersededJobIds`, not here, and its cost is
+ * not in `totals`; `budget.settled` covers every job of the run, so the
+ * whole run's spend is there.
+ *
  * The JSON Schema of this receipt is
  * `packages/cli/schemas/workflow/receipt.schema.json`; bump
  * WORKFLOW_RECEIPT_VERSION and the schema together.
@@ -64,6 +70,7 @@ export interface WorkflowReceipt {
   timing: { startedAt: string; finishedAt: string; durationMs: number };
   error?: WorkflowRunError;
   steps: WorkflowStepReceipt[];
+  /** The sums over `steps`, so over each step's last job only; spend on jobs a resume replaced is in `budget.settled`. */
   totals: {
     /** What the steps that became jobs were expected to cost before they ran. */
     estimatedUsd: string;
@@ -74,7 +81,7 @@ export interface WorkflowReceipt {
     /** Steps whose cost is not known: unpriced, or held while the provider's outcome is unknown. */
     unknownSteps: string[];
   };
-  /** The run's own budget in the job store ledger (limit null: the workflow sets none). */
+  /** The run's own budget in the job store ledger (limit null: the workflow sets none), over every job of the run, replaced ones included. */
   budget: BudgetSnapshot;
 }
 

@@ -109,9 +109,17 @@ There are no loops, functions, sub-workflows or expressions beyond this form.
 5. the input values, including the path bounds of file inputs, checked before a file is read;
 6. each parameter value: a literal through the contract's own `checkParameters`, a literal file path against the path bounds, and a reference to a step's output against the media types the receiving parameter accepts.
 
-Validation resolves no key, makes no request, starts no job and writes no file.
+`validateWorkflow` resolves no key, makes no request, starts no job and writes no file.
 A step's output path may not be built from another step's result, so every output path is known, and checked, before the run.
+A literal file path holding a control character (a newline or a tab included) is refused with `WORKFLOW_INVALID_PARAMETER`, as the contract's `resolveFileParam` would refuse it later.
 The runtime validates the definition again when it starts or resumes a run, since a client is not trusted.
+
+A second pass, `validateSteps`, runs the contract's own checks on every operation step that depends on no other step and whose `when` is not false, as a job submit runs them (`prepareOperation`: the policy on the catalog estimate, input files, an output that already exists, FFmpeg, and a video provider's key).
+`vibe workflow validate` and the `workflow_validate` tool run it, and so does the runtime when it starts a run, so a refusal the first jobs would get starts no run.
+Such a refusal keeps the code the job would have failed with (for example `NOT_FOUND`, `API_KEY_MISSING` or `POLICY_DENIED`), with the step in `data.step`.
+This pass resolves keys but makes no request and writes nothing.
+Plan, estimate and the dry run skip it, so they work without any key, and resume skips it, because the outputs of completed steps exist by then.
+A step that reads another step's output is checked only when its job is submitted, since that input does not exist before the run.
 
 ### The runtime drives the run, and its state is in the job journal
 
@@ -157,6 +165,7 @@ Resume compares them with the files as they are now, so a file overwritten in pl
 A file that cannot be read when the step is submitted gets no entry, and the job reports it.
 An approval step that was approved stays approved unless a step before it runs again.
 Resuming a completed, running or waiting run changes nothing and returns it (a completed run with its stored receipt); a rejected run is not resumable (`WORKFLOW_NOT_RESUMABLE`).
+A resume that continued a run returns the steps it reused (`reusedSteps`), which `vibe run` labels `(reused)`, and a step that ran again as a new job keeps its earlier jobs in `supersededJobIds`, which `vibe workflow inspect` shows.
 
 ### Per-step retry goes through the engine's retry
 
@@ -228,6 +237,9 @@ The real-provider path with an image is covered only by the fake provider networ
 
 When a run reaches an ending state the orchestrator builds one receipt (`workflow/receipt.ts`, schema version `"1"`) and stores it on the run record.
 It lists every step in file order with its status, its job id and execution id, the step's execution receipt from M1, its artifacts with path, media type, size and sha256, its cost (status, decimal-string amount when known, basis) and its error; then the totals (estimated, confirmed and committed as decimal strings, and the steps whose cost is unknown); and the run's budget snapshot from the ledger (limit, reserved, settled, remaining).
+A step is reported by its last job, so the totals cover each step's last job only.
+The cost of a job a resume replaced is not in the totals; it is in the budget snapshot's `settled`, which covers every job tagged with the run, so `settled` is the whole run's spend.
+Listing replaced jobs in the receipt would change its schema for a case only a changed file or input causes; the run record and inspection keep them instead.
 A run that ends `failed`, `budget_stopped` or `rejected` is returned by `vibe run` and `workflow_run` as a structured error whose `data` carries the run id, the step at fault and the receipt.
 
 ## Error codes

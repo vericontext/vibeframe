@@ -187,6 +187,12 @@ describe("validateWorkflow refuses", () => {
     const fromInput = await refused({ ...example(), inputs: { prompt: { type: "string", default: "x" }, size: { type: "string", default: "big" } }, steps: [{ ...example().steps[0], params: { ...(example().steps[0].params as object), width: "${{ inputs.size }}" } }] });
     expect(fromInput.code).toBe("WORKFLOW_INVALID_PARAMETER");
     expect(fromInput.data).toEqual({ step: "still", parameter: "width" });
+
+    for (const name of ["still\ntouch marker.png", "still\t.png"]) {
+      const control = await refused(withStep(example(), 0, { ...example().steps[0], params: { ...(example().steps[0].params as object), output: name } }));
+      expect(control.code, JSON.stringify(name)).toBe("WORKFLOW_INVALID_PARAMETER");
+      expect(control.data, JSON.stringify(name)).toEqual({ step: "still", parameter: "output" });
+    }
   });
 
   it("a duplicate step id with WORKFLOW_DUPLICATE_STEP", async () => {
@@ -339,6 +345,27 @@ describe("validateSteps", () => {
     expect(taken.failure.code).toBe("USAGE_ERROR");
     expect(taken.failure.data).toMatchObject({ step: "still" });
     expect(net.requests).toHaveLength(0);
+  });
+
+  it("leaves out a step whose condition is false, and refuses it with its own code once the condition holds", async () => {
+    const paid: Definition = {
+      version: 1,
+      name: "maybe paid",
+      inputs: { paid: { type: "boolean", default: false } },
+      steps: [{ id: "clip", operation: "video.generate", when: { ref: "inputs.paid", equals: true }, params: { provider: "grok", prompt: "a boat drifts", duration: 5, output: "clip.mp4" } }],
+    };
+    const skipped = await validateWorkflow(paid, {}, ctx);
+    if (!skipped.ok) throw new Error(skipped.failure.error);
+    expect(await validateSteps(skipped.validated, ctx)).toEqual({ ok: true });
+
+    const held = await validateWorkflow(paid, { paid: true }, ctx);
+    if (!held.ok) throw new Error(held.failure.error);
+    const refused = await validateSteps(held.validated, ctx);
+    if (refused.ok) throw new Error("expected the step with no key to be refused");
+    expect(refused.failure.code).toBe("API_KEY_MISSING");
+    expect(refused.failure.data).toMatchObject({ step: "clip" });
+    expect(net.requests).toHaveLength(0);
+    expect(readdirSync(cwd)).toEqual([]);
   });
 });
 

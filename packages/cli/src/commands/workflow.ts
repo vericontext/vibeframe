@@ -123,13 +123,14 @@ export function receiptCostUsd(receipt: WorkflowReceipt | undefined): number {
   return Number(formatUsd(add(parseUsd(receipt.totals.confirmedUsd), parseUsd(receipt.totals.committedUsd))));
 }
 
-/** A run's steps, from its receipt when it has ended, else from its record. */
-export function printRunSteps(receipt: WorkflowReceipt | undefined, run?: WorkflowRunRecord): void {
+/** A run's steps, from its receipt when it has ended, else from its record; the steps in `reused` (kept by a resume) are labeled. */
+export function printRunSteps(receipt: WorkflowReceipt | undefined, run?: WorkflowRunRecord, reused: readonly string[] = []): void {
+  const kept = (id: string) => (reused.includes(id) ? chalk.cyan(" (reused)") : "");
   if (receipt) {
     for (const step of receipt.steps) {
       const cost = step.cost.usd !== undefined ? chalk.dim(` $${step.cost.usd}`) : chalk.dim(" cost unknown");
       const job = step.jobId ? chalk.dim(` ${step.jobId}`) : "";
-      console.log(`  ${colorStatus(step.status)} ${chalk.bold(step.id)} ${chalk.dim(step.operation)}${job}${cost}`);
+      console.log(`  ${colorStatus(step.status)} ${chalk.bold(step.id)} ${chalk.dim(step.operation)}${job}${cost}${kept(step.id)}`);
       for (const artifact of step.artifacts) console.log(chalk.dim(`      -> ${artifact.path}  sha256 ${artifact.sha256}`));
       if (step.error) console.log(chalk.red(`      ${step.error.code}: ${step.error.message}`));
     }
@@ -137,7 +138,7 @@ export function printRunSteps(receipt: WorkflowReceipt | undefined, run?: Workfl
   }
   for (const [id, state] of Object.entries(run?.steps ?? {})) {
     const job = state.jobId ? chalk.dim(` ${state.jobId}`) : "";
-    console.log(`  ${colorStatus(state.status)} ${chalk.bold(id)}${job}`);
+    console.log(`  ${colorStatus(state.status)} ${chalk.bold(id)}${job}${kept(id)}`);
     if (state.error) console.log(chalk.red(`      ${state.error.code}: ${state.error.message}`));
   }
 }
@@ -170,6 +171,7 @@ function printStepView(step: WorkflowStepView): void {
   const needs = step.dependsOn.length > 0 ? chalk.dim(` needs ${step.dependsOn.join(", ")}`) : "";
   console.log(`  ${colorStatus(step.status)} ${chalk.bold(step.id)} ${chalk.dim(step.operation)}${job}${needs}`);
   for (const output of step.outputs) console.log(chalk.dim(`      -> ${output.path}  sha256 ${output.sha256}`));
+  if (step.supersededJobIds) console.log(chalk.dim(`      replaced by a resume: ${step.supersededJobIds.join(", ")}`));
   if (step.approval) console.log(chalk.dim(`      ${step.approval.decision} via ${step.approval.via} at ${step.approval.at}${step.approval.reason ? ` (${step.approval.reason})` : ""}`));
   if (step.error) console.log(chalk.red(`      ${step.error.code}: ${step.error.message}`));
 }
@@ -197,7 +199,10 @@ each name a contract operation (see vibe capability list) or "approval".
 Steps reference inputs and earlier outputs with \${{ inputs.<name> }} and
 \${{ steps.<id>.output }}. Run one with: vibe run <file> (the local runtime
 must be running: vibe runtime start). validate, plan and estimate need no
-runtime and make no provider request.
+runtime and make no provider request; validate also checks the steps that
+depend on no other step as their jobs would be checked (policy, input
+files, an existing output, a video provider's key), which a run start
+does too.
 
 Examples:
   $ vibe workflow validate docs/examples/workflows/mock-image-to-video.yaml --json
@@ -212,7 +217,7 @@ Examples:
 
 workflowCommand
   .command("validate")
-  .description("Check a workflow file and its inputs (schema, references, cycles, artifact types, paths) before anything runs")
+  .description("Check a workflow file and its inputs (schema, references, cycles, artifact types, paths), and its first steps as their jobs would be checked (policy, files, key), before anything runs")
   .argument("<file>", "Workflow YAML file")
   .option("--input <name=value>", INPUT_HELP, collectInput)
   .option("--state-dir <dir>", STATE_DIR_HELP)

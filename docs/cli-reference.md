@@ -2101,7 +2101,7 @@ Cost tier: `free`
 
 #### `vibe workflow validate`
 
-Check a workflow file and its inputs (schema, references, cycles, artifact types, paths) before anything runs
+Check a workflow file and its inputs (schema, references, cycles, artifact types, paths), and its first steps as their jobs would be checked (policy, files, key), before anything runs
 
 Product surface: `agent`
 Note: Workflow file check (schema, references, cycles, artifact types, paths) without running anything.

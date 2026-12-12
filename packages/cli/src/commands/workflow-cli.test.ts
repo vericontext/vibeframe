@@ -253,6 +253,76 @@ describe("invalid workflows, in process with a runtime running", () => {
   });
 });
 
+/** Valid definitions whose first step its own operation refuses, with the code it refuses with. */
+const FIRST_STEP_REFUSED: Record<string, { yaml: string; code: string; step: string }> = {
+  "missing-file": {
+    code: "NOT_FOUND",
+    step: "convert",
+    yaml: `version: 1
+name: missing file
+steps:
+  - id: convert
+    operation: media.transcode
+    params: { input: missing.mp4, output: converted.mp4 }
+`,
+  },
+  "no-key": {
+    code: "API_KEY_MISSING",
+    step: "clip",
+    yaml: `version: 1
+name: no key
+steps:
+  - id: clip
+    operation: video.generate
+    params: { provider: grok, prompt: "a boat drifts", duration: 5, output: clip.mp4 }
+`,
+  },
+  "taken-output": {
+    code: "USAGE_ERROR",
+    step: "still",
+    yaml: `version: 1
+name: taken output
+steps:${STILL}
+`,
+  },
+};
+
+describe("workflows whose first step its own operation refuses, in process with a runtime running", () => {
+  it("are refused by validate and at run start with that step named, before any request, job, run, journal write or file", async () => {
+    const dir = join(root, "first-steps");
+    mkdirSync(dir);
+    for (const [name, { yaml }] of Object.entries(FIRST_STEP_REFUSED)) writeFileSync(join(dir, `${name}.yaml`), yaml);
+    writeFileSync(join(dir, "still.png"), "taken");
+    const written = readdirSync(dir).sort();
+    const net = createFakeProviderNetwork();
+    net.install();
+    const runtime: RuntimeHandle = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    try {
+      const before = journal();
+      for (const [name, expected] of Object.entries(FIRST_STEP_REFUSED)) {
+        const options = { file: `${name}.yaml`, cwd: dir, via: "cli" as const, stateDir };
+        for (const [label, result] of [
+          ["validate", await executeWorkflowValidate(options)],
+          ["run", await executeWorkflowRun({ ...options, waitTimeoutMs: 1_000 })],
+        ] as const) {
+          if (result.success) throw new Error(`${name} (${label}) was accepted`);
+          expect(result.failure.code, `${name} (${label})`).toBe(expected.code);
+          expect(result.failure.exitCode, `${name} (${label})`).not.toBe(0);
+          expect(result.failure.data?.step, `${name} (${label})`).toBe(expected.step);
+        }
+      }
+      expect(net.requests).toHaveLength(0);
+      expect(runtime.store.listJobs()).toEqual([]);
+      expect(runtime.store.listWorkflowRuns()).toEqual([]);
+      expect(journal()).toBe(before);
+      expect(readdirSync(dir).sort()).toEqual(written);
+    } finally {
+      await runtime.stop();
+      net.uninstall();
+    }
+  });
+});
+
 describe("the built CLI on workflow files", () => {
   it("refuses a cycle, an unknown reference and an artifact type mismatch in validate and run, exiting non-zero", async () => {
     const before = journal();

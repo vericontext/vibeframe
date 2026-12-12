@@ -156,6 +156,7 @@ This section was added at commit `e5c0944` and describes what was built; the dec
   A file whose steps name an `operation` runs as a workflow; a file whose steps name an `action` runs down the legacy path, unchanged; a file that mixes them is refused with `WORKFLOW_MIXED_FORMAT`.
 - **Workflows check, plan and price before they run.**
   `vibe workflow validate|plan|estimate` and `vibe run <file> --dry-run` check each step against its capability descriptor, the references, the dependency graph, artifact media types, inputs and path bounds, and price each step with `estimateOperation`, with no runtime, no request, no job and no file.
+  `vibe workflow validate`, and the runtime when it starts a run, also run the contract's own checks (`prepareOperation`) on the steps that depend on no other step, so a missing input file, a policy refusal or a missing video provider key is refused before a run starts.
 - **Steps are durable jobs, and the runtime drives the run.**
   A workflow run is a record in the job journal (`STORE_SCHEMA_VERSION` 3, with an identity `from: 2` migration), each operation step is a durable job tagged with its run and step, and the runtime's orchestrator (`packages/cli/src/workflow/orchestrator.ts`) advances runs, so a client exit or a runtime restart loses nothing.
   `vibe workflow inspect|list` read runs with or without a runtime, and `vibe run <file> --resume` reruns only what failed and what follows.

@@ -32,7 +32,7 @@ import { isRunEnded } from "./orchestrator.js";
 import { planWorkflow, type WorkflowPlan } from "./plan.js";
 import type { WorkflowReceipt } from "./receipt.js";
 import type { NormalizedWorkflow, StepOperation, ValidatedWorkflow } from "./types.js";
-import { validateWorkflow } from "./validate.js";
+import { validateSteps, validateWorkflow } from "./validate.js";
 
 const DEFAULT_WAIT_POLL_MS = 500;
 
@@ -105,10 +105,17 @@ export interface WorkflowValidateResult {
   plan: WorkflowPlan;
 }
 
-/** Check a workflow and its inputs before anything runs. */
+/**
+ * Check a workflow and its inputs before anything runs: the definition,
+ * then the contract's own checks on the steps that depend on no other
+ * step (`validateSteps`: policy, paths, inputs, outputs, key), so a refusal
+ * the first job would get is reported here, with its step named.
+ */
 export async function executeWorkflowValidate(options: WorkflowSourceOptions): Promise<WorkflowValidateResult | ExecutorFailure> {
   const checked = await validated(options);
   if (!checked.ok) return checked.failure;
+  const contract = await validateSteps(checked.validated, { cwd: resolve(options.cwd), via: options.via, stateDir: checked.stateDir });
+  if (!contract.ok) return executorFailure(contract.failure);
   const { workflow, inputs } = checked.validated;
   return { success: true, name: workflow.name, version: workflow.version, sourcePath: checked.sourcePath, workflow, inputs, plan: planWorkflow(workflow) };
 }
@@ -161,6 +168,8 @@ export interface WorkflowRunResult {
   run: WorkflowRunRecord;
   /** True when a resume continued the run; false when it found nothing to continue (completed, or still running). */
   resumed: boolean;
+  /** On a resume that continued the run: the completed steps it kept rather than ran again, in plan order. */
+  reusedSteps?: string[];
   stateDir: string;
   /** The workflow receipt, once the run has ended. */
   receipt?: WorkflowReceipt;
@@ -192,8 +201,8 @@ export async function waitForWorkflowRun(
   }
 }
 
-/** The structured failure of a run that ended without completing, carrying its receipt. */
-export function runFailure(run: WorkflowRunRecord, stateDir: string): ExecutorFailure {
+/** The structured failure of a run that ended without completing, carrying its receipt (and, after a resume, the steps it kept). */
+export function runFailure(run: WorkflowRunRecord, stateDir: string, reusedSteps?: string[]): ExecutorFailure {
   const error = run.error;
   const code: WorkflowErrorCode =
     error && RUN_FAILURE_CODES.has(error.code)
@@ -214,6 +223,7 @@ export function runFailure(run: WorkflowRunRecord, stateDir: string): ExecutorFa
       status: run.status,
       ...(error?.stepId ? { step: error.stepId } : {}),
       stateDir,
+      ...(reusedSteps ? { reusedSteps } : {}),
       ...(run.receipt ? { receipt: run.receipt } : {}),
     }),
   );
@@ -260,8 +270,9 @@ export async function executeWorkflowRun(options: WorkflowRunOptions): Promise<W
   };
   const called = await callRuntime(stateDir, options.resume ? "workflow_resume" : "workflow_start", params);
   if (!called.ok) return executorFailure(called.failure);
-  const answered = called.result as { run: WorkflowRunRecord; resumed?: boolean };
+  const answered = called.result as { run: WorkflowRunRecord; resumed?: boolean; reused?: string[] };
   const resumed = answered.resumed ?? false;
+  const reusedSteps = resumed ? (answered.reused ?? []) : undefined;
   if (outOfScope(answered.run, options)) return runNotFound(answered.run.id, stateDir);
 
   let run = answered.run;
@@ -269,12 +280,13 @@ export async function executeWorkflowRun(options: WorkflowRunOptions): Promise<W
   if (options.wait !== false) {
     ({ run, waitTimedOut } = await waitForWorkflowRun(stateDir, run, { pollMs: options.waitPollMs, timeoutMs: options.waitTimeoutMs }));
   }
-  if (isRunEnded(run.status) && run.status !== "completed") return runFailure(run, stateDir);
+  if (isRunEnded(run.status) && run.status !== "completed") return runFailure(run, stateDir, reusedSteps);
   const note = approvalNote(run);
   return {
     success: true,
     run,
     resumed,
+    ...(reusedSteps ? { reusedSteps } : {}),
     stateDir,
     ...(run.receipt ? { receipt: run.receipt as unknown as WorkflowReceipt } : {}),
     ...(note ? { note } : {}),
@@ -354,6 +366,8 @@ export interface WorkflowStepView {
   error?: WorkflowRunError;
   approval?: WorkflowStepApproval;
   outputs: Array<{ path: string; sha256: string }>;
+  /** Earlier jobs of the step that a resume replaced with `jobId`, oldest first; their spend is in the run's budget, not the receipt's totals. */
+  supersededJobIds?: string[];
 }
 
 export interface WorkflowInspectResult extends WorkflowReadContext {
@@ -382,6 +396,7 @@ export async function executeWorkflowInspect(options: StateDirOption & Workspace
         ...(state.error ? { error: state.error } : {}),
         ...(state.approval ? { approval: state.approval } : {}),
         outputs: job ? job.artifacts.map((artifact) => ({ path: artifact.path, sha256: artifact.hash.value })) : [],
+        ...(state.supersededJobIds?.length ? { supersededJobIds: [...state.supersededJobIds] } : {}),
       };
     });
     return { run, steps };

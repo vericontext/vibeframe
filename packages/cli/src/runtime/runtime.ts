@@ -136,7 +136,7 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
           return started.ok ? { ok: true, result: { run: started.run } } : { ok: false, error: started.failure };
         }
         const resumed = await orchestrator.resume({ ...input, ...(typeof runId === "string" ? { runId } : {}) });
-        return resumed.ok ? { ok: true, result: { run: resumed.run, resumed: resumed.resumed } } : { ok: false, error: resumed.failure };
+        return resumed.ok ? { ok: true, result: { run: resumed.run, resumed: resumed.resumed, reused: resumed.reused } } : { ok: false, error: resumed.failure };
       }
       case "workflow_approve":
       case "workflow_reject": {
