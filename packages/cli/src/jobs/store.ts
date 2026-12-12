@@ -33,7 +33,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import type { VideoJob } from "@vibeframe/ai-providers";
+import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
 import type { Receipt, ReceiptCost } from "../execution/contract.js";
 import { crc32 } from "../execution/mock-image.js";
@@ -131,6 +131,11 @@ export interface Job {
   cancelError: JobError | null;
   idempotencyKey: string | null;
   cost: ReceiptCost | null;
+  /**
+   * What the provider reported the finished external job charged, stored the
+   * first time a poll sees it, so the charge is metered once.
+   */
+  usage?: VideoUsage | null;
   receipt: Receipt | null;
   createdAt: string;
   updatedAt: string;
@@ -159,6 +164,7 @@ export type JobPatch = Partial<
     | "error"
     | "cancelError"
     | "cost"
+    | "usage"
     | "receipt"
   >
 >;

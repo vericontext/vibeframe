@@ -170,6 +170,39 @@ export function generalError(msg: string, suggestion?: string): StructuredError 
   return { success: false, error: msg, code: "ERROR", exitCode: ExitCode.GENERAL, suggestion, retryable: false };
 }
 
+// ── Durable jobs and the local runtime ───────────────────────────────────
+
+/** The refusals of `vibe job` and `vibe runtime`, each with the exit code it leaves with. */
+const JOB_ERROR_EXIT = {
+  JOB_NOT_FOUND: ExitCode.NOT_FOUND,
+  IDEMPOTENCY_CONFLICT: ExitCode.USAGE,
+  JOB_NOT_CANCELLABLE: ExitCode.USAGE,
+  JOB_ALREADY_TERMINAL: ExitCode.USAGE,
+  JOB_NOT_RETRYABLE: ExitCode.USAGE,
+  RETRY_NEEDS_ACKNOWLEDGEMENT: ExitCode.USAGE,
+  CANCEL_NOT_CONFIRMED: ExitCode.GENERAL,
+  RUNTIME_NOT_RUNNING: ExitCode.GENERAL,
+  RUNTIME_ALREADY_RUNNING: ExitCode.GENERAL,
+  RUNTIME_UNAUTHORIZED: ExitCode.GENERAL,
+  RUNTIME_PROTOCOL_ERROR: ExitCode.GENERAL,
+  RUNTIME_ERROR: ExitCode.GENERAL,
+} as const;
+
+export type JobErrorCode = keyof typeof JOB_ERROR_EXIT;
+
+/** A structured job or runtime refusal. Only `RUNTIME_NOT_RUNNING` is retryable: starting the runtime fixes it. */
+export function jobError(code: JobErrorCode, msg: string, suggestion?: string, data?: Record<string, unknown>): StructuredError {
+  return {
+    success: false,
+    error: msg,
+    code,
+    exitCode: JOB_ERROR_EXIT[code],
+    suggestion,
+    retryable: code === "RUNTIME_NOT_RUNNING",
+    ...(data ? { data } : {}),
+  };
+}
+
 /**
  * The `--max-cost` refusal. A command that declines to spend is a failure, so
  * it takes the structured error path like every other refusal: `success:false`
