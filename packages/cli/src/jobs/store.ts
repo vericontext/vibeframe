@@ -15,6 +15,15 @@
  *
  * The store holds metadata only. Artifacts are referenced by hash, size,
  * MIME type, and path; media bytes and binary values are refused.
+ *
+ * The store also keeps the shared budget ledger. A reservation, a settlement
+ * or a release is a `budget` op committed in the same transaction as the job
+ * put and the event it belongs to, so the journal never holds a reservation
+ * without its job, nor settled spend without the reservation it settles. The
+ * check that a new reservation fits (`settled + open + usd <= limit`) runs
+ * synchronously in the writer before anything is written, so two submits
+ * cannot both take the last of the budget. Amounts are decimal strings on
+ * disk and bigint micro-dollars in memory (see `policy/money.ts`).
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -36,6 +45,22 @@ import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
 import type { Receipt, ReceiptCost } from "../execution/contract.js";
 import { crc32 } from "../execution/mock-image.js";
+import type {
+  BudgetSnapshot,
+  CostEstimate,
+  PolicyDecision,
+  Reservation,
+} from "../policy/accounting.js";
+import {
+  ZERO,
+  add,
+  compare,
+  formatUsd,
+  isUsdString,
+  parseUsd,
+  sub,
+  type Usd,
+} from "../policy/money.js";
 import {
   InvalidTransitionError,
   JOB_STATES,
@@ -47,7 +72,7 @@ import { checkStateDir, journalPath } from "./paths.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
-export const STORE_SCHEMA_VERSION = 1;
+export const STORE_SCHEMA_VERSION = 2;
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -66,6 +91,12 @@ export const MIGRATIONS: readonly StoreMigration[] = [
     from: 0,
     describe:
       "Baseline. No build wrote version 0; the step is the identity so the rewrite path runs from the first release.",
+    up: (ops) => ops,
+  },
+  {
+    from: 1,
+    describe:
+      "Adds the budget ledger (`budget` ops) and the optional job fields estimate, reservation and policy. A version 1 job carries none of them and reads as a job with no reservation, so its ops stay as they are.",
     up: (ops) => ops,
   },
 ];
@@ -138,6 +169,16 @@ export interface Job {
    */
   usage?: VideoUsage | null;
   receipt: Receipt | null;
+  /** What the operation was expected to cost when the job was accepted. Absent on jobs written before budgets. */
+  estimate?: CostEstimate;
+  /**
+   * The current attempt's hold on the shared budget and how it ended. It
+   * moves only through `createJob` and `transition` with a budget step.
+   * Absent or null: the job holds nothing.
+   */
+  reservation?: Reservation | null;
+  /** The policy's verdict on the request. Absent on jobs written before policies. */
+  policy?: PolicyDecision | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -167,8 +208,21 @@ export type JobPatch = Partial<
     | "cost"
     | "usage"
     | "receipt"
+    | "estimate"
+    | "policy"
   >
 >;
+
+/** A request to hold `usd` against the shared budget, refused when it does not fit under `limit`. */
+export interface ReserveRequest {
+  /** Decimal-string USD. */
+  usd: string;
+  /** Decimal-string USD, or null to record the hold without a ceiling. */
+  limit: string | null;
+}
+
+/** The states a job may start in. */
+export type InitialJobState = "queued" | "waiting_approval";
 
 export interface NewJob {
   id?: string;
@@ -177,9 +231,48 @@ export interface NewJob {
   model?: string | null;
   idempotencyKey?: string | null;
   cost?: ReceiptCost | null;
+  /** `waiting_approval` for a request over the approval threshold. Default `queued`. */
+  state?: InitialJobState;
+  estimate?: CostEstimate;
+  policy?: PolicyDecision | null;
+  /** Hold this amount against the budget in the same commit that creates the job. */
+  reserve?: ReserveRequest;
 }
 
-export type JournalOp = { op: "put"; job: Job } | { op: "event"; event: JobEvent };
+/**
+ * The budget step a transition carries, written in the same commit:
+ *
+ * - `reserve`: hold a new amount (a retry). A reservation still open from
+ *   the previous attempt (held because the provider may have billed it) is
+ *   settled as committed first, in the same commit, so a job never holds
+ *   two reservations.
+ * - `settle`: close the open reservation as spend of `usd`: `confirmed` when
+ *   the provider reported or metered the charge, `committed` otherwise.
+ * - `release`: close the open reservation with no spend.
+ *
+ * Settling or releasing a job with no open reservation changes nothing in
+ * the ledger.
+ */
+export type TransitionBudget =
+  | { reserve: ReserveRequest }
+  | { settle: { usd: string; status: "committed" | "confirmed" } }
+  | { release: true };
+
+export type BudgetOpKind = "reserve" | "settle" | "release";
+
+export interface BudgetOp {
+  op: "budget";
+  kind: BudgetOpKind;
+  jobId: string;
+  /** Decimal-string USD: the amount reserved, settled, or released. */
+  usd: string;
+  /** For `settle`: how the spend is known. */
+  status?: "committed" | "confirmed";
+  /** For `reserve`: the limit the reservation was checked against, when there was one. */
+  limit?: string;
+}
+
+export type JournalOp = { op: "put"; job: Job } | { op: "event"; event: JobEvent } | BudgetOp;
 
 interface JournalTransaction {
   seq: number;
@@ -196,12 +289,15 @@ export type JobStoreErrorCode =
   | "STORE_BINARY_VALUE"
   | "JOB_NOT_FOUND"
   | "JOB_EXISTS"
-  | "IDEMPOTENCY_KEY_EXISTS";
+  | "IDEMPOTENCY_KEY_EXISTS"
+  | "BUDGET_EXCEEDED";
 
 export class JobStoreError extends Error {
   constructor(
     readonly code: JobStoreErrorCode,
-    message: string
+    message: string,
+    /** Structured detail. For `BUDGET_EXCEEDED`: `estimate`, `remaining` and `limit` as decimal strings. */
+    readonly data?: Record<string, unknown>
   ) {
     super(message);
     this.name = "JobStoreError";
@@ -417,7 +513,13 @@ export interface JobStore {
   readonly readOnly: boolean;
   readonly schemaVersion: number;
   createJob(input: NewJob): Job;
-  transition(jobId: string, to: JobState, patch?: JobPatch, reason?: string): Job;
+  transition(
+    jobId: string,
+    to: JobState,
+    patch?: JobPatch,
+    reason?: string,
+    budget?: TransitionBudget
+  ): Job;
   patchJob(
     jobId: string,
     patch: JobPatch,
@@ -429,6 +531,8 @@ export interface JobStore {
   events(jobId: string, options?: { after?: number }): JobEvent[];
   findByIdempotencyKey(key: string): Job | undefined;
   countsByState(): Record<JobState, number>;
+  /** Where the shared budget stands against `limit` (a decimal string; null or absent: no limit). */
+  budget(limit?: string | null): BudgetSnapshot;
   close(): void;
 }
 
@@ -438,6 +542,9 @@ class JournalJobStore implements JobStore {
   private readonly jobs = new Map<string, Job>();
   private readonly jobEvents = new Map<string, JobEvent[]>();
   private readonly byKey = new Map<string, string>();
+  /** Open reservations by job id. */
+  private readonly openReservations = new Map<string, Usd>();
+  private settledSpend: Usd = ZERO;
   private txSeq = 0;
   private eventSeq = 0;
   private fd: number | undefined;
@@ -501,10 +608,102 @@ class JournalJobStore implements JobStore {
         list.push(op.event);
         this.jobEvents.set(op.event.jobId, list);
         this.eventSeq = Math.max(this.eventSeq, op.event.seq);
+      } else if (op.op === "budget") {
+        this.applyBudget(op);
       } else {
         throw new JobStoreError("STORE_CORRUPT", `${this.path}: unknown journal operation`);
       }
     }
+  }
+
+  private applyBudget(op: BudgetOp): void {
+    if (typeof op.jobId !== "string" || !isUsdString(op.usd)) {
+      throw new JobStoreError("STORE_CORRUPT", `${this.path}: a budget operation is malformed`);
+    }
+    const usd = parseUsd(op.usd);
+    if (op.kind === "reserve") {
+      this.openReservations.set(op.jobId, usd);
+    } else if (op.kind === "settle") {
+      // Spend is settled only against a reservation it closes.
+      if (this.openReservations.delete(op.jobId)) this.settledSpend = add(this.settledSpend, usd);
+    } else if (op.kind === "release") {
+      this.openReservations.delete(op.jobId);
+    } else {
+      throw new JobStoreError("STORE_CORRUPT", `${this.path}: unknown budget operation`);
+    }
+  }
+
+  private openTotal(): Usd {
+    let total = ZERO;
+    for (const usd of this.openReservations.values()) total = add(total, usd);
+    return total;
+  }
+
+  /** Refuse a reservation that does not fit under its limit. Runs before anything is written. */
+  private checkFits(request: ReserveRequest): void {
+    const usd = parseUsd(request.usd);
+    if (request.limit === null) return;
+    const limit = parseUsd(request.limit);
+    const remaining = sub(sub(limit, this.settledSpend), this.openTotal());
+    if (compare(usd, remaining) > 0) {
+      throw new JobStoreError(
+        "BUDGET_EXCEEDED",
+        `The estimate of $${formatUsd(usd)} does not fit in the remaining budget of $${formatUsd(remaining)} (limit $${formatUsd(limit)})`,
+        { estimate: formatUsd(usd), remaining: formatUsd(remaining), limit: formatUsd(limit) }
+      );
+    }
+  }
+
+  /**
+   * The budget ops and events of one budget step on `job` (already in its
+   * new state), and the reservation the job carries afterwards. The events
+   * are numbered from `firstOffset` past the last committed event.
+   */
+  private budgetStep(
+    job: Job,
+    at: string,
+    budget: TransitionBudget,
+    firstOffset: number
+  ): { ops: JournalOp[]; reservation: Reservation | null | undefined } {
+    const ops: JournalOp[] = [];
+    let offset = firstOffset;
+    const record = (op: BudgetOp, type: string, data: Record<string, unknown>) => {
+      ops.push(op, { op: "event", event: this.nextEvent(job, at, type, data, offset++) });
+    };
+    const open = this.openReservations.get(job.id);
+    const held = open === undefined ? undefined : formatUsd(open);
+
+    if ("reserve" in budget) {
+      if (held !== undefined) {
+        record(
+          { op: "budget", kind: "settle", jobId: job.id, usd: held, status: "committed" },
+          "settled",
+          { usd: held, status: "committed", reason: "the previous attempt may have been billed" }
+        );
+      }
+      const usd = formatUsd(parseUsd(budget.reserve.usd));
+      const op: BudgetOp = { op: "budget", kind: "reserve", jobId: job.id, usd };
+      const data: Record<string, unknown> = { usd };
+      if (budget.reserve.limit !== null) {
+        op.limit = formatUsd(parseUsd(budget.reserve.limit));
+        data.limit = op.limit;
+      }
+      record(op, "reserved", data);
+      return { ops, reservation: { usd, state: "reserved" } };
+    }
+    if (held === undefined) return { ops, reservation: undefined };
+    if ("settle" in budget) {
+      const usd = formatUsd(parseUsd(budget.settle.usd));
+      const status = budget.settle.status;
+      record({ op: "budget", kind: "settle", jobId: job.id, usd, status }, "settled", {
+        usd,
+        status,
+        reserved: held,
+      });
+      return { ops, reservation: { usd: held, state: status } };
+    }
+    record({ op: "budget", kind: "release", jobId: job.id, usd: held }, "released", { usd: held });
+    return { ops, reservation: { usd: held, state: "released" } };
   }
 
   private writable(): number {
@@ -546,8 +745,21 @@ class JournalJobStore implements JobStore {
     return job;
   }
 
-  private nextEvent(job: Job, at: string, type: string, data?: Record<string, unknown>): JobEvent {
-    const event: JobEvent = { seq: this.eventSeq + 1, jobId: job.id, at, type, state: job.state };
+  /** The event `offset` places after the last committed one (one commit can carry several). */
+  private nextEvent(
+    job: Job,
+    at: string,
+    type: string,
+    data?: Record<string, unknown>,
+    offset = 1
+  ): JobEvent {
+    const event: JobEvent = {
+      seq: this.eventSeq + offset,
+      jobId: job.id,
+      at,
+      type,
+      state: job.state,
+    };
     if (data !== undefined) event.data = data;
     return event;
   }
@@ -565,6 +777,8 @@ class JournalJobStore implements JobStore {
         `Idempotency key ${key} already names job ${this.byKey.get(key)}`
       );
     }
+    if (input.reserve) this.checkFits(input.reserve);
+    const state: InitialJobState = input.state ?? "queued";
     const request = clone(input.request);
     const job: Job = {
       id,
@@ -573,8 +787,8 @@ class JournalJobStore implements JobStore {
       requestHash: hashJobRequest(request),
       provider: input.provider ?? null,
       model: input.model ?? null,
-      state: "queued",
-      history: [{ from: null, to: "queued", at, reason: "submitted", attempt: 1 }],
+      state,
+      history: [{ from: null, to: state, at, reason: "submitted", attempt: 1 }],
       attempts: 1,
       external: null,
       takeId: null,
@@ -587,21 +801,31 @@ class JournalJobStore implements JobStore {
       createdAt: at,
       updatedAt: at,
     };
+    if (input.estimate) job.estimate = clone(input.estimate);
+    if (input.policy !== undefined) job.policy = clone(input.policy);
     const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
-    this.commit(at, [
-      { op: "put", job },
-      { op: "event", event },
-    ]);
+    const step = input.reserve
+      ? this.budgetStep(job, at, { reserve: input.reserve }, 2)
+      : { ops: [], reservation: undefined };
+    if (step.reservation !== undefined) job.reservation = step.reservation;
+    this.commit(at, [{ op: "put", job }, { op: "event", event }, ...step.ops]);
     return clone(job);
   }
 
-  transition(jobId: string, to: JobState, patch: JobPatch = {}, reason?: string): Job {
+  transition(
+    jobId: string,
+    to: JobState,
+    patch: JobPatch = {},
+    reason?: string,
+    budget?: TransitionBudget
+  ): Job {
     this.writable();
     const current = this.require(jobId);
     if (!canTransition(current.state, to, reason)) {
       throw new InvalidTransitionError(jobId, current.state, to, reason);
     }
     rejectBinary(patch, "patch");
+    if (budget && "reserve" in budget) this.checkFits(budget.reserve);
     const at = new Date().toISOString();
     const attempts = isRetryTransition(reason) ? current.attempts + 1 : current.attempts;
     const entry: JobHistoryEntry = { from: current.state, to, at, attempt: attempts };
@@ -618,10 +842,9 @@ class JournalJobStore implements JobStore {
     if (reason !== undefined) data.reason = reason;
     if (patch.error) data.error = clone(patch.error);
     const event = this.nextEvent(job, at, "transition", data);
-    this.commit(at, [
-      { op: "put", job },
-      { op: "event", event },
-    ]);
+    const step = budget ? this.budgetStep(job, at, budget, 2) : { ops: [], reservation: undefined };
+    if (step.reservation !== undefined) job.reservation = step.reservation;
+    this.commit(at, [{ op: "put", job }, { op: "event", event }, ...step.ops]);
     return clone(job);
   }
 
@@ -685,6 +908,17 @@ class JournalJobStore implements JobStore {
     const counts = Object.fromEntries(JOB_STATES.map((s) => [s, 0])) as Record<JobState, number>;
     for (const job of this.jobs.values()) counts[job.state] += 1;
     return counts;
+  }
+
+  budget(limit: string | null = null): BudgetSnapshot {
+    const reserved = this.openTotal();
+    const ceiling = limit === null ? null : parseUsd(limit);
+    return {
+      limit: ceiling === null ? null : formatUsd(ceiling),
+      reserved: formatUsd(reserved),
+      settled: formatUsd(this.settledSpend),
+      remaining: ceiling === null ? null : formatUsd(sub(sub(ceiling, this.settledSpend), reserved)),
+    };
   }
 
   close(): void {

@@ -78,12 +78,44 @@ describe("job state transition table", () => {
       expect(canTransition("unknown_external_state", "queued", reason)).toBe(
         reason === "acknowledged_retry"
       );
+      expect(canTransition("unknown_external_state", "waiting_approval", reason)).toBe(
+        reason === "acknowledged_retry"
+      );
+    }
+  });
+
+  it("leaves waiting_approval for queued only when approved, or ends it", () => {
+    for (const to of JOB_STATES) {
+      for (const reason of REASONS) {
+        const expected =
+          (to === "queued" && reason === "approved") || to === "cancelled" || to === "failed";
+        expect(canTransition("waiting_approval", to, reason), `${to} (${reason ?? "none"})`).toBe(
+          expected
+        );
+      }
+    }
+  });
+
+  it("lets a retry wait for approval only with the retry's own gating reason", () => {
+    for (const reason of REASONS) {
+      expect(canTransition("failed", "waiting_approval", reason)).toBe(reason === "retry");
+      expect(canTransition("cancelled", "waiting_approval", reason)).toBe(reason === "retry");
+    }
+    for (const from of JOB_STATES) {
+      if (["failed", "cancelled", "unknown_external_state"].includes(from)) continue;
+      for (const reason of REASONS) {
+        expect(canTransition(from, "waiting_approval", reason), `${from} (${reason ?? "none"})`).toBe(
+          false
+        );
+      }
     }
   });
 
   it("separates terminal and slot-holding states", () => {
     for (const state of TERMINAL_STATES) expect(ACTIVE_STATES).not.toContain(state);
     expect(ACTIVE_STATES).not.toContain("queued" satisfies JobState);
+    expect(ACTIVE_STATES).not.toContain("waiting_approval" satisfies JobState);
+    expect(TERMINAL_STATES).not.toContain("waiting_approval" satisfies JobState);
     expect(ACTIVE_STATES).not.toContain("unknown_external_state" satisfies JobState);
   });
 

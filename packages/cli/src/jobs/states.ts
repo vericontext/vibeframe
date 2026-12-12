@@ -5,6 +5,9 @@
  * applies a transition only through `canTransition`, so a move outside the
  * table never reaches the journal.
  *
+ * - `waiting_approval`: accepted, but over the policy's approval threshold.
+ *   Nothing is sent until someone approves it (it then moves to `queued`)
+ *   or rejects it. It holds no slot.
  * - `queued`: accepted, waiting for a slot.
  * - `running`: a synchronous operation executing inside the runtime.
  * - `submitting`: the submit intent is persisted and the provider request is in flight.
@@ -18,6 +21,7 @@
  */
 
 export const JOB_STATES = [
+  "waiting_approval",
   "queued",
   "running",
   "submitting",
@@ -59,8 +63,9 @@ export function isTerminalState(state: JobState): boolean {
  *   the user acknowledged that the provider may already have billed it.
  * - `reconcile`: the provider was asked about the unknown submit and gave a
  *   definite answer.
+ * - `approved`: someone approved a job that waited for approval.
  */
-export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile"] as const;
+export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile", "approved"] as const;
 export type GatedReason = (typeof GATED_REASONS)[number];
 
 export interface TransitionEdge {
@@ -71,6 +76,12 @@ export interface TransitionEdge {
 
 /** The only definition of which moves are legal. */
 export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> = {
+  waiting_approval: [
+    { to: "queued", reason: "approved" },
+    // Rejected, or withdrawn before anyone decided.
+    { to: "cancelled" },
+    { to: "failed" },
+  ],
   queued: [{ to: "running" }, { to: "submitting" }, { to: "cancelled" }, { to: "failed" }],
   running: [
     { to: "collecting" },
@@ -103,16 +114,22 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
   collecting: [{ to: "completed" }, { to: "failed" }],
   unknown_external_state: [
     { to: "queued", reason: "acknowledged_retry" },
+    // The retry is over the approval threshold: it waits before anything is sent.
+    { to: "waiting_approval", reason: "acknowledged_retry" },
     { to: "waiting_external", reason: "reconcile" },
     { to: "failed", reason: "reconcile" },
   ],
   completed: [],
   failed: [
     { to: "queued", reason: "retry" },
+    { to: "waiting_approval", reason: "retry" },
     // Re-collect a job whose download or verification failed, from the same external id.
     { to: "waiting_external", reason: "retry" },
   ],
-  cancelled: [{ to: "queued", reason: "retry" }],
+  cancelled: [
+    { to: "queued", reason: "retry" },
+    { to: "waiting_approval", reason: "retry" },
+  ],
 };
 
 export function canTransition(from: JobState, to: JobState, reason?: string): boolean {
