@@ -75,6 +75,8 @@ export const COMMAND_GROUPS: ReadonlyArray<{
       "run",
       "capability",
       "operation",
+      "job",
+      "runtime",
       "completion",
     ],
   },

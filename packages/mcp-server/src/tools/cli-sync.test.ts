@@ -57,6 +57,9 @@ const CLI_TREE: Record<string, string[]> = {
   // The execution contract: capability discovery and one execute path.
   capability: ["list"],
   operation: ["execute"],
+  // Durable jobs and the local runtime that runs them.
+  job: ["submit", "inspect", "list", "cancel", "retry", "events"],
+  runtime: ["start", "status"],
 };
 
 // Top-level CLI commands with no manifest equivalent — pure ergonomics
@@ -150,6 +153,14 @@ const CLI_TO_MANIFEST: Record<string, string | null> = {
   "take edit":      "take_edit",
   "capability list":   "capability_list",
   "operation execute": "operation_execute",
+  "job submit":        "job_submit",
+  "job inspect":       "job_inspect",
+  "job list":          "job_list",
+  "job cancel":        "job_cancel",
+  "job retry":         "job_retry",
+  "job events":        "job_events",
+  "runtime start":     null, // CLI-only: a long-lived foreground process the user starts
+  "runtime status":    "runtime_status",
 };
 
 describe("CLI ↔ manifest sync", () => {

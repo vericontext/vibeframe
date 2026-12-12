@@ -326,6 +326,8 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   "generate video-extend": { min: 0.50, max: 5.00, unit: "per video" },
   "take extend": { min: 0.50, max: 5.00, unit: "per video" },
   "take edit": { min: 0.50, max: 5.00, unit: "per video" },
+  // Submitting charges nothing; the job then runs one operation, at most a video generation.
+  "job submit": { min: 0, max: 5.00, unit: "per job" },
   "edit image": { min: 0.05, max: 0.50, unit: "per edit" },
   // Transcription + translation + one TTS call per line.
   "audio dub": { min: 0.05, max: 1.00, unit: "per file" },

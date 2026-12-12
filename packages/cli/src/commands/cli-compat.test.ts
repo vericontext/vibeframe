@@ -1,8 +1,9 @@
 /**
  * CLI compatibility: every command path `vibe schema --list` printed before
  * the execution contract was added (base bf7ec34) is still listed, and the
- * contract's discovery and execution commands are listed beside them with a
- * cost tier and a product surface. Spawns the built CLI hermetically, like
+ * contract's discovery and execution commands, and the durable job and
+ * runtime commands, are listed beside them with a cost tier and a product
+ * surface. Spawns the built CLI hermetically, like
  * envelope-snapshots.test.ts.
  */
 
@@ -104,6 +105,9 @@ const BASELINE_PATHS = [
 
 const CONTRACT_PATHS = ["capability.list", "operation.execute"];
 
+/** The durable job and local runtime commands. */
+const JOB_PATHS = ["job.submit", "job.inspect", "job.list", "job.cancel", "job.retry", "job.events", "runtime.start", "runtime.status"];
+
 interface SchemaListEntry {
   path: string;
   cost?: string;
@@ -141,5 +145,11 @@ describe("CLI compatibility with the pre-contract command surface", () => {
     }
     expect(byPath.get("capability.list")).toMatchObject({ cost: "free", surface: "agent" });
     expect(byPath.get("operation.execute")).toMatchObject({ cost: "high", surface: "agent" });
+  });
+
+  it("lists the job and runtime commands on the agent surface, job submit as high and the rest free", () => {
+    for (const path of JOB_PATHS) {
+      expect(byPath.get(path), path).toMatchObject({ cost: path === "job.submit" ? "high" : "free", surface: "agent" });
+    }
   });
 });

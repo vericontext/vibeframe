@@ -120,7 +120,7 @@ surface, and inspect `replacement` on legacy commands before using them.
 | Surface      | Count | Examples                                                                                                                                                                                                                |
 | ------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Public**   |    38 | `generate.image` · `generate.video` · `generate.narration` · `generate.sound-effect` · `generate.music` · `generate.thumbnail` · `edit.silence-cut` · `edit.caption` · `edit.noise-reduce` · `edit.jump-cut` · +28 more |
-| **Agent**    |    10 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `scene.lint` · `scene.repair` · `context`                                               |
+| **Agent**    |    18 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `job.submit` · `job.inspect` · `job.list` · +8 more                                     |
 | **Advanced** |    33 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +23 more   |
 | **Legacy**   |     0 | -                                                                                                                                                                                                                       |
 | **Internal** |     2 | `scene.install-skill` · `scene.compose-prompts`                                                                                                                                                                         |
@@ -133,9 +133,9 @@ listed in their command sections for compatibility.
 
 | Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
 | ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| **Free**      |    48 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +40 more                | local, no API call                              |
+| **Free**      |    55 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +47 more                | local, no API call                              |
 | **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
-| **High**      |    10 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `operation.execute` · `edit.image` · +2 more   | about $0.01-$2 per call                         |
+| **High**      |    11 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.submit` · `operation.execute` · +3 more   | about $0.01-$2 per call                         |
 | **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
@@ -1772,3 +1772,124 @@ Cost tier: `high`
 
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
 - `params` _(string)_ - Operation parameters as a JSON object
+
+### `job`
+
+#### `vibe job cancel`
+
+Cancel a job; with a provider that cannot cancel, the job keeps its state and records why
+
+Product surface: `agent`
+Note: Durable job cancellation through the runtime.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe job events`
+
+Print a job's event log in sequence order, optionally only events after a sequence number
+
+Product surface: `agent`
+Note: Durable job event log by sequence number; no runtime needed.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `after` _(string)_ - Only events with a sequence number greater than this
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe job inspect`
+
+Show one job: state, history, external id, artifacts, error, cost, and receipt
+
+Product surface: `agent`
+Note: Durable job state, artifacts, and receipt; no runtime needed.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe job list`
+
+List durable jobs, optionally only those in one state
+
+Product surface: `agent`
+Note: Durable job listing; no runtime needed.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `state` _(string)_ - Only jobs in this state, e.g. queued, waiting_external, completed
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe job retry`
+
+Run a failed job again; a job in unknown_external_state needs --acknowledge-unknown
+
+Product surface: `agent`
+Note: Durable job retry through the runtime.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `acknowledgeUnknown` _(boolean)_ - Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe job submit`
+
+Submit an operation as a durable job to the running runtime
+
+Product surface: `agent`
+Note: Durable job intake; the local runtime runs the job.
+
+Cost tier: `high`
+
+**Parameters:**
+
+- `operation` _(string)_ **required** - Operation id, e.g. image.generate or video.generate
+- `params` _(string)_ - Operation parameters as a JSON object
+- `idempotencyKey` _(string)_ - Same key and request returns the existing job; same key with a different request is refused
+- `wait` _(boolean)_ - Wait until the job is finished (or its outcome is unknown) and print its final state
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+### `runtime`
+
+#### `vibe runtime start`
+
+Start the runtime in the foreground until SIGINT or SIGTERM
+
+Product surface: `agent`
+Note: Foreground local runtime that runs durable jobs.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `concurrency` _(number)_ - How many jobs run at once (default 4)
+- `pollInterval` _(number)_ - How often queued jobs start and waiting jobs are polled, in ms (default 5000)
+
+#### `vibe runtime status`
+
+Show whether a runtime is running on the state directory, and its job counts
+
+Product surface: `agent`
+Note: Local runtime liveness and job counts.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
