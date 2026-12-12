@@ -120,7 +120,7 @@ surface, and inspect `replacement` on legacy commands before using them.
 | Surface      | Count | Examples                                                                                                                                                                                                                |
 | ------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Public**   |    38 | `generate.image` · `generate.video` · `generate.narration` · `generate.sound-effect` · `generate.music` · `generate.thumbnail` · `edit.silence-cut` · `edit.caption` · `edit.noise-reduce` · `edit.jump-cut` · +28 more |
-| **Agent**    |    18 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `job.submit` · `job.inspect` · `job.list` · +8 more                                     |
+| **Agent**    |    25 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `operation.validate` · `operation.estimate` · `job.submit` · +15 more                   |
 | **Advanced** |    33 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +23 more   |
 | **Legacy**   |     0 | -                                                                                                                                                                                                                       |
 | **Internal** |     2 | `scene.install-skill` · `scene.compose-prompts`                                                                                                                                                                         |
@@ -133,9 +133,9 @@ listed in their command sections for compatibility.
 
 | Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
 | ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| **Free**      |    54 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +46 more                | local, no API call                              |
+| **Free**      |    60 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +52 more                | local, no API call                              |
 | **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
-| **High**      |    12 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.retry` · `job.submit` · +4 more           | about $0.01-$2 per call                         |
+| **High**      |    13 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.approve` · `job.retry` · +5 more          | about $0.01-$2 per call                         |
 | **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
@@ -1759,6 +1759,20 @@ Cost tier: `free`
 
 ### `operation`
 
+#### `vibe operation estimate`
+
+Estimate what a request would cost from the model catalog, and what the execution policy would decide, without running it
+
+Product surface: `agent`
+Note: Catalog cost estimate and policy verdict without running anything.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `operation` _(string)_ **required** - Operation id, e.g. image.generate or video.generate
+- `params` _(string)_ - Operation parameters as a JSON object
+
 #### `vibe operation execute`
 
 Execute an operation with JSON parameters and print its receipt
@@ -1773,7 +1787,35 @@ Cost tier: `high`
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
 - `params` _(string)_ - Operation parameters as a JSON object
 
+#### `vibe operation validate`
+
+Check a request against the contract and the execution policy without running it; a refusal is the one execute would give
+
+Product surface: `agent`
+Note: Execution contract and policy check without running anything.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
+- `params` _(string)_ - Operation parameters as a JSON object
+
 ### `job`
+
+#### `vibe job approve`
+
+Approve a job waiting for approval; the runtime then runs it (a paid operation is billed)
+
+Product surface: `agent`
+Note: Approve a job waiting for approval through the runtime.
+
+Cost tier: `high`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 
 #### `vibe job cancel`
 
@@ -1832,6 +1874,21 @@ Cost tier: `free`
 - `state` _(string)_ - Only jobs in this state, e.g. queued, waiting_external, completed
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 
+#### `vibe job reject`
+
+Reject a job waiting for approval; it ends cancelled, nothing is sent, and its reservation is released
+
+Product surface: `agent`
+Note: Reject a job waiting for approval through the runtime.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `id` _(string)_ **required** - Job id
+- `reason` _(string)_ - Why the job is rejected; recorded in the job's error
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
 #### `vibe job retry`
 
 Run a failed or cancelled job again (a paid job submitted again is billed again); a job in unknown_external_state needs --acknowledge-unknown
@@ -1887,6 +1944,59 @@ Show whether a runtime is running on the state directory, and its job counts
 
 Product surface: `agent`
 Note: Local runtime liveness and job counts.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+### `policy`
+
+#### `vibe policy set`
+
+Replace the execution policy of the runtime state directory (from rule flags and/or a JSON file)
+
+Product surface: `agent`
+Note: Replace the execution policy; CLI only, no MCP tool writes it.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `file` _(string)_ - A JSON file holding the policy document; rule flags are laid over it
+- `allowOperations` _(string)_ - Comma-separated operations that may run, e.g. media.resize,image.generate
+- `allowProviders` _(string)_ - Comma-separated providers that may run, e.g. mock,openai
+- `allowModels` _(string)_ - Comma-separated catalog model ids that may run
+- `localOnly` _(boolean)_ - Only local operations and the mock provider may run
+- `maxAttempts` _(number)_ - The most attempts one job may make, the first included
+- `maxDuration` _(number)_ - The longest one job may run, in seconds
+- `unknownCost` _(string)_ _(allow \| approve \| deny)_ - Unpriced work: allow, approve, or deny (default deny under --max-spend, else allow)
+- `approvalThreshold` _(number)_ - Requests estimated above this amount wait for approval, e.g. 1.00
+- `maxSpend` _(number)_ - The shared spend limit of the state directory, e.g. 10.00
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe policy show`
+
+Show the execution policy of the runtime state directory
+
+Product surface: `agent`
+Note: The execution policy of the runtime state directory.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+### `budget`
+
+#### `vibe budget show`
+
+Show the shared budget: limit, reserved, settled, and remaining as decimal USD
+
+Product surface: `agent`
+Note: The shared budget: limit, reserved, settled, remaining.
 
 Cost tier: `free`
 

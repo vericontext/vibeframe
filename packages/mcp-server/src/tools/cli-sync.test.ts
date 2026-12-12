@@ -56,10 +56,13 @@ const CLI_TREE: Record<string, string[]> = {
   take: ["list", "show", "log", "promote", "prune", "extend", "edit"],
   // The execution contract: capability discovery and one execute path.
   capability: ["list"],
-  operation: ["execute"],
+  operation: ["execute", "validate", "estimate"],
   // Durable jobs and the local runtime that runs them.
-  job: ["submit", "inspect", "list", "cancel", "retry", "events"],
+  job: ["submit", "inspect", "list", "cancel", "retry", "approve", "reject", "events"],
   runtime: ["start", "status"],
+  // The execution policy and the shared budget of a runtime state directory.
+  policy: ["show", "set"],
+  budget: ["show"],
 };
 
 // Top-level CLI commands with no manifest equivalent — pure ergonomics
@@ -153,14 +156,21 @@ const CLI_TO_MANIFEST: Record<string, string | null> = {
   "take edit":      "take_edit",
   "capability list":   "capability_list",
   "operation execute": "operation_execute",
+  "operation validate": "operation_validate",
+  "operation estimate": "operation_estimate",
   "job submit":        "job_submit",
   "job inspect":       "job_inspect",
   "job list":          "job_list",
   "job cancel":        "job_cancel",
   "job retry":         "job_retry",
+  "job approve":       "job_approve",
+  "job reject":        "job_reject",
   "job events":        "job_events",
   "runtime start":     null, // CLI-only: a long-lived foreground process the user starts
   "runtime status":    "runtime_status",
+  "policy show":       "policy_show",
+  "policy set":        null, // CLI-only: no MCP tool may set or loosen the policy
+  "budget show":       "budget_show",
 };
 
 describe("CLI ↔ manifest sync", () => {

@@ -1,14 +1,16 @@
 /**
- * `vibe capability list` and `vibe operation execute` from the built CLI,
- * with no provider keys, no .env, and an empty config home: discovery lists
- * the five operations, the mock image provider writes a file and prints a
- * completed receipt, and a refused request (unknown operation, unknown
- * parameter, an async operation) exits non-zero with the JSON error envelope
- * on stderr and writes nothing.
+ * `vibe capability list` and `vibe operation execute|validate|estimate` from
+ * the built CLI, with no provider keys, no .env, and an empty config home:
+ * discovery lists the five operations, the mock image provider writes a
+ * file and prints a completed receipt, and a refused request (unknown
+ * operation, unknown parameter, an async operation) exits non-zero with the
+ * JSON error envelope on stderr and writes nothing. validate and estimate
+ * print structured results, refuse what execute refuses (policy refusals
+ * included), and leave no file, no job, and no runtime state behind.
  */
 
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,12 +40,12 @@ afterAll(() => {
   rmSync(cwd, { recursive: true, force: true });
 });
 
-function run(args: string[]): Promise<Run> {
+function run(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<Run> {
   return new Promise((resolveRun) => {
     const child = execFile(
       process.execPath,
       [CLI, ...args, "--json"],
-      { cwd, env, encoding: "utf-8", timeout: 60_000 },
+      { cwd, env: { ...env, ...extraEnv }, encoding: "utf-8", timeout: 60_000 },
       (_error, stdout, stderr) => resolveRun({ code: child.exitCode, stdout, stderr }),
     );
     child.stdin?.end();
@@ -133,5 +135,102 @@ describe("vibe operation execute", () => {
     const result = await run(["operation", "execute", "media.inspect", "--params", "{not json"]);
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stderr)).toMatchObject({ success: false, code: "USAGE_ERROR" });
+  });
+});
+
+describe("vibe operation validate and estimate", () => {
+  /** Nothing in the working directory changed and no runtime state directory was created. */
+  function expectNothingWritten(before: string[]): void {
+    expect(files()).toEqual(before);
+    expect(existsSync(join(cwd, ".config", "runtime"))).toBe(false);
+  }
+
+  it("estimates a local operation at exactly zero without touching its input or output", async () => {
+    const before = files();
+    const params = { input: "missing.png", width: 32, height: 16, output: "never.png" };
+    const result = await run(["operation", "estimate", "media.resize", "--params", JSON.stringify(params)]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout) as { command: string; costUsd: number; data: Record<string, unknown> };
+    expect(envelope.command).toBe("operation estimate");
+    expect(envelope.costUsd).toBe(0);
+    expect(envelope.data).toMatchObject({
+      operation: "media.resize",
+      provider: null,
+      location: "local",
+      executionMode: "sync",
+      estimate: { status: "estimated", usd: "0.00" },
+      decision: { outcome: "allowed", rules: [] },
+      refusal: null,
+    });
+    expectNothingWritten(before);
+  });
+
+  it("estimates a priced paid request from the catalog as a decimal string, with no key", async () => {
+    const before = files();
+    const params = { provider: "openai", prompt: "a title card", output: "card.png" };
+    const result = await run(["operation", "estimate", "image.generate", "--params", JSON.stringify(params)]);
+    expect(result.code).toBe(0);
+    const { data } = JSON.parse(result.stdout) as { data: { provider: string; location: string; estimate: { status: string; usd: string; basis: string } } };
+    expect(data).toMatchObject({ provider: "openai", location: "remote", estimate: { status: "estimated", basis: "catalog" } });
+    expect(data.estimate.usd).toMatch(/^\d+\.\d{2,6}$/);
+    expect(Number(data.estimate.usd)).toBeGreaterThan(0);
+    expectNothingWritten(before);
+  });
+
+  it("validates a mock image request without drawing it", async () => {
+    const before = files();
+    const params = { provider: "mock", prompt: "validate only", width: 48, height: 24, output: "validated.png" };
+    const result = await run(["operation", "validate", "image.generate", "--params", JSON.stringify(params)]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout) as { command: string; costUsd: number; data: Record<string, unknown> };
+    expect(envelope.command).toBe("operation validate");
+    expect(envelope.costUsd).toBe(0);
+    expect(envelope.data).toMatchObject({
+      valid: true,
+      operation: "image.generate",
+      provider: "mock",
+      location: "local",
+      decision: { outcome: "allowed" },
+      estimate: { status: "estimated", usd: "0.00" },
+    });
+    expect(existsSync(join(cwd, "validated.png"))).toBe(false);
+    expectNothingWritten(before);
+  });
+
+  it("refuses a parameter the operation does not define, as execute does", async () => {
+    const params = { input: "missing.png", width: 10, height: 10, output: "never.png", bogusParam: 1 };
+    const validated = await run(["operation", "validate", "media.resize", "--params", JSON.stringify(params)]);
+    const executed = await run(["operation", "execute", "media.resize", "--params", JSON.stringify(params)]);
+    expect(validated.code).toBe(executed.code);
+    expect(validated.stdout).toBe("");
+    const error = JSON.parse(validated.stderr) as { code: string; message: string };
+    expect(error).toMatchObject({ code: "USAGE_ERROR" });
+    expect(error.message).toBe((JSON.parse(executed.stderr) as { message: string }).message);
+  });
+
+  it("returns the policy refusal execute returns, and estimate reports it without enforcing it", async () => {
+    const stateDir = join(cwd, ".config", "policy-state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(join(stateDir, "policy.json"), JSON.stringify({ allowedOperations: ["media.inspect"] }), { mode: 0o600 });
+    const before = files();
+    const params = JSON.stringify({ provider: "mock", prompt: "x", width: 8, height: 8, output: "denied.png" });
+    const policyEnv = { VIBEFRAME_RUNTIME_DIR: stateDir };
+
+    const validated = await run(["operation", "validate", "image.generate", "--params", params], policyEnv);
+    const executed = await run(["operation", "execute", "image.generate", "--params", params], policyEnv);
+    for (const result of [validated, executed]) {
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr)).toMatchObject({ code: "POLICY_DENIED", data: { rule: "allowed_operations" } });
+    }
+
+    const estimated = await run(["operation", "estimate", "image.generate", "--params", params], policyEnv);
+    expect(estimated.code).toBe(0);
+    expect(JSON.parse(estimated.stdout)).toMatchObject({
+      data: { estimate: { status: "estimated", usd: "0.00" }, decision: null, refusal: { code: "POLICY_DENIED", data: { rule: "allowed_operations" } } },
+    });
+    expect(existsSync(join(cwd, "denied.png"))).toBe(false);
+    expect(files()).toEqual(before);
+    expect(readdirSync(stateDir)).toEqual(["policy.json"]);
   });
 });

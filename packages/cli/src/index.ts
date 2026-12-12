@@ -44,6 +44,8 @@ import { capabilityCommand } from "./commands/capability.js";
 import { operationCommand } from "./commands/operation.js";
 import { jobCommand } from "./commands/job.js";
 import { runtimeCommand } from "./commands/runtime.js";
+import { policyCommand } from "./commands/policy.js";
+import { budgetCommand } from "./commands/budget.js";
 import { ApiKeyError } from "./utils/api-key.js";
 import { isFirstRun, showFirstRunBanner, markBannerShown } from "./utils/first-run.js";
 import { exitWithError, failureFromError, isJsonMode, isQuietMode, usageError } from "./commands/output.js";
@@ -322,6 +324,8 @@ program.addCommand(capabilityCommand);
 program.addCommand(operationCommand);
 program.addCommand(jobCommand);
 program.addCommand(runtimeCommand);
+program.addCommand(policyCommand);
+program.addCommand(budgetCommand);
 
 // Workflow commands
 //

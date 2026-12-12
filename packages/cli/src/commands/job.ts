@@ -3,10 +3,10 @@
  *
  * `submit` hands an execution request to the running runtime (`vibe runtime
  * start`), which runs it whether or not this process is still there.
- * `cancel` and `retry` also go to the runtime, the only writer. `inspect`,
- * `list`, and `events` read the job store directly, so they answer with or
- * without a runtime and say so when a job is not finished and nothing will
- * advance it.
+ * `cancel`, `retry`, `approve`, and `reject` also go to the runtime, the
+ * only writer. `inspect`, `list`, and `events` read the job store directly,
+ * so they answer with or without a runtime and say so when a job is not
+ * finished and nothing will advance it.
  */
 
 import { Command } from "commander";
@@ -17,10 +17,12 @@ import { parseParams } from "./_shared/parse-params.js";
 import { exitWithError, failureFromError, isJsonMode, outputSuccess, type ExecutorFailure } from "./output.js";
 import type { Job, JobEvent } from "../jobs/store.js";
 import {
+  executeJobApprove,
   executeJobCancel,
   executeJobEvents,
   executeJobInspect,
   executeJobList,
+  executeJobReject,
   executeJobRetry,
   executeJobSubmit,
 } from "../runtime/executors.js";
@@ -43,7 +45,20 @@ function colorState(state: string): string {
   if (state === "completed") return chalk.green(state);
   if (state === "failed" || state === "unknown_external_state") return chalk.red(state);
   if (state === "cancelled") return chalk.yellow(state);
+  if (state === "waiting_approval") return chalk.magenta(state);
   return chalk.cyan(state);
+}
+
+/** The job's estimate, budget reservation, and policy decision on one line; empty for a job written before budgets. */
+function accountingLine(job: Job): string {
+  const parts: string[] = [];
+  if (job.estimate) parts.push(job.estimate.status === "estimated" ? `estimate $${job.estimate.usd ?? "?"}` : "estimate unknown");
+  if (job.reservation) parts.push(`reservation $${job.reservation.usd} ${job.reservation.state}`);
+  if (job.policy) {
+    const approved = job.policy.approvedBy ? ` by ${job.policy.approvedBy.via} at ${job.policy.approvedBy.at}` : "";
+    parts.push(`policy ${job.policy.outcome}${approved}`);
+  }
+  return parts.join(", ");
 }
 
 /** One job: state, attempts, external id, artifacts, error, cost, and receipt summary. */
@@ -57,6 +72,16 @@ function printJob(job: Job): void {
   if (job.error) console.log(chalk.red(`  error ${job.error.code}: ${job.error.message}`));
   if (job.cancelError) console.log(chalk.yellow(`  cancel error ${job.cancelError.code}: ${job.cancelError.message}`));
   if (job.cost) console.log(`  cost $${job.cost.usd} (${job.cost.basis})${job.takeId ? `  take ${job.takeId}` : ""}`);
+  if (job.estimate) console.log(`  estimate ${job.estimate.status === "estimated" ? `$${job.estimate.usd ?? "?"}` : "unknown"} (${job.estimate.basis})`);
+  if (job.reservation) console.log(`  reservation $${job.reservation.usd} ${job.reservation.state}`);
+  if (job.policy) {
+    const rules = job.policy.rules.length > 0 ? ` (rules: ${job.policy.rules.join(", ")})` : "";
+    const approved = job.policy.approvedBy ? `, approved by ${job.policy.approvedBy.via} at ${job.policy.approvedBy.at}` : "";
+    console.log(`  policy ${job.policy.outcome}${rules}${approved}`);
+  }
+  if (job.state === "waiting_approval") {
+    console.log(chalk.magenta(`  Waiting for approval: vibe job approve ${job.id}, or vibe job reject ${job.id} --reason '<why>'`));
+  }
   if (job.receipt) {
     const receipt = job.receipt;
     console.log(`  receipt ${receipt.executionId} ${receipt.status}, validation ${receipt.validation.technical.status}, ${receipt.timing.durationMs} ms`);
@@ -75,7 +100,10 @@ in vibe operation execute) on the local runtime, which keeps it going after
 the submitting process exits and resumes or reconciles it after a restart.
 Start the runtime first: vibe runtime start. Reads (inspect, list, events)
 work without it. Submitting charges nothing; a paid operation records its
-cost on the job and its take when it runs.
+cost on the job and its take when it runs. Under an execution policy
+(vibe policy show) a job reserves its estimate against the shared budget,
+and a job over the approval threshold waits in waiting_approval until it
+is approved or rejected.
 
 Examples:
   $ vibe job submit image.generate --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
@@ -84,6 +112,9 @@ Examples:
   $ vibe job events job_abc123 --after 4 --json
   $ vibe job cancel job_abc123
   $ vibe job retry job_abc123 --acknowledge-unknown
+  $ vibe job list --state waiting_approval
+  $ vibe job approve job_abc123
+  $ vibe job reject job_abc123 --reason "too expensive for a draft"
 `);
 
 jobCommand
@@ -165,7 +196,9 @@ jobCommand
     if (result.jobs.length === 0) console.log(chalk.dim(`No jobs${options.state ? ` in state ${options.state}` : ""} in ${result.stateDir}.`));
     for (const job of result.jobs) {
       const external = job.external ? `  ${job.external.provider} ${job.external.id}` : "";
+      const accounting = accountingLine(job);
       console.log(`${job.id}  ${job.operation}  ${colorState(job.state)}  attempt ${job.attempts}${external}  ${chalk.dim(job.createdAt)}`);
+      if (accounting) console.log(chalk.dim(`  ${accounting}`));
     }
     printNote(result.note);
   });
@@ -209,6 +242,47 @@ jobCommand
   });
 
 jobCommand
+  .command("approve")
+  .description("Approve a job waiting for approval; the runtime then runs it (a paid operation is billed)")
+  .argument("<id>", "Job id")
+  .option("--state-dir <dir>", STATE_DIR_HELP)
+  .action(async (id: string, options: { stateDir?: string }) => {
+    const startedAt = Date.now();
+    const result = await run("job approve", () =>
+      executeJobApprove({ id, via: "cli", ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}) }),
+    );
+    if (isJsonMode()) {
+      // Approving only queues the job; the runtime records what it costs when it runs.
+      outputSuccess({ command: "job approve", startedAt, costUsd: 0, data: { job: result.job, stateDir: result.stateDir } });
+      return;
+    }
+    printJob(result.job);
+  });
+
+jobCommand
+  .command("reject")
+  .description("Reject a job waiting for approval; it ends cancelled, nothing is sent, and its reservation is released")
+  .argument("<id>", "Job id")
+  .option("--reason <text>", "Why the job is rejected; recorded in the job's error")
+  .option("--state-dir <dir>", STATE_DIR_HELP)
+  .action(async (id: string, options: { reason?: string; stateDir?: string }) => {
+    const startedAt = Date.now();
+    const result = await run("job reject", () =>
+      executeJobReject({
+        id,
+        via: "cli",
+        ...(options.reason !== undefined ? { reason: options.reason } : {}),
+        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+      }),
+    );
+    if (isJsonMode()) {
+      outputSuccess({ command: "job reject", startedAt, costUsd: 0, data: { job: result.job, stateDir: result.stateDir } });
+      return;
+    }
+    printJob(result.job);
+  });
+
+jobCommand
   .command("events")
   .description("Print a job's event log in sequence order, optionally only events after a sequence number")
   .argument("<id>", "Job id")
@@ -238,4 +312,4 @@ function formatEvent(event: JobEvent): string {
   return `${String(event.seq).padStart(5)}  ${chalk.dim(event.at)}  ${event.type}${state}`;
 }
 
-applyTiers(jobCommand, { submit: "high", inspect: "free", list: "free", cancel: "free", retry: "high", events: "free" });
+applyTiers(jobCommand, { submit: "high", inspect: "free", list: "free", cancel: "free", retry: "high", approve: "high", reject: "free", events: "free" });
