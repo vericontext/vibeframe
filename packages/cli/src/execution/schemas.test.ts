@@ -96,6 +96,35 @@ describe("the committed schemas", () => {
     expect(validateReceipt(withoutId)).toBe(false);
   });
 
+  it("validate the accounting of a receipt and reject float or invented amounts", async () => {
+    const mock = await receipt("image.generate", { provider: "mock", prompt: "accounting", width: 8, height: 8, output: "a.png" });
+    expect(mock.accounting).toEqual({ policy: { outcome: "allowed", rules: [] }, reservation: null, cost: { status: "confirmed", usd: "0.00", basis: "none" } });
+    expectValid(validateReceipt, mock);
+
+    const accounting = mock.accounting;
+    if (!accounting) throw new Error("expected accounting on the receipt");
+    // A job's receipt carries its reservation and the approval that released it.
+    expectValid(validateReceipt, {
+      ...mock,
+      accounting: {
+        policy: { outcome: "approval_required", rules: ["approval_threshold"], approvedBy: { via: "cli", at: "2026-12-12T00:00:00.000Z" } },
+        reservation: { usd: "0.25", state: "committed" },
+        cost: { status: "committed", usd: "0.25", basis: "estimate" },
+      },
+    });
+    expectValid(validateReceipt, { ...mock, accounting: { ...accounting, cost: { status: "unknown", basis: "upper-bound" } } });
+
+    // Unknown carries no amount; every other status carries one, as a decimal string.
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, cost: { status: "unknown", usd: "0.07", basis: "upper-bound" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, cost: { status: "confirmed", basis: "none" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, cost: { status: "confirmed", usd: 0, basis: "none" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, reservation: { usd: "1e-3", state: "reserved" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, reservation: { usd: "-1.00", state: "reserved" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, reservation: { usd: "0.10", state: "spent" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, cost: { ...accounting.cost, status: "billed" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, accounting: { ...accounting, policy: { outcome: "denied", rules: [] } } })).toBe(false);
+  });
+
   it("validate a real-adapter receipt over the fake network", async () => {
     process.env.OPENAI_API_KEY = "test-openai";
     delete process.env.VIBE_TAKES;

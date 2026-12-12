@@ -32,6 +32,24 @@ function openAISizeFactor(size: string | undefined): number {
   return match ? (Number(match[1]) * Number(match[2])) / (1024 * 1024) : 1;
 }
 
+/**
+ * The catalog price of `count` images, or undefined when the catalog has no
+ * price for the provider and model. No tier fallback: a caller that needs a
+ * figure regardless decides what to do with undefined.
+ */
+export function catalogImageCostUsd(
+  provider: string,
+  model: string | undefined,
+  count: number,
+  resolution?: string,
+  size?: string
+): number | undefined {
+  const images = Math.max(1, count);
+  const listPrice = catalogPrice(provider, model, resolution);
+  const perImage = listPrice !== undefined && provider === "openai" ? listPrice * openAISizeFactor(size) : listPrice;
+  return perImage === undefined ? undefined : Number((perImage * images).toFixed(3));
+}
+
 export function estimateImageCostUsd(
   provider: string,
   model: string | undefined,
@@ -40,9 +58,8 @@ export function estimateImageCostUsd(
   size?: string
 ): { costUsd: number; warnings: string[]; basis: "estimate" | "upper-bound" } {
   const images = Math.max(1, count);
-  const listPrice = catalogPrice(provider, model, resolution);
-  const perImage = listPrice !== undefined && provider === "openai" ? listPrice * openAISizeFactor(size) : listPrice;
-  if (perImage === undefined) {
+  const costUsd = catalogImageCostUsd(provider, model, count, resolution, size);
+  if (costUsd === undefined) {
     return {
       costUsd: lookupCostEstimateUpperBound("generate image") ?? 5,
       basis: "upper-bound",
@@ -52,7 +69,7 @@ export function estimateImageCostUsd(
     };
   }
   return {
-    costUsd: Number((perImage * images).toFixed(3)),
+    costUsd,
     basis: "estimate",
     warnings: [
       `costUsd is an upper-bound estimate from ${provider} list prices for ${images} image(s) - not metered billing.`,

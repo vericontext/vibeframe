@@ -21,6 +21,12 @@
  * the take; the receipt links that take and copies its cost, so the cost is
  * recorded once. The mock provider and local operations record no take.
  *
+ * The execution policy (`<stateDir>/policy.json`) is enforced here and
+ * only here: once the provider and model are resolved, and before any key
+ * is resolved or any path is checked, the request's catalog estimate goes
+ * to evaluatePolicy, so every surface (CLI, MCP, a direct call, a job) gets
+ * the same refusal before any provider request.
+ *
  * The checks are prepareOperation; executeOperation runs what it returns.
  * An async operation (video.generate) passes the same checks but runs only
  * as a durable job, which builds its receipt with buildReceipt.
@@ -37,8 +43,12 @@ import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
-import { failureFromError, generalError, notFoundError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
+import { failureFromError, generalError, notFoundError, policyError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
 import { InputError, validateOutputPath } from "../commands/validate.js";
+import { resolveStateDir } from "../jobs/paths.js";
+import type { CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
+import { formatUsd, fromEstimatorUsd } from "../policy/money.js";
+import { evaluatePolicy, isLocalRequest, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { globalTakeStore, readTake, takeStoreFor } from "../takes/take.js";
 import { resolveWorkspaceApiKey } from "../utils/api-key.js";
 import { hasControlChars } from "../utils/input-validation.js";
@@ -51,17 +61,21 @@ import {
   type Artifact,
   type CapabilityDescriptor,
   type ExecutionContext,
+  type ExecutionMode,
   type ExecutionRequest,
   type ExecutionResult,
+  type Location,
   type OperationId,
   type ParametersSchema,
   type Receipt,
+  type ReceiptAccounting,
   type ReceiptCost,
   type ValidationCheck,
 } from "./contract.js";
 import { probeMedia, resizeMedia, thumbnailMedia } from "./local-media.js";
 import { renderMockPng } from "./mock-image.js";
-import { prepareVideoGenerate, type VideoGeneratePlan } from "./video-generate.js";
+import { estimateFor } from "./estimate.js";
+import { planVideoGenerate, resolveVideoTarget, type VideoGeneratePlan, type VideoTarget } from "./video-generate.js";
 
 type Params = Record<string, unknown>;
 
@@ -81,16 +95,48 @@ export interface Outcome {
 /** A checked request ready to run, a plan for an async operation's job, or the reason it was refused. */
 type Prepared = { failure: StructuredError } | { run: () => Promise<Outcome> } | { plan: VideoGeneratePlan };
 
+/** An image.generate target: the mock provider has no model, a real one a catalog model. */
+type ImageTarget =
+  | { kind: "image"; provider: string; model: null; location: Location; mock: true }
+  | { kind: "image"; provider: string; model: string; location: Location; mock: false };
+
 /**
- * A request checked against its capability descriptor, or the reason it
- * was refused (nothing ran, nothing was written). A sync operation comes
- * back ready to run; an async one comes back as the plan its durable job
- * submits.
+ * What a request runs on, resolved from its descriptor before any key is
+ * resolved or any file is touched: the policy decides on this.
+ */
+type OperationTarget =
+  | {
+      kind: "local";
+      provider: null;
+      model: null;
+      location: Location;
+      mock: false;
+      prepare: (descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext) => Promise<Prepared>;
+    }
+  | ImageTarget
+  | { kind: "video"; provider: string; model: string; location: Location; mock: false; video: VideoTarget };
+
+/** The policy side of a prepared request: what it is expected to cost, and what the policy decided. */
+interface Assessment {
+  provider: string | null;
+  model: string | null;
+  location: Location;
+  estimate: CostEstimate;
+  decision: PolicyDecision;
+  /** The policy in force; null when none is configured (or it could not be read and the request is local). */
+  policy: ExecutionPolicy | null;
+}
+
+/**
+ * A request checked against its capability descriptor and the policy, or
+ * the reason it was refused (nothing ran, nothing was written). A sync
+ * operation comes back ready to run; an async one comes back as the plan
+ * its durable job submits.
  */
 export type PreparedOperation =
   | { ok: false; failure: StructuredError }
-  | { ok: true; mode: "sync"; descriptor: CapabilityDescriptor; params: Params; run: () => Promise<Outcome> }
-  | { ok: true; mode: "async"; descriptor: CapabilityDescriptor; params: Params; plan: VideoGeneratePlan };
+  | ({ ok: true; mode: "sync"; descriptor: CapabilityDescriptor; params: Params; run: () => Promise<Outcome> } & Assessment)
+  | ({ ok: true; mode: "async"; descriptor: CapabilityDescriptor; params: Params; plan: VideoGeneratePlan } & Assessment);
 
 /** Nothing was billed: local work and the mock provider. The zero is exact, so it is verified. */
 const NO_COST: ReceiptCost = { usd: 0, currency: "USD", basis: "none", verified: true };
@@ -99,7 +145,7 @@ export function newExecutionId(now: Date = new Date()): string {
   return `exec_${now.getTime().toString(36)}_${randomBytes(4).toString("hex")}`;
 }
 
-function refuse(failure: StructuredError): Prepared {
+function refuse(failure: StructuredError): { failure: StructuredError } {
   return { failure };
 }
 
@@ -171,7 +217,12 @@ function acceptsMime(accepted: readonly string[], mime: string): boolean {
 
 // ── image.generate ─────────────────────────────────────────────────────────
 
-function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Prepared {
+/**
+ * The provider and model of an image.generate request, checked against the
+ * descriptor and the catalog: a listed provider, parameters it takes, and
+ * (for a real provider) a catalog model that is not retired. No key, no file.
+ */
+function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
   const provider = (params.provider as string | undefined) ?? resolveProvider("image")?.name ?? "gemini";
   const entry = descriptor.providers.find((p) => p.id === provider);
   if (!entry) {
@@ -182,6 +233,20 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
       return refuse(usageError(`Parameter "${name}" is not supported by provider "${provider}" for image.generate. Supported: ${entry.parameters.join(", ")}.`));
     }
   }
+  if (entry.mock) return { target: { kind: "image", provider, model: null, location: entry.location, mock: true } };
+
+  const asked = params.model as string | undefined;
+  const spec = findModel(provider, "image", asked);
+  if (!spec) {
+    return refuse(usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`));
+  }
+  const lifecycle = modelLifecycle(spec);
+  if (lifecycle.state === "retired") return refuse(usageError(lifecycle.message));
+  return { target: { kind: "image", provider, model: spec.id, location: entry.location, mock: false } };
+}
+
+function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared {
+  const provider = target.provider;
   const resolved = resolveFileParam("output", params.output as string, ctx, "output");
   if ("failure" in resolved) return refuse(resolved.failure);
   const output = resolved.path;
@@ -193,7 +258,7 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
   if (exists) return refuse(exists);
   const prompt = params.prompt as string;
 
-  if (entry.mock) {
+  if (target.mock) {
     if (outputMime !== "image/png") return refuse(usageError(`The ${MOCK_PROVIDER} provider writes PNG; give an output ending in .png.`));
     const width = params.width as number | undefined;
     const height = params.height as number | undefined;
@@ -209,13 +274,7 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
   }
 
   const asked = params.model as string | undefined;
-  const spec = findModel(provider, "image", asked);
-  if (!spec) {
-    return refuse(usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`));
-  }
-  const lifecycle = modelLifecycle(spec);
-  if (lifecycle.state === "retired") return refuse(usageError(lifecycle.message));
-
+  const catalogModel = target.model;
   const size = params.size as string | undefined;
   const sized = size?.match(/^(\d+)x(\d+)$/);
   return {
@@ -235,7 +294,7 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
         resolution: params.resolution as string | undefined,
         take: { via: ctx.via, command: ctx.via === "mcp" ? "operation_execute" : "operation execute", cwd: ctx.cwd },
       });
-      const model = result.model ?? spec.id;
+      const model = result.model ?? catalogModel;
       const cost = await imageCost(result, provider, model, ctx.cwd, params);
       return {
         provider,
@@ -394,22 +453,46 @@ async function prepareInspect(descriptor: CapabilityDescriptor, params: Params, 
   };
 }
 
-const HANDLERS: Record<OperationId, (descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext) => Prepared | Promise<Prepared>> = {
-  "image.generate": prepareImageGenerate,
-  "media.resize": prepareResize,
-  "media.thumbnail": prepareThumbnail,
-  "media.inspect": prepareInspect,
-  // Called through a closure: video-generate.ts imports this module's path
-  // checks, so its export may not be bound yet while this module loads.
-  "video.generate": (descriptor, params, ctx) => prepareVideoGenerate(descriptor, params, ctx),
-};
+/** Resolve what a request runs on (provider, model, location) without a key or a file. */
+function resolveTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
+  switch (descriptor.operation) {
+    case "image.generate":
+      return resolveImageTarget(descriptor, params);
+    case "video.generate": {
+      const resolved = resolveVideoTarget(descriptor, params);
+      if ("failure" in resolved) return resolved;
+      const location = descriptor.providers.find((p) => p.id === resolved.target.provider)?.location ?? descriptor.location;
+      return {
+        target: { kind: "video", provider: resolved.target.provider, model: resolved.target.model, location, mock: false, video: resolved.target },
+      };
+    }
+    case "media.resize":
+      return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareResize } };
+    case "media.thumbnail":
+      return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareThumbnail } };
+    case "media.inspect":
+      return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareInspect } };
+  }
+}
+
+/** The operation's own checks (paths, inputs, FFmpeg, key) on a resolved target, then what runs. */
+function prepareTarget(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext, target: OperationTarget): Prepared | Promise<Prepared> {
+  switch (target.kind) {
+    case "image":
+      return prepareImageGenerate(target, params, ctx);
+    case "video":
+      return planVideoGenerate(target.video, params, ctx);
+    case "local":
+      return target.prepare(descriptor, params, ctx);
+  }
+}
 
 // ── receipt ────────────────────────────────────────────────────────────────
 
 /**
  * The receipt of a run: its outputs are hashed and technically validated
  * here, and any failed check fails the receipt. A durable job passes its
- * id, which the receipt records.
+ * id, and a run under the policy its accounting; the receipt records both.
  */
 export async function buildReceipt(
   descriptor: CapabilityDescriptor,
@@ -417,7 +500,7 @@ export async function buildReceipt(
   outcome: Outcome,
   startedAt: Date,
   executionId: string,
-  options: { jobId?: string } = {},
+  options: { jobId?: string; accounting?: ReceiptAccounting } = {},
 ): Promise<Receipt> {
   const outputs: Artifact[] = [];
   const checks: ValidationCheck[] = [];
@@ -457,6 +540,7 @@ export async function buildReceipt(
     ...(outcome.result ? { result: outcome.result } : {}),
     ...(outcome.takeId ? { takeId: outcome.takeId } : {}),
     ...(options.jobId ? { jobId: options.jobId } : {}),
+    ...(options.accounting ? { accounting: options.accounting } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -480,30 +564,111 @@ export function receiptFailure(receipt: Receipt): StructuredError {
   return { ...base, data: { receipt } };
 }
 
-/**
- * Check one request against the contract without running it: the contract
- * version, the operation, the params against the descriptor's schema, and
- * the operation's own checks (provider, model, paths, inputs, FFmpeg, key).
- * `{ ok: false }` is the refusal `executeOperation` would return for the
- * same request; nothing ran and nothing was written.
- */
-export async function prepareOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<PreparedOperation> {
+// ── policy ─────────────────────────────────────────────────────────────────
+
+/** The checks every entry point shares before the policy: the contract version, the operation, and the params against its schema. */
+function checkRequest(request: ExecutionRequest): { failure: StructuredError } | { descriptor: CapabilityDescriptor; params: Params } {
   if (request.schemaVersion !== undefined && request.schemaVersion !== CONTRACT_VERSION) {
-    return { ok: false, failure: usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`) };
+    return refuse(usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`));
   }
   const descriptor = getCapability(request.operation);
-  if (!descriptor) return { ok: false, failure: unknownOperation(request.operation) };
+  if (!descriptor) return refuse(unknownOperation(request.operation));
   const params = request.params;
   if (!params || typeof params !== "object" || Array.isArray(params)) {
-    return { ok: false, failure: usageError(`The params of ${descriptor.operation} must be a JSON object.`) };
+    return refuse(usageError(`The params of ${descriptor.operation} must be a JSON object.`));
   }
   const invalid = checkParameters(descriptor.operation, descriptor.parameters, params);
-  if (invalid) return { ok: false, failure: invalid };
+  if (invalid) return refuse(invalid);
+  return { descriptor, params };
+}
 
-  const prepared = await HANDLERS[descriptor.operation](descriptor, params, ctx);
+/** A checked request, its target and estimate, and the policy's verdict on it (a decision, or the refusal). */
+interface Assessed {
+  descriptor: CapabilityDescriptor;
+  params: Params;
+  target: OperationTarget;
+  estimate: CostEstimate;
+  policy: ExecutionPolicy | null;
+  verdict: { ok: true; decision: PolicyDecision } | { ok: false; failure: StructuredError };
+}
+
+/** The decision for a request no policy restricts. */
+const NO_POLICY: PolicyDecision = { outcome: "allowed", rules: [] };
+
+/**
+ * Check a request up to the policy and decide on it: the contract checks,
+ * the provider and model, the catalog estimate, and the policy of the
+ * context's state directory. Resolves no key and touches no file but the
+ * policy. A policy that cannot be read refuses only paid remote work; local
+ * work and the mock provider go on as if there were no policy.
+ */
+async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise<{ failure: StructuredError } | Assessed> {
+  const checked = checkRequest(request);
+  if ("failure" in checked) return checked;
+  const { descriptor, params } = checked;
+  const resolved = resolveTarget(descriptor, params);
+  if ("failure" in resolved) return resolved;
+  const target = resolved.target;
+
+  let estimate: CostEstimate;
+  try {
+    estimate = await estimateFor(descriptor, target.provider, target.model, params);
+  } catch (error) {
+    // A provider that meters its submissions refuses a request it cannot take.
+    return refuse(failureFromError(error, `${descriptor.operation} refused`));
+  }
+
+  const loaded = loadPolicy(ctx.stateDir ?? resolveStateDir());
+  if (!loaded.ok) {
+    const verdict = isLocalRequest(target) ? ({ ok: true, decision: NO_POLICY } as const) : ({ ok: false, failure: loaded.failure } as const);
+    return { descriptor, params, target, estimate, policy: null, verdict };
+  }
+  const verdict = evaluatePolicy(loaded.policy, {
+    operation: descriptor.operation,
+    provider: target.provider,
+    model: target.model,
+    location: target.location,
+    mock: target.mock,
+    estimate,
+    ...(ctx.attempts !== undefined ? { attempts: ctx.attempts } : {}),
+  });
+  return {
+    descriptor,
+    params,
+    target,
+    estimate,
+    policy: loaded.policy,
+    verdict: verdict.ok ? { ok: true, decision: verdict.decision } : { ok: false, failure: verdict.failure },
+  };
+}
+
+/**
+ * Check one request against the contract and the policy without running
+ * it: the contract version, the operation, the params against the
+ * descriptor's schema, the provider and model, the policy (on the catalog
+ * estimate, before any key is resolved or any path is checked), and then
+ * the operation's own checks (paths, inputs, FFmpeg, key). `{ ok: false }`
+ * is the refusal `executeOperation` would return for the same request;
+ * nothing ran and nothing was written.
+ */
+export async function prepareOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<PreparedOperation> {
+  const assessed = await assess(request, ctx);
+  if ("failure" in assessed) return { ok: false, failure: assessed.failure };
+  if (!assessed.verdict.ok) return { ok: false, failure: assessed.verdict.failure };
+  const { descriptor, params, target, estimate, policy } = assessed;
+  const assessment: Assessment = {
+    provider: target.provider,
+    model: target.model,
+    location: target.location,
+    estimate,
+    decision: assessed.verdict.decision,
+    policy,
+  };
+
+  const prepared = await prepareTarget(descriptor, params, ctx, target);
   if ("failure" in prepared) return { ok: false, failure: prepared.failure };
-  if ("plan" in prepared) return { ok: true, mode: "async", descriptor, params, plan: prepared.plan };
-  return { ok: true, mode: "sync", descriptor, params, run: prepared.run };
+  if ("plan" in prepared) return { ok: true, mode: "async", descriptor, params, plan: prepared.plan, ...assessment };
+  return { ok: true, mode: "sync", descriptor, params, run: prepared.run, ...assessment };
 }
 
 /** The refusal for running an async operation outside a durable job. */
@@ -514,18 +679,159 @@ export function asyncOnly(operation: string): StructuredError {
   );
 }
 
+const SUBMIT_AS_JOB = (operation: string) => `Submit it as a job, which can wait for approval and reserve budget: vibe job submit ${operation} --params '<json>'.`;
+
+/**
+ * What only a durable job may do, refused for a sync run outside one: a
+ * request the policy holds for approval (`APPROVAL_REQUIRED`), and paid
+ * remote work under a shared spend limit (`POLICY_DENIED`, rule
+ * `budget_requires_job`), because only the runtime writes the budget ledger.
+ */
+function syncGate(prepared: Extract<PreparedOperation, { ok: true }>): StructuredError | undefined {
+  const operation = prepared.descriptor.operation;
+  if (prepared.decision.outcome === "approval_required") {
+    return policyError("APPROVAL_REQUIRED", `The policy requires approval for ${operation} with ${prepared.provider ?? "its provider"}; a direct run cannot wait for it.`, SUBMIT_AS_JOB(operation), {
+      operation,
+      provider: prepared.provider,
+      model: prepared.model,
+      rules: prepared.decision.rules,
+      estimate: prepared.estimate,
+    });
+  }
+  // The mock provider runs locally, so its location is local too.
+  if (prepared.policy?.maxSpendUsd !== undefined && prepared.location !== "local") {
+    return policyError(
+      "POLICY_DENIED",
+      `The policy sets a shared spend limit; paid ${operation} with ${prepared.provider ?? "its provider"} runs only as a durable job, which reserves its cost against the limit.`,
+      SUBMIT_AS_JOB(operation),
+      { rule: "budget_requires_job", operation, provider: prepared.provider, model: prepared.model, maxSpendUsd: prepared.policy.maxSpendUsd },
+    );
+  }
+  return undefined;
+}
+
+/** What `validateOperation` reports for a request that would run. */
+export interface ValidatedOperation {
+  operation: OperationId;
+  provider: string | null;
+  model: string | null;
+  location: Location;
+  executionMode: ExecutionMode;
+  decision: PolicyDecision;
+  estimate: CostEstimate;
+}
+
+/**
+ * Validate one request without running it: the same checks, in the same
+ * order, as `executeOperation` (a sync request) or a job submit (an async
+ * one), policy refusals included, so `{ ok: false }` is the refusal the run
+ * would get. Runs nothing, writes nothing, creates no job and reserves
+ * nothing.
+ */
+export async function validateOperation(
+  request: ExecutionRequest,
+  ctx: ExecutionContext,
+): Promise<{ ok: true; validated: ValidatedOperation } | { ok: false; failure: StructuredError }> {
+  const prepared = await prepareOperation(request, ctx);
+  if (!prepared.ok) return prepared;
+  if (prepared.mode === "sync") {
+    const gated = syncGate(prepared);
+    if (gated) return { ok: false, failure: gated };
+  }
+  return {
+    ok: true,
+    validated: {
+      operation: prepared.descriptor.operation,
+      provider: prepared.provider,
+      model: prepared.model,
+      location: prepared.location,
+      executionMode: prepared.descriptor.executionMode,
+      decision: prepared.decision,
+      estimate: prepared.estimate,
+    },
+  };
+}
+
+/** What `estimateOperation` reports: the estimate, and what the policy would decide on it. */
+export interface OperationEstimate {
+  operation: OperationId;
+  provider: string | null;
+  model: string | null;
+  location: Location;
+  executionMode: ExecutionMode;
+  estimate: CostEstimate;
+  /** The policy's decision; null when the policy would refuse the request. */
+  decision: PolicyDecision | null;
+  /** The refusal the policy would give; null when it would not refuse. */
+  refusal: StructuredError | null;
+}
+
+/**
+ * Estimate one request: the contract checks, the provider and model, then
+ * the catalog estimate (exactly zero for local work and the mock provider,
+ * `unknown` with no amount when the catalog has no price). The policy's
+ * verdict is reported, not enforced. Checks no path and no key, runs
+ * nothing, writes nothing, reserves nothing.
+ */
+export async function estimateOperation(
+  request: ExecutionRequest,
+  ctx: ExecutionContext,
+): Promise<{ ok: true; estimate: OperationEstimate } | { ok: false; failure: StructuredError }> {
+  const assessed = await assess(request, ctx);
+  if ("failure" in assessed) return { ok: false, failure: assessed.failure };
+  const { descriptor, target, verdict } = assessed;
+  return {
+    ok: true,
+    estimate: {
+      operation: descriptor.operation,
+      provider: target.provider,
+      model: target.model,
+      location: target.location,
+      executionMode: descriptor.executionMode,
+      estimate: assessed.estimate,
+      decision: verdict.ok ? verdict.decision : null,
+      refusal: verdict.ok ? null : verdict.failure,
+    },
+  };
+}
+
+/**
+ * The accounting of a receipt: the policy decision, the reservation (null
+ * for a run outside a job), and where the cost ended up, read from the
+ * receipt's cost basis. Nothing billed (`none`) and a reported or metered
+ * charge are `confirmed`; a catalog estimate is `committed`; a tier upper
+ * bound is not a price, so it is `unknown` with no amount.
+ */
+export function receiptAccounting(decision: PolicyDecision, reservation: Reservation | null, cost: ReceiptCost): ReceiptAccounting {
+  const usd = () => formatUsd(fromEstimatorUsd(cost.usd));
+  switch (cost.basis) {
+    case "none":
+    case "reported":
+    case "metered":
+      return { policy: decision, reservation, cost: { status: "confirmed", usd: usd(), basis: cost.basis } };
+    case "estimate":
+      return { policy: decision, reservation, cost: { status: "committed", usd: usd(), basis: cost.basis } };
+    case "upper-bound":
+      return { policy: decision, reservation, cost: { status: "unknown", basis: cost.basis } };
+  }
+}
+
 /**
  * Run one request through the contract. `{ ok: false }` means it was
  * refused and nothing ran; `{ ok: true }` carries the receipt of a run,
  * whose status says whether it succeeded. An async operation is refused
  * before its params are checked: it runs only as a durable job, so the
- * first thing its caller needs to hear is where to send it.
+ * first thing its caller needs to hear is where to send it. A request the
+ * policy holds for approval, and paid remote work under a shared spend
+ * limit, are refused too: only a job can wait or reserve.
  */
 export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
   if (getCapability(request.operation)?.executionMode === "async") return { ok: false, failure: asyncOnly(request.operation) };
   const prepared = await prepareOperation(request, ctx);
   if (!prepared.ok) return { ok: false, failure: prepared.failure };
   if (prepared.mode === "async") return { ok: false, failure: asyncOnly(prepared.descriptor.operation) };
+  const gated = syncGate(prepared);
+  if (gated) return { ok: false, failure: gated };
   const { descriptor, params } = prepared;
 
   const startedAt = new Date();
@@ -537,5 +843,6 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
     // A missing key (ApiKeyError) and other refusals before the provider was reached.
     return { ok: false, failure: failureFromError(error, `${descriptor.operation} failed`) };
   }
-  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId) };
+  const accounting = receiptAccounting(prepared.decision, null, outcome.cost);
+  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId, { accounting }) };
 }
