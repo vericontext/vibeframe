@@ -241,6 +241,54 @@ export function policyError(code: PolicyErrorCode, msg: string, suggestion?: str
   };
 }
 
+// ── Workflows ────────────────────────────────────────────────────────────
+
+/**
+ * The refusals and failures of a workflow (`vibe workflow`, and `vibe run`
+ * on a workflow file), each with a fixed exit code. A definition the
+ * validator refuses exits with USAGE; `data` names the step (and the
+ * parameter, the reference or the input) at fault. None is retryable as is:
+ * the file, its inputs or the run's state has to change first, or the run
+ * has to be resumed.
+ */
+const WORKFLOW_ERROR_EXIT = {
+  WORKFLOW_INVALID: ExitCode.USAGE,
+  WORKFLOW_VERSION_UNSUPPORTED: ExitCode.USAGE,
+  WORKFLOW_MIXED_FORMAT: ExitCode.USAGE,
+  WORKFLOW_UNKNOWN_OPERATION: ExitCode.USAGE,
+  WORKFLOW_UNKNOWN_PARAMETER: ExitCode.USAGE,
+  WORKFLOW_INVALID_PARAMETER: ExitCode.USAGE,
+  WORKFLOW_DUPLICATE_STEP: ExitCode.USAGE,
+  WORKFLOW_UNKNOWN_REFERENCE: ExitCode.USAGE,
+  WORKFLOW_CYCLE: ExitCode.USAGE,
+  WORKFLOW_ARTIFACT_TYPE_MISMATCH: ExitCode.USAGE,
+  WORKFLOW_INPUT_MISSING: ExitCode.USAGE,
+  WORKFLOW_INPUT_INVALID: ExitCode.USAGE,
+  WORKFLOW_PATH_OUTSIDE_ROOT: ExitCode.USAGE,
+  WORKFLOW_BUDGET_EXCEEDED: ExitCode.GENERAL,
+  WORKFLOW_STEP_FAILED: ExitCode.GENERAL,
+  WORKFLOW_REJECTED: ExitCode.GENERAL,
+  WORKFLOW_RUN_NOT_FOUND: ExitCode.NOT_FOUND,
+  WORKFLOW_NOT_WAITING_APPROVAL: ExitCode.USAGE,
+  WORKFLOW_NOT_RESUMABLE: ExitCode.USAGE,
+  WORKFLOW_OUTPUT_CHANGED: ExitCode.GENERAL,
+} as const;
+
+export type WorkflowErrorCode = keyof typeof WORKFLOW_ERROR_EXIT;
+
+/** A structured workflow refusal or failure. */
+export function workflowError(code: WorkflowErrorCode, msg: string, suggestion?: string, data?: Record<string, unknown>): StructuredError {
+  return {
+    success: false,
+    error: msg,
+    code,
+    exitCode: WORKFLOW_ERROR_EXIT[code],
+    suggestion,
+    retryable: false,
+    ...(data ? { data } : {}),
+  };
+}
+
 /**
  * The `--max-cost` refusal. A command that declines to spend is a failure, so
  * it takes the structured error path like every other refusal: `success:false`
