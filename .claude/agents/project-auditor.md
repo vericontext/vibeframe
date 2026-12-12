@@ -35,7 +35,7 @@ Run the cheap checks first; go deep only where signal appears.
    ai-providers, not backwards). Stray top-level files, dead `apps/`/`packages/`
    corners.
 2. **CLI ↔ docs drift** — `vibe schema --list` top-level groups vs the "CLI
-   Shape" lists in `AGENTS.md`, `.claude/rules/architecture.md`, `README.md`,
+   Shape" lists in `AGENTS.md`, `README.md`,
    `DEMO-*.md`. Removed namespaces (`vibe ai/project/export/pipeline`) must not
    appear. `pnpm gen:reference:check` clean. `docs/cli-reference.md` is
    generated — check the generator, not the output.
