@@ -31,7 +31,6 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
 
 import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
@@ -44,9 +43,11 @@ import {
   isRetryTransition,
   type JobState,
 } from "./states.js";
+import { journalPath } from "./paths.js";
+
+export { JOURNAL_FILE } from "./paths.js";
 
 export const STORE_SCHEMA_VERSION = 1;
-export const JOURNAL_FILE = "jobs.journal";
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -447,7 +448,7 @@ class JournalJobStore implements JobStore {
     readonly dir: string,
     readonly readOnly: boolean
   ) {
-    this.path = join(dir, JOURNAL_FILE);
+    this.path = journalPath(dir);
   }
 
   open(): void {

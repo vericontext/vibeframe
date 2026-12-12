@@ -50,10 +50,6 @@ export function isTerminalState(state: JobState): boolean {
   return TERMINAL_STATES.includes(state);
 }
 
-export function isActiveState(state: JobState): boolean {
-  return ACTIVE_STATES.includes(state);
-}
-
 /**
  * Reasons that gate an edge. An edge that names one is accepted only with
  * that reason; every other edge takes any reason or none.

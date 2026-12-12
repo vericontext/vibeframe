@@ -668,7 +668,7 @@ class Engine implements JobEngine {
   private async settleTake(job: Job, status: "completed" | "failed", outputPath: string | undefined, usage: VideoUsage | undefined, error?: string): Promise<void> {
     if (!job.takeId) return;
     try {
-      const settled = await settleSubmittedTake({ takeId: job.takeId, cwd: job.request.cwd, status, outputPath, usage: usage ?? undefined, error });
+      const settled = await settleSubmittedTake({ takeId: job.takeId, cwd: job.request.cwd, status, outputPath, usage, error });
       this.check();
       if (settled?.settled) this.store.appendEvent(job.id, "take_settled", { takeId: job.takeId, status });
     } catch (err) {

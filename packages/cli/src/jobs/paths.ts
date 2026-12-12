@@ -30,8 +30,10 @@ export async function ensureStateDir(stateDir: string): Promise<string> {
   return stateDir;
 }
 
+export const JOURNAL_FILE = "jobs.journal";
+
 export function journalPath(stateDir: string): string {
-  return join(stateDir, "jobs.journal");
+  return join(stateDir, JOURNAL_FILE);
 }
 
 export function lockPath(stateDir: string): string {

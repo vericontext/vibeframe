@@ -23,12 +23,14 @@ export interface StateDirOption {
 
 const DEFAULT_WAIT_POLL_MS = 500;
 
-function openReadOnly(stateDir: string): JobStore {
-  return openJobStore(stateDir, { readOnly: true });
-}
-
-async function isRunning(stateDir: string): Promise<boolean> {
-  return (await runtimeLiveness(stateDir, probeNonce)).running;
+/** Read the job store without writing it, and close it again. */
+function readStore<T>(stateDir: string, read: (store: JobStore) => T): T {
+  const store = openJobStore(stateDir, { readOnly: true });
+  try {
+    return read(store);
+  } finally {
+    store.close();
+  }
 }
 
 function notRunningNote(stateDir: string, jobs: Job[]): string | undefined {
@@ -86,12 +88,7 @@ export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSu
   const deadline = options.waitTimeoutMs !== undefined ? Date.now() + options.waitTimeoutMs : Infinity;
   let latest = job;
   for (;;) {
-    const store = openReadOnly(stateDir);
-    try {
-      latest = store.getJob(job.id) ?? latest;
-    } finally {
-      store.close();
-    }
+    latest = readStore(stateDir, (store) => store.getJob(job.id)) ?? latest;
     if (isTerminalState(latest.state) || latest.state === "unknown_external_state") return { success: true, job: latest, replay, stateDir };
     if (Date.now() >= deadline) return { success: true, job: latest, replay, stateDir, waitTimedOut: true };
     await new Promise((done) => setTimeout(done, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
@@ -107,6 +104,13 @@ export interface JobReadContext {
   note?: string;
 }
 
+/** Whether a runtime holds `stateDir`, and the note for `jobs` when none does. */
+async function readContext(stateDir: string, jobs: Job[]): Promise<JobReadContext> {
+  const runtimeRunning = (await runtimeLiveness(stateDir, probeNonce)).running;
+  const note = runtimeRunning ? undefined : notRunningNote(stateDir, jobs);
+  return { stateDir, runtimeRunning, ...(note ? { note } : {}) };
+}
+
 export interface JobInspectResult extends JobReadContext {
   success: true;
   job: Job;
@@ -114,17 +118,9 @@ export interface JobInspectResult extends JobReadContext {
 
 export async function executeJobInspect(options: StateDirOption & { id: string }): Promise<JobInspectResult | ExecutorFailure> {
   const stateDir = resolveStateDir(options.stateDir);
-  const store = openReadOnly(stateDir);
-  let job: Job | undefined;
-  try {
-    job = store.getJob(options.id);
-  } finally {
-    store.close();
-  }
+  const job = readStore(stateDir, (store) => store.getJob(options.id));
   if (!job) return jobNotFound(options.id, stateDir);
-  const runtimeRunning = await isRunning(stateDir);
-  const note = runtimeRunning ? undefined : notRunningNote(stateDir, [job]);
-  return { success: true, job, stateDir, runtimeRunning, ...(note ? { note } : {}) };
+  return { success: true, job, ...(await readContext(stateDir, [job])) };
 }
 
 export interface JobListResult extends JobReadContext {
@@ -138,19 +134,12 @@ export async function executeJobList(options: StateDirOption & { state?: string 
     return executorFailure(usageError(`Unknown job state "${options.state}". States: ${JOB_STATES.join(", ")}.`));
   }
   const stateDir = resolveStateDir(options.stateDir);
-  const store = openReadOnly(stateDir);
-  let jobs: Job[];
-  let counts: Record<JobState, number>;
-  try {
-    jobs = store.listJobs(options.state ? { state: options.state as JobState } : {});
-    counts = store.countsByState();
-  } finally {
-    store.close();
-  }
+  const { jobs, counts } = readStore(stateDir, (store) => ({
+    jobs: store.listJobs(options.state ? { state: options.state as JobState } : {}),
+    counts: store.countsByState(),
+  }));
   jobs.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
-  const runtimeRunning = await isRunning(stateDir);
-  const note = runtimeRunning ? undefined : notRunningNote(stateDir, jobs);
-  return { success: true, jobs, counts, stateDir, runtimeRunning, ...(note ? { note } : {}) };
+  return { success: true, jobs, counts, ...(await readContext(stateDir, jobs)) };
 }
 
 export interface JobEventsResult extends JobReadContext {
@@ -165,19 +154,12 @@ export async function executeJobEvents(options: StateDirOption & { id: string; a
     return executorFailure(usageError("--after must be a non-negative integer sequence number."));
   }
   const stateDir = resolveStateDir(options.stateDir);
-  const store = openReadOnly(stateDir);
-  let job: Job | undefined;
-  let events: JobEvent[] = [];
-  try {
-    job = store.getJob(options.id);
-    if (job) events = store.events(options.id, options.after !== undefined ? { after: options.after } : {});
-  } finally {
-    store.close();
-  }
+  const { job, events } = readStore(stateDir, (store) => ({
+    job: store.getJob(options.id),
+    events: store.events(options.id, options.after !== undefined ? { after: options.after } : {}),
+  }));
   if (!job) return jobNotFound(options.id, stateDir);
-  const runtimeRunning = await isRunning(stateDir);
-  const note = runtimeRunning ? undefined : notRunningNote(stateDir, [job]);
-  return { success: true, jobId: job.id, state: job.state, events, stateDir, runtimeRunning, ...(note ? { note } : {}) };
+  return { success: true, jobId: job.id, state: job.state, events, ...(await readContext(stateDir, [job])) };
 }
 
 // ── cancel and retry ─────────────────────────────────────────────────────
@@ -218,13 +200,7 @@ export interface RuntimeStatusResult {
 export async function executeRuntimeStatus(options: StateDirOption = {}): Promise<RuntimeStatusResult> {
   const stateDir = resolveStateDir(options.stateDir);
   const liveness = await runtimeLiveness(stateDir, probeNonce);
-  const store = openReadOnly(stateDir);
-  let counts: Record<JobState, number>;
-  try {
-    counts = store.countsByState();
-  } finally {
-    store.close();
-  }
+  const counts = readStore(stateDir, (store) => store.countsByState());
   return {
     success: true,
     running: liveness.running,
