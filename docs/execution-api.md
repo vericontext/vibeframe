@@ -52,9 +52,10 @@ The API options of `vibe runtime start`:
 | `--api-host <host>` | `127.0.0.1` | The address the API binds. |
 | `--api-port <port>` | `0` | The port; `0` picks a free one, which the ready line reports as `apiUrl`. |
 | `--api-token-file <file>` | `<state-dir>/api-token` | Where the bearer token is read from, or written to (owner-only) when missing. |
+| `--api-approval-token-file <file>` | `<state-dir>/api-approval-token` | Where the approval token, the only credential that approves a job over HTTP, is read from, or written to (owner-only) when missing. |
 | `--api-allow-root <dir>` | none | A directory an API caller's files may be read from and written to; repeat it for more. |
 | `--api-no-auth` | off | Serve the API without a token; refused unless `--api-host` is a loopback address. |
-| `--show-api-token` | off | Print the token in the ready line (`apiToken`). |
+| `--show-api-token` | off | Print the API token in the ready line (`apiToken`); the approval token is never printed. |
 
 ### The URL and the token
 
@@ -142,16 +143,29 @@ curl -s -H "$AUTH" "$URL/v1/jobs?state=completed" | jq '[.jobs[].id]'
 
 `limit` is 1 to 200 (default 50), and `state` takes one state or several separated by commas.
 
-Cancel, retry and approve are `POST /v1/jobs/{id}/cancel`, `/retry` and `/approve`.
+Cancel and retry are `POST /v1/jobs/{id}/cancel` and `/retry`.
 On a job that is already completed, they are refused with 409 and the reason:
 
 ```sh
 curl -s -X POST -H "$AUTH" "$URL/v1/jobs/$JOB/cancel" | jq .error.code    # "JOB_ALREADY_TERMINAL"
 ```
 
-Approval over HTTP is allowed: whoever holds the API token is the operator, and the job records `approvedBy.via: "http"`.
-An agent over MCP still cannot approve.
-Do not hand the API token to an agent you would not let approve its own spend.
+### Approve a job
+
+`POST /v1/jobs/{id}/approve` approves a job that waits for approval, and takes only the approval token, a second token the runtime keeps beside the API token.
+It is `VIBEFRAME_API_APPROVAL_TOKEN` when set, else the content of `--api-approval-token-file`, else of `<state-dir>/api-approval-token`, created owner-only on the first start like the API token.
+The approval token opens no other route, and the API token cannot approve, so you can hand an agent or a script the API token without letting it clear its own spend:
+
+```sh
+APPROVE="Authorization: Bearer $(cat "$STATE/api-approval-token")"
+curl -s -X POST -H "$AUTH" "$URL/v1/jobs/$JOB/approve" | jq .error.code      # "APPROVAL_NOT_ALLOWED"
+curl -s -X POST -H "$APPROVE" "$URL/v1/jobs/$JOB/approve" | jq .job.policy.approvedBy.via   # "http"
+```
+
+The job records `approvedBy.via: "http"`.
+Keep the approval token with the person or the interface that approves.
+On a runtime started with `--api-no-auth` there is no approval token, and nothing approves over HTTP: approve with `vibe job approve <id>`.
+An agent over MCP cannot approve at all.
 
 ### Follow a job's events
 
@@ -241,7 +255,7 @@ A workflow's approval steps are approved at the CLI with `vibe workflow approve 
 
 ## Security
 
-- The API binds `127.0.0.1` by default and needs the token on every route.
+- The API binds `127.0.0.1` by default and needs the token on every route, and the approve route needs the approval token instead.
   `--api-no-auth` is accepted only on a loopback host; anything else is refused before the runtime binds or takes its lock:
 
   ```sh
@@ -253,6 +267,8 @@ A workflow's approval steps are approved at the CLI with `vibe workflow approve 
   If you bind a non-loopback address, put it behind TLS (a reverse proxy) or on a private network you trust: otherwise the token crosses the network in clear text.
 - Files an API caller names (a job's file parameters, a `cwd`, an import `path`) must stay inside the job's workspace, the artifact store (inputs only), or a directory given with `--api-allow-root`, after `..` and symlinks are resolved.
 - Remote URLs must be `http` or `https` and reach only public addresses, at every redirect.
+- The API serves programs, not web pages: a request with an `Origin` header is refused with 403 `ORIGIN_NOT_ALLOWED`, a JSON body must be sent as `application/json` (415 `UNSUPPORTED_MEDIA_TYPE` otherwise), and on a runtime without a token a `Host` that is not `localhost`, `127.x.x.x` or `[::1]` is refused with 403 `HOST_NOT_ALLOWED`.
+  So a page open in your browser cannot submit jobs to the runtime or read its answers, even through DNS rebinding.
 - Provider keys and the tokens are replaced with `[REDACTED]` in every response, event stream frame and runtime log line.
 
 These three requests are refused, and nothing is read, fetched, run or stored:
@@ -283,13 +299,14 @@ The HTTP status follows the code:
 | Status | Codes |
 | --- | --- |
 | 400 | `USAGE_ERROR`, `SCHEMA_VERSION_UNSUPPORTED`, workflow validation errors |
-| 401 | `RUNTIME_UNAUTHORIZED` |
+| 401 | `RUNTIME_UNAUTHORIZED`, also for the approval token on a route other than approve |
 | 402 | `BUDGET_EXCEEDED`, `WORKFLOW_BUDGET_EXCEEDED` |
-| 403 | `POLICY_DENIED` (with `data.rule`), `APPROVAL_NOT_ALLOWED`, `PATH_NOT_ALLOWED`, `URL_NOT_ALLOWED` |
+| 403 | `POLICY_DENIED` (with `data.rule`), `APPROVAL_NOT_ALLOWED`, `PATH_NOT_ALLOWED`, `URL_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED` |
 | 404 | `JOB_NOT_FOUND`, `ARTIFACT_NOT_FOUND`, `RECEIPT_NOT_FOUND`, `ROUTE_NOT_FOUND`, and other `*_NOT_FOUND` codes |
 | 405 | `ROUTE_NOT_FOUND` for a known path with another method, with an `Allow` header |
 | 409 | `IDEMPOTENCY_CONFLICT`, and a job in a state that does not allow the action |
 | 413 | `PAYLOAD_TOO_LARGE` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 502 | `REMOTE_FETCH_FAILED` (retryable) |
 | 500 | anything else |
 
@@ -314,6 +331,7 @@ const image = await client.artifacts.download(done.artifacts[0].hash.value);
 const receipt = await client.receipts.forJob(done.id);
 ```
 
+`jobs.approve(id)` sends the approval token, so a client that approves is created with `approvalToken` as well; without it, the runtime refuses the approval with `APPROVAL_NOT_ALLOWED`.
 `jobs.subscribe(id, { lastEventId })` yields a job's events and reconnects a dropped stream from the last seq it yielded, never yielding one twice.
 Every refusal is thrown as a `VibeFrameApiError` with `code`, `status`, `message`, `retryable`, `suggestion` and `data`.
 
@@ -335,18 +353,20 @@ With a wrong token it prints `RUNTIME_UNAUTHORIZED: ...` on stderr and exits 1.
 ## The CLI against a runtime URL
 
 `vibe job submit`, `inspect`, `list`, `events`, `cancel` and `retry` take `--runtime-url <url>` and `--runtime-token <token>`, or the environment variables `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN`.
+`VIBEFRAME_RUNTIME_TOKEN` is sent only to `VIBEFRAME_RUNTIME_URL`: a URL given with `--runtime-url` gets a token only from `--runtime-token`, so a token set for one runtime never reaches a host a flag names.
 They then talk to that runtime over HTTP and read no local state directory or lock file, and their JSON output has the same shape as the local commands, plus `runtimeUrl`:
 
 ```sh
+export VIBEFRAME_RUNTIME_URL=$URL
 export VIBEFRAME_RUNTIME_TOKEN=$TOKEN      # keeps the token out of the process list
-vibe job submit image.generate --runtime-url "$URL" \
+vibe job submit image.generate \
   --params '{"provider":"mock","prompt":"from the cli","width":640,"height":360,"output":"cli.png"}' --wait --json | jq '.data.job.state'
-vibe job list --runtime-url "$URL" --json | jq '.data.jobs | length'
-vibe job events "$JOB" --runtime-url "$URL" --json | jq '[.data.events[].seq]'
+vibe job list --json | jq '.data.jobs | length'
+vibe job events "$JOB" --json | jq '[.data.events[].seq]'
 ```
 
 A relative `output` resolves in the runtime's job workspace, not in your directory.
-A wrong token exits 1 with `RUNTIME_UNAUTHORIZED`, and a URL where nothing listens is `RUNTIME_NOT_RUNNING`.
+A wrong or missing token exits 1 with `RUNTIME_UNAUTHORIZED`, and a URL where nothing listens is `RUNTIME_NOT_RUNNING`.
 `--runtime-url` and `--state-dir` together are a usage error.
 Without a URL the commands behave as before.
 `vibe job approve` and `vibe job reject` stay local.

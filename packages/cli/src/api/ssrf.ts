@@ -4,9 +4,13 @@
  * A URL the execution API is asked to fetch must be `http:` or `https:`,
  * and every address its host resolves to must be public: loopback,
  * link-local, private, carrier-grade NAT, unique-local, unspecified,
- * multicast and reserved addresses are refused with `URL_NOT_ALLOWED`, as
- * are IPv6 forms that embed one of those IPv4 addresses (IPv4-mapped,
- * IPv4-compatible, NAT64). The URL is parsed with WHATWG `URL`, which
+ * multicast, reserved, benchmarking, documentation and IETF protocol
+ * addresses are refused with `URL_NOT_ALLOWED`, as are IPv6 forms that
+ * embed one of those IPv4 addresses (IPv4-mapped, IPv4-compatible,
+ * well-known NAT64). The IPv6 tunnels and translations that reach an IPv4
+ * address through a relay the guard cannot see past (6to4 `2002::/16`,
+ * Teredo `2001::/32`, local-use NAT64 `64:ff9b:1::/48`) are refused whole,
+ * whatever address they carry. The URL is parsed with WHATWG `URL`, which
  * already turns decimal, hex and octal IPv4 forms into dotted quads, and
  * the host is resolved once, through an injectable resolver; an IP literal
  * is not resolved at all.
@@ -89,7 +93,12 @@ for (const [network, prefix] of [
   ["127.0.0.0", 8],
   ["169.254.0.0", 16],
   ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
   ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
   ["224.0.0.0", 4],
   ["240.0.0.0", 4],
 ] as const) {
@@ -97,6 +106,11 @@ for (const [network, prefix] of [
 }
 BLOCKED.addAddress("::", "ipv6");
 BLOCKED.addAddress("::1", "ipv6");
+BLOCKED.addSubnet("64:ff9b:1::", 48, "ipv6");
+BLOCKED.addSubnet("100::", 64, "ipv6");
+BLOCKED.addSubnet("2001::", 32, "ipv6");
+BLOCKED.addSubnet("2001:db8::", 32, "ipv6");
+BLOCKED.addSubnet("2002::", 16, "ipv6");
 BLOCKED.addSubnet("fc00::", 7, "ipv6");
 BLOCKED.addSubnet("fe80::", 10, "ipv6");
 BLOCKED.addSubnet("ff00::", 8, "ipv6");

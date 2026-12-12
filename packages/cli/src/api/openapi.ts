@@ -6,8 +6,10 @@
  *
  * Request and response bodies reference the execution and workflow JSON
  * Schemas beside it (`../execution/*.schema.json`, `../workflow/*.schema.json`)
- * where one exists. Every route needs the bearer token, and every route
- * documents the structured error body for 400, 401 and 500 besides its own.
+ * where one exists. Every route needs the API token, except the approve
+ * route, which takes only the approval token. Every route documents the
+ * structured error body for 400, 401, 403 and 500 besides its own, and a
+ * route with a JSON body 415 too.
  */
 
 import { CONTRACT_VERSION } from "../execution/contract.js";
@@ -42,6 +44,7 @@ const ERROR_REF = { $ref: "#/components/schemas/Error" };
 const COMMON_RESPONSES: Record<number, string> = {
   400: "A malformed request, or a schema version this runtime does not speak (`SCHEMA_VERSION_UNSUPPORTED`).",
   401: "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+  403: "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
   500: "The runtime failed to handle the request (`RUNTIME_ERROR`).",
 };
 
@@ -64,7 +67,9 @@ function operationOf(route: Route): Record<string, unknown> {
     },
   ];
   const responses: Record<string, unknown> = {};
-  const statuses = new Set([...Object.keys(route.responses).map(Number), ...Object.keys(COMMON_RESPONSES).map(Number)]);
+  const common: Record<number, string> = { ...COMMON_RESPONSES };
+  if (route.body === "json") common[415] = "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).";
+  const statuses = new Set([...Object.keys(route.responses).map(Number), ...Object.keys(common).map(Number)]);
   for (const status of [...statuses].sort((a, b) => a - b)) {
     const own = route.responses[status];
     if (own && status < 400) {
@@ -73,7 +78,7 @@ function operationOf(route: Route): Record<string, unknown> {
         ...(own.schema ? { content: { [own.contentType ?? "application/json"]: { schema: own.schema } } } : {}),
       };
     } else {
-      responses[String(status)] = { description: own?.description ?? COMMON_RESPONSES[status], content: { "application/json": { schema: ERROR_REF } } };
+      responses[String(status)] = { description: own?.description ?? common[status], content: { "application/json": { schema: ERROR_REF } } };
     }
   }
   return {
@@ -84,7 +89,7 @@ function operationOf(route: Route): Record<string, unknown> {
       ? { requestBody: { description: route.request.description, required: route.request.required, content: { [route.request.contentType ?? "application/json"]: { schema: route.request.schema } } } }
       : {}),
     responses,
-    security: [{ bearerAuth: [] }],
+    security: [route.auth === "approval" ? { approvalAuth: [] } : { bearerAuth: [] }],
   };
 }
 
@@ -107,7 +112,15 @@ export function buildOpenApi(routes: readonly Route[]): Record<string, unknown> 
     security: [{ bearerAuth: [] }],
     paths,
     components: {
-      securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", description: "The runtime's API token (VIBEFRAME_API_TOKEN, or the api-token file in its state directory)." } },
+      securitySchemes: {
+        bearerAuth: { type: "http", scheme: "bearer", description: "The runtime's API token (VIBEFRAME_API_TOKEN, or the api-token file in its state directory)." },
+        approvalAuth: {
+          type: "http",
+          scheme: "bearer",
+          description:
+            "The runtime's approval token (VIBEFRAME_API_APPROVAL_TOKEN, or the api-approval-token file in its state directory): the only credential the approve route takes, and it opens no other route.",
+        },
+      },
       schemas: { Error: ERROR_SCHEMA, ...COMPONENT_SCHEMAS },
     },
   };

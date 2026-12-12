@@ -229,6 +229,7 @@ This section was added at commit `bd5b091` and describes what was built; the dec
   The job store is at schema 4 (an identity migration from 3), which adds the `http` origin and an optional `correlationId` on jobs.
 - **Approval over HTTP.**
   The engine accepts an approval from `cli` and from `http`, recorded as `approvedBy.via: "http"`, and still refuses one from `mcp`; workflow approval stays CLI-only.
+  Over HTTP the approve route takes only the approval token, a second owner-only token that opens no other route, so a client holding the API token cannot approve its own spend.
 - **Committed events can be followed.**
   The store gained an in-process `subscribe` that hears each committed job event, which the SSE stream uses to subscribe and then replay without a gap or a duplicate.
 - **Remote artifacts behind an SSRF guard, and redaction.**
@@ -239,7 +240,7 @@ This section was added at commit `bd5b091` and describes what was built; the dec
 - **The SDK package.**
   `packages/sdk` (`@vibeframe/sdk`, private, no dependencies) is a typed `fetch` client for the API, with an example that runs as its own process.
 - **The job commands can reach a runtime by URL.**
-  `vibe job submit`, `inspect`, `list`, `events`, `cancel` and `retry` take `--runtime-url` and `--runtime-token` (or `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN`) and then use the API instead of the state directory, with the same JSON shapes.
+  `vibe job submit`, `inspect`, `list`, `events`, `cancel` and `retry` take `--runtime-url` and `--runtime-token` (or `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN`, the token going only to that URL) and then use the API instead of the state directory, with the same JSON shapes.
 
 ### What stays in M5
 

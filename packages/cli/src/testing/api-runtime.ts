@@ -19,6 +19,8 @@ import { startRuntime, type RuntimeHandle, type StartRuntimeOptions } from "../r
 
 /** A token long enough for the API's minimum. */
 export const TEST_API_TOKEN = "test-api-token-0123456789abcdef";
+/** The test runtime's approval token: the only credential the approve route takes. */
+export const TEST_API_APPROVAL_TOKEN = "test-approval-token-0123456789abcdef";
 
 export interface ApiResponse {
   status: number;
@@ -163,6 +165,8 @@ export interface ApiRuntime {
   runtime: RuntimeHandle;
   url: string;
   token: string;
+  /** The approval token; empty when authentication is off. */
+  approvalToken: string;
   /** A request with the runtime's token unless `token` says otherwise. */
   request(method: string, path: string, options?: RequestOptions): Promise<ApiResponse>;
   stop(): Promise<void>;
@@ -171,7 +175,7 @@ export interface ApiRuntime {
 /**
  * Start a runtime on a fresh state directory under a fresh temp root (its
  * real path, so paths compare equal on macOS) with the API on an ephemeral
- * port and `TEST_API_TOKEN`.
+ * port, `TEST_API_TOKEN` and `TEST_API_APPROVAL_TOKEN`.
  */
 export async function startApiRuntime(
   options: Omit<StartRuntimeOptions, "stateDir" | "api"> & { api?: ApiOptions; prefix?: string; prepare?: (root: string, stateDir: string) => void } = {},
@@ -183,7 +187,7 @@ export async function startApiRuntime(
   prepare?.(root, stateDir);
   let runtime: RuntimeHandle;
   try {
-    runtime = await startRuntime({ pollIntervalMs: 60_000, ...rest, stateDir, api: { token: TEST_API_TOKEN, ...api } });
+    runtime = await startRuntime({ pollIntervalMs: 60_000, ...rest, stateDir, api: { token: TEST_API_TOKEN, approvalToken: TEST_API_APPROVAL_TOKEN, ...api } });
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
     throw error;
@@ -196,6 +200,7 @@ export async function startApiRuntime(
     runtime,
     url: runtime.api.url,
     token,
+    approvalToken: runtime.api.approvalToken ?? "",
     request: (method, path, requestOptions = {}) => send(runtime.api.url, method, path, { ...requestOptions, defaultToken: token }),
     async stop() {
       if (stopped) return;

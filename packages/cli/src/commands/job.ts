@@ -10,8 +10,11 @@
  *
  * With `--runtime-url` (or `$VIBEFRAME_RUNTIME_URL`), `submit`, `inspect`,
  * `list`, `events`, `cancel`, and `retry` talk to a runtime over its HTTP
- * API instead, with `--runtime-token` (or `$VIBEFRAME_RUNTIME_TOKEN`), and
- * touch no local state directory. `approve` and `reject` stay local.
+ * API instead, with `--runtime-token`, and touch no local state directory.
+ * `$VIBEFRAME_RUNTIME_TOKEN` is sent only to `$VIBEFRAME_RUNTIME_URL`: a URL
+ * from `--runtime-url` gets a token only from `--runtime-token`, so a token
+ * set for one runtime never reaches a host a flag names. `approve` and
+ * `reject` stay local.
  */
 
 import { Command } from "commander";
@@ -37,7 +40,8 @@ const STATE_DIR_HELP = "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR
 const RUNTIME_URL_HELP =
   "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir";
 const RUNTIME_URL_SUBMIT_HELP = `${RUNTIME_URL_HELP}. A relative output in --params then resolves in the runtime's job workspace, not this directory`;
-const RUNTIME_TOKEN_HELP = "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)";
+const RUNTIME_TOKEN_HELP =
+  "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url";
 
 interface RuntimeUrlOptions {
   runtimeUrl?: string;
@@ -49,14 +53,19 @@ interface RuntimeUrlOptions {
  * The runtime to reach by URL, or undefined for the state directory. A flag
  * wins over its environment variable; an explicit --state-dir also wins
  * over $VIBEFRAME_RUNTIME_URL, but --runtime-url with --state-dir is a
- * usage error, since they name two runtimes.
+ * usage error, since they name two runtimes. $VIBEFRAME_RUNTIME_TOKEN is
+ * used only with $VIBEFRAME_RUNTIME_URL.
  */
 function runtimeTarget(options: RuntimeUrlOptions): { runtime?: RuntimeTarget } {
   if (options.runtimeUrl !== undefined && options.stateDir !== undefined) {
     exitWithError(usageError("--runtime-url and --state-dir name two different runtimes; give one of them.", "Use --runtime-url for a runtime reached over HTTP, or --state-dir for one on this machine."));
   }
-  const url = options.runtimeUrl ?? (options.stateDir === undefined ? process.env.VIBEFRAME_RUNTIME_URL || undefined : undefined);
+  if (options.runtimeUrl !== undefined) {
+    return { runtime: { url: options.runtimeUrl, ...(options.runtimeToken !== undefined ? { token: options.runtimeToken } : {}) } };
+  }
+  const url = options.stateDir === undefined ? process.env.VIBEFRAME_RUNTIME_URL || undefined : undefined;
   if (url === undefined) return {};
+  // The environment's token belongs to the environment's URL only.
   const token = options.runtimeToken ?? (process.env.VIBEFRAME_RUNTIME_TOKEN || undefined);
   return { runtime: { url, ...(token !== undefined ? { token } : {}) } };
 }

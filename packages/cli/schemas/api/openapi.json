@@ -103,6 +103,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -178,6 +188,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -311,6 +331,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -432,6 +462,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -533,6 +573,16 @@
               }
             }
           },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -616,6 +666,26 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -812,6 +882,16 @@
               }
             }
           },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -929,6 +1009,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -1009,6 +1099,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1126,6 +1226,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such job (`JOB_NOT_FOUND`).",
             "content": {
@@ -1138,6 +1248,16 @@
           },
           "409": {
             "description": "The job is not in a state that allows this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1250,6 +1370,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such job (`JOB_NOT_FOUND`).",
             "content": {
@@ -1262,6 +1392,16 @@
           },
           "409": {
             "description": "The job is not in a state that allows this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1291,7 +1431,7 @@
     "/v1/jobs/{id}/approve": {
       "post": {
         "operationId": "approveJob",
-        "summary": "Approve a job that waits for approval; it is recorded as approved over HTTP.",
+        "summary": "Approve a job that waits for approval; it is recorded as approved over HTTP. Takes the approval token, not the API token, and is refused when the runtime runs without authentication.",
         "parameters": [
           {
             "name": "id",
@@ -1369,6 +1509,16 @@
               }
             }
           },
+          "403": {
+            "description": "Not the approval token, or the runtime runs without authentication (`APPROVAL_NOT_ALLOWED`); the job keeps waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such job (`JOB_NOT_FOUND`).",
             "content": {
@@ -1381,6 +1531,16 @@
           },
           "409": {
             "description": "The job is not in a state that allows this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1402,7 +1562,7 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "approvalAuth": []
           }
         ]
       }
@@ -1477,6 +1637,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1587,6 +1757,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such job (`JOB_NOT_FOUND`), or it has no receipt yet (`RECEIPT_NOT_FOUND`).",
             "content": {
@@ -1681,6 +1861,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1816,6 +2006,16 @@
               }
             }
           },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -1903,6 +2103,26 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2022,6 +2242,16 @@
               }
             }
           },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -2102,6 +2332,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2204,6 +2444,16 @@
           },
           "401": {
             "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2360,6 +2610,16 @@
               }
             }
           },
+          "415": {
+            "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
             "content": {
@@ -2446,6 +2706,16 @@
               }
             }
           },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such artifact (`ARTIFACT_NOT_FOUND`).",
             "content": {
@@ -2481,6 +2751,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "The runtime's API token (VIBEFRAME_API_TOKEN, or the api-token file in its state directory)."
+      },
+      "approvalAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The runtime's approval token (VIBEFRAME_API_APPROVAL_TOKEN, or the api-approval-token file in its state directory): the only credential the approve route takes, and it opens no other route."
       }
     },
     "schemas": {

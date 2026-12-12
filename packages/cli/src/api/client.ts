@@ -126,7 +126,12 @@ export async function callApi(target: RuntimeTarget, method: "GET" | "POST", pat
   }
   if (!isObject(body)) return { ok: false, failure: protocolError(target, `answered ${method} ${path} with a JSON body that is not an object`) };
   if (!response.ok) {
-    return { ok: false, failure: structuredErrorOf(body) ?? protocolError(target, `answered ${method} ${path} with HTTP ${response.status} and no structured error`) };
+    const failure = structuredErrorOf(body) ?? protocolError(target, `answered ${method} ${path} with HTTP ${response.status} and no structured error`);
+    if (response.status === 401 && !target.token) {
+      failure.suggestion =
+        "No token was sent: give it with --runtime-token. $VIBEFRAME_RUNTIME_TOKEN goes only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url.";
+    }
+    return { ok: false, failure };
   }
   return { ok: true, result: body };
 }

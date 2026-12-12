@@ -61,6 +61,10 @@ export interface RuntimeApiHandle {
   readonly token: string | null;
   /** The file the token was read from or written to; null when it came from the environment or the options, or auth is off. */
   readonly tokenFile: string | null;
+  /** The only token the approve route takes; null when auth is off. */
+  readonly approvalToken: string | null;
+  /** Its file, as `tokenFile`. */
+  readonly approvalTokenFile: string | null;
 }
 
 export interface RuntimeHandle {
@@ -226,6 +230,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce) });
     const apiConfig = resolveApiConfig(stateDir, apiOptions);
     if (apiConfig.token !== null) tokens.push(apiConfig.token);
+    if (apiConfig.approvalToken !== null) tokens.push(apiConfig.approvalToken);
     api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, log, redact });
     await lock.publishEndpoint({ port: server.port, token, api: { host: api.host, port: api.port } });
 
@@ -259,7 +264,15 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       recovery,
       orchestrator: workflows,
       workflowRecovery,
-      api: { host: http.host, port: http.port, url: http.url, token: apiConfig.token, tokenFile: apiConfig.tokenFile },
+      api: {
+        host: http.host,
+        port: http.port,
+        url: http.url,
+        token: apiConfig.token,
+        tokenFile: apiConfig.tokenFile,
+        approvalToken: apiConfig.approvalToken,
+        approvalTokenFile: apiConfig.approvalTokenFile,
+      },
       async stop() {
         if (!running) return;
         running = false;

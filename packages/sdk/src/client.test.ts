@@ -151,6 +151,37 @@ describe("the SDK against a runtime from the built CLI", () => {
     expect((await client.jobs.list()).jobs).toEqual([]);
   });
 
+  it("sends the approval token with jobs.approve only, and the API token with everything else", async () => {
+    const seen: Array<{ path: string; authorization: string | null }> = [];
+    const job = { id: "job-1", state: "queued" };
+    const client = createClient({
+      baseUrl: "http://127.0.0.1:9",
+      token: "api-token-0123456789abcdef",
+      approvalToken: "approval-token-0123456789abcdef",
+      fetch: async (input, init) => {
+        seen.push({ path: new URL(String(input)).pathname, authorization: new Headers(init?.headers).get("authorization") });
+        return new Response(JSON.stringify({ schemaVersion: "1", job }), { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    await client.jobs.approve("job-1");
+    await client.jobs.get("job-1");
+    await client.jobs.cancel("job-1");
+    expect(seen).toEqual([
+      { path: "/v1/jobs/job-1/approve", authorization: "Bearer approval-token-0123456789abcdef" },
+      { path: "/v1/jobs/job-1", authorization: "Bearer api-token-0123456789abcdef" },
+      { path: "/v1/jobs/job-1/cancel", authorization: "Bearer api-token-0123456789abcdef" },
+    ]);
+  });
+
+  it("is refused with APPROVAL_NOT_ALLOWED when jobs.approve sends the API token", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const { job } = await client.jobs.submit({ operation: "image.generate", params: IMAGE });
+    const refused = await apiError(client.jobs.approve(job.id));
+    expect(refused).toMatchObject({ status: 403, code: "APPROVAL_NOT_ALLOWED" });
+  });
+
   it("throws a typed error with the status for an error body that is not JSON", async () => {
     const error = await apiError(
       createClient({ baseUrl: "http://127.0.0.1:9", fetch: async () => new Response("<html>bad gateway</html>", { status: 502, statusText: "Bad Gateway" }) }).jobs.get("job-1"),

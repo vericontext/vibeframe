@@ -417,6 +417,12 @@ export interface ClientOptions {
   baseUrl: string;
   /** The runtime's API token; omit only for a runtime started with `--api-no-auth`. */
   token?: string;
+  /**
+   * The runtime's approval token (its `api-approval-token` file), sent only by
+   * `jobs.approve`, which takes no other credential. Give it only to a client
+   * a person drives: whoever holds it can clear a job's spend.
+   */
+  approvalToken?: string;
   /** A `fetch` to use instead of the platform's. */
   fetch?: FetchLike;
 }

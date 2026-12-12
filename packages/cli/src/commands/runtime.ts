@@ -11,15 +11,17 @@
  * `start` also serves the HTTP execution API (`/v1`), by default on
  * 127.0.0.1 and an ephemeral port behind a bearer token; the ready line
  * carries its URL (`apiUrl`), and the token itself only with
- * `--show-api-token`. A non-loopback `--api-host` with `--api-no-auth` is
- * refused with `API_BIND_UNSAFE` before anything binds.
+ * `--show-api-token`. Approving over HTTP takes the separate approval
+ * token, which the ready line names only by its file. A non-loopback
+ * `--api-host` with `--api-no-auth` is refused with `API_BIND_UNSAFE`
+ * before anything binds.
  */
 
 import { Command } from "commander";
 import chalk from "chalk";
 
-import { API_TOKEN_ENV, ApiConfigError, DEFAULT_API_HOST } from "../api/config.js";
-import { API_TOKEN_FILE } from "../jobs/paths.js";
+import { API_APPROVAL_TOKEN_ENV, API_TOKEN_ENV, ApiConfigError, DEFAULT_API_HOST } from "../api/config.js";
+import { API_APPROVAL_TOKEN_FILE, API_TOKEN_FILE } from "../jobs/paths.js";
 import { applyTiers } from "./_shared/cost-tier.js";
 import { exitWithError, failureFromError, isJsonMode, jobError, outputSuccess, usageError } from "./output.js";
 import { RuntimeAlreadyRunningError } from "../jobs/lock.js";
@@ -60,7 +62,13 @@ Every request needs "Authorization: Bearer <token>". The token is
 ${API_TOKEN_ENV} when set, else the content of --api-token-file, else of
 <state-dir>/${API_TOKEN_FILE}, which is generated owner-only (0600) on the
 first start and reused after. --api-no-auth turns the token off and is
-refused (API_BIND_UNSAFE) unless --api-host is a loopback address. An API
+refused (API_BIND_UNSAFE) unless --api-host is a loopback address.
+Approving a job over HTTP takes a second token, the approval token:
+${API_APPROVAL_TOKEN_ENV} when set, else --api-approval-token-file, else
+<state-dir>/${API_APPROVAL_TOKEN_FILE}, made the same way. It opens no other
+route, so hand an agent the API token and it cannot approve its own spend;
+--show-api-token never prints it, and without auth nothing approves over
+HTTP. A request from a web page (one with an Origin header) is refused. An API
 job's files stay in its runtime workspace, the artifact store, and the
 directories given with --api-allow-root.
 
@@ -80,9 +88,13 @@ runtimeCommand
   .option("--api-host <host>", `Address the HTTP execution API binds (default ${DEFAULT_API_HOST})`)
   .option("--api-port <port>", "Port of the HTTP execution API (default 0: an ephemeral port)")
   .option("--api-token-file <file>", `File holding the API bearer token, created owner-only when missing (default <state-dir>/${API_TOKEN_FILE}; ${API_TOKEN_ENV} wins)`)
+  .option(
+    "--api-approval-token-file <file>",
+    `File holding the approval token, the only credential that approves over HTTP, created owner-only when missing (default <state-dir>/${API_APPROVAL_TOKEN_FILE}; ${API_APPROVAL_TOKEN_ENV} wins)`,
+  )
   .option("--api-allow-root <dir>", "Directory an API caller's files may be read from and written to (repeatable)", collectRoot)
   .option("--api-no-auth", "Serve the API without a token; refused unless --api-host is a loopback address")
-  .option("--show-api-token", "Print the API token in the ready line")
+  .option("--show-api-token", "Print the API token in the ready line (never the approval token)")
   .action(async (options: {
     stateDir?: string;
     concurrency?: string | number;
@@ -90,6 +102,7 @@ runtimeCommand
     apiHost?: string;
     apiPort?: string;
     apiTokenFile?: string;
+    apiApprovalTokenFile?: string;
     apiAllowRoot?: string[];
     apiNoAuth?: boolean;
     showApiToken?: boolean;
@@ -110,6 +123,7 @@ runtimeCommand
           ...(options.apiHost !== undefined ? { host: options.apiHost } : {}),
           ...(options.apiPort !== undefined ? { port: /^\d+$/.test(options.apiPort) ? Number(options.apiPort) : NaN } : {}),
           ...(options.apiTokenFile !== undefined ? { tokenFile: options.apiTokenFile } : {}),
+          ...(options.apiApprovalTokenFile !== undefined ? { approvalTokenFile: options.apiApprovalTokenFile } : {}),
           ...(options.apiAllowRoot !== undefined ? { allowedRoots: options.apiAllowRoot } : {}),
           auth: options.apiNoAuth !== true,
         },
@@ -139,6 +153,7 @@ runtimeCommand
       recovery: runtime.recovery,
       apiUrl: runtime.api.url,
       ...(runtime.api.tokenFile !== null ? { apiTokenFile: runtime.api.tokenFile } : {}),
+      ...(runtime.api.approvalTokenFile !== null ? { apiApprovalTokenFile: runtime.api.approvalTokenFile } : {}),
       ...(options.showApiToken && runtime.api.token !== null ? { apiToken: runtime.api.token } : {}),
     };
     if (isJsonMode()) {
@@ -157,7 +172,13 @@ runtimeCommand
           : runtime.api.tokenFile !== null
             ? `token in ${runtime.api.tokenFile}`
             : `token from ${API_TOKEN_ENV}`;
-      console.log(`  API ${runtime.api.url}  ${auth}${options.showApiToken && runtime.api.token !== null ? `  token ${runtime.api.token}` : ""}`);
+      const approval =
+        runtime.api.approvalToken === null
+          ? "nothing approves over HTTP"
+          : runtime.api.approvalTokenFile !== null
+            ? `approval token in ${runtime.api.approvalTokenFile}`
+            : `approval token from ${API_APPROVAL_TOKEN_ENV}`;
+      console.log(`  API ${runtime.api.url}  ${auth}  ${approval}${options.showApiToken && runtime.api.token !== null ? `  token ${runtime.api.token}` : ""}`);
     }
 
     const signal = await new Promise<NodeJS.Signals>((resolve) => {

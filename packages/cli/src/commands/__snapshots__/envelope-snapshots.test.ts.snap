@@ -2512,7 +2512,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job cancel --describe 1
         "type": "string",
       },
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -2550,7 +2550,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job events --describe 1
         "type": "string",
       },
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -2584,7 +2584,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job inspect --describe 
         "type": "string",
       },
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -2614,7 +2614,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`]
   "parameters": {
     "properties": {
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -2683,7 +2683,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job retry --describe 1`
         "type": "string",
       },
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -2725,7 +2725,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "type": "string",
       },
       "runtimeToken": {
-        "description": "The runtime API's bearer token, with --runtime-url (default: $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list)",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
         "type": "string",
       },
       "runtimeUrl": {
@@ -3515,6 +3515,10 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
         "description": "Directory an API caller's files may be read from and written to (repeatable)",
         "type": "string",
       },
+      "apiApprovalTokenFile": {
+        "description": "File holding the approval token, the only credential that approves over HTTP, created owner-only when missing (default <state-dir>/api-approval-token; VIBEFRAME_API_APPROVAL_TOKEN wins)",
+        "type": "string",
+      },
       "apiHost": {
         "description": "Address the HTTP execution API binds (default 127.0.0.1)",
         "type": "string",
@@ -3540,7 +3544,7 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
         "type": "number",
       },
       "showApiToken": {
-        "description": "Print the API token in the ready line",
+        "description": "Print the API token in the ready line (never the approval token)",
         "type": "boolean",
       },
       "stateDir": {

@@ -8,7 +8,9 @@
  * variables instead) answer with the same JSON envelope keys as the local
  * path against A, plus `runtimeUrl`; the jobs land in A and B stays empty.
  * A wrong token exits non-zero with RUNTIME_UNAUTHORIZED, and the URL
- * option is in `vibe schema job.submit`.
+ * option is in `vibe schema job.submit`. `$VIBEFRAME_RUNTIME_TOKEN` goes
+ * only to `$VIBEFRAME_RUNTIME_URL`: a URL given with `--runtime-url`
+ * receives a token only from `--runtime-token`.
  *
  * The second job is a Grok video under a policy approval threshold, so it
  * waits for approval and nothing is ever sent to a provider: it is
@@ -16,6 +18,8 @@
  */
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -239,6 +243,43 @@ describe("vibe job with --runtime-url", () => {
 
       expect(readStore(stateA, (store) => store.listJobs().length)).toBe(before);
       expect(readdirSync(stateB)).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "sends $VIBEFRAME_RUNTIME_TOKEN only to $VIBEFRAME_RUNTIME_URL: a URL from --runtime-url gets no token unless --runtime-token gives one",
+    async () => {
+      // A recorder stands in for any other host a --runtime-url might name.
+      const seen: Array<string | undefined> = [];
+      const recorder = createServer((req, res) => {
+        seen.push(req.headers.authorization);
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ schemaVersion: "1", error: { code: "RUNTIME_UNAUTHORIZED", message: "refused", retryable: false, exitCode: 1 } }));
+      });
+      await new Promise<void>((done) => recorder.listen(0, "127.0.0.1", done));
+      const other = `http://127.0.0.1:${(recorder.address() as AddressInfo).port}`;
+      try {
+        for (const env of [{ VIBEFRAME_RUNTIME_TOKEN: token }, { VIBEFRAME_RUNTIME_URL: url, VIBEFRAME_RUNTIME_TOKEN: token }]) {
+          const listed = await run("remote", ["job", "list", "--runtime-url", other], env);
+          expect(listed.code).not.toBe(0);
+        }
+        expect(seen).toHaveLength(2);
+        expect(seen).toEqual([undefined, undefined]);
+      } finally {
+        await new Promise<void>((done) => recorder.close(() => done()));
+      }
+
+      // The runtime itself, named by the flag, is refused too, with a hint at the flag that sends the token.
+      const flagged = await run("remote", ["job", "list", "--runtime-url", url], { VIBEFRAME_RUNTIME_TOKEN: token });
+      expect(flagged.code).not.toBe(0);
+      const refusal = JSON.parse(flagged.stderr) as { code: string; suggestion?: string };
+      expect(refusal.code).toBe("RUNTIME_UNAUTHORIZED");
+      expect(refusal.suggestion).toContain("--runtime-token");
+
+      // The pair of variables, and the flag with its own token, still reach it.
+      expect(parse<{ jobs: Job[] }>(await run("remote", ["job", "list"], { VIBEFRAME_RUNTIME_URL: url, VIBEFRAME_RUNTIME_TOKEN: token })).data.runtimeUrl).toBe(url);
+      expect(parse<{ jobs: Job[] }>(await run("remote", ["job", "list", ...byUrl()], { VIBEFRAME_RUNTIME_TOKEN: "wrong-token-0123456789abcdef" })).data.runtimeUrl).toBe(url);
     },
     TEST_TIMEOUT_MS,
   );

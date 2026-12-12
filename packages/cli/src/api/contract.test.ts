@@ -259,11 +259,11 @@ describe("jobs: submit, get, list, cancel, retry, approve", () => {
     expect(api.runtime.store.getJob(failing.job.id)?.state).toBe("completed");
   });
 
-  it("approves a job that waits for approval over HTTP, recorded as approved via http; a job that does not wait is a 409", async () => {
+  it("approves a job only with the approval token, recorded as approved via http; a job that does not wait is a 409", async () => {
     Object.assign(process.env, { XAI_API_KEY: "test-xai", VIBE_TAKES: "off" });
     net = createFakeProviderNetwork();
     net.install();
-    simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
+    const sim = simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
     const grok = { provider: "grok", prompt: "a paper boat drifts", duration: 5, output: "clip.mp4" };
     api = await startApiRuntime({
       prepare: (_root, stateDir) => {
@@ -276,14 +276,57 @@ describe("jobs: submit, get, list, cancel, retry, approve", () => {
 
     const { job } = await submit({ operation: "video.generate", params: grok });
     expect(job.state).toBe("waiting_approval");
-    const approved = await api.request("POST", `/v1/jobs/${job.id}/approve`);
-    expect(approved.status).toBe(200);
+
+    // The API token submits but never approves: an agent handed it cannot clear its own spend.
+    const withApiToken = await api.request("POST", `/v1/jobs/${job.id}/approve`);
+    expect(withApiToken.status).toBe(403);
+    expect(errorOf(withApiToken).code).toBe("APPROVAL_NOT_ALLOWED");
+    expect(api.runtime.store.getJob(job.id)?.state).toBe("waiting_approval");
+    expect(sim.counts.grok.submits).toBe(0);
+
+    // The approval token approves and does nothing else.
+    for (const [method, path, body] of [
+      ["GET", "/v1/jobs", undefined],
+      ["GET", `/v1/jobs/${job.id}`, undefined],
+      ["POST", "/v1/jobs", mockImage("by-approver.png")],
+    ] as const) {
+      const refused = await api.request(method, path, { token: api.approvalToken, body });
+      expect(refused.status, `${method} ${path}`).toBe(401);
+      expect(errorOf(refused).code).toBe("RUNTIME_UNAUTHORIZED");
+    }
+    expect(api.runtime.store.listJobs()).toHaveLength(1);
+
+    const approved = await api.request("POST", `/v1/jobs/${job.id}/approve`, { token: api.approvalToken });
+    expect(approved.status, approved.text).toBe(200);
     const after = data<{ job: Job }>(approved).job;
     expect(after.policy?.approvedBy?.via).toBe("http");
+    expect(approved.text).not.toContain(api.approvalToken);
 
-    const again = await api.request("POST", `/v1/jobs/${job.id}/approve`);
+    const again = await api.request("POST", `/v1/jobs/${job.id}/approve`, { token: api.approvalToken });
     expect(again.status).toBe(409);
     expect(errorOf(again).code).toBe("JOB_NOT_WAITING_APPROVAL");
+  });
+
+  it("refuses every approval over HTTP when authentication is off, leaving the job waiting with nothing sent", async () => {
+    Object.assign(process.env, { XAI_API_KEY: "test-xai", VIBE_TAKES: "off" });
+    net = createFakeProviderNetwork();
+    net.install();
+    const sim = simulateAsyncVideoProvider(net, { pollsUntilDone: 0 });
+    api = await startApiRuntime({
+      api: { auth: false },
+      prepare: (_root, stateDir) => {
+        const written = writePolicy(stateDir, { maxSpendUsd: "100.00", approvalThresholdUsd: "0.01" });
+        if (!written.ok) throw new Error(written.failure.error);
+      },
+    });
+    const { job } = await submit({ operation: "video.generate", params: { provider: "grok", prompt: "a paper boat drifts", duration: 5, output: "clip.mp4" } });
+    expect(job.state).toBe("waiting_approval");
+    const refused = await api.request("POST", `/v1/jobs/${job.id}/approve`, { token: null });
+    expect(refused.status).toBe(403);
+    expect(errorOf(refused)).toMatchObject({ code: "APPROVAL_NOT_ALLOWED" });
+    expect(errorOf(refused).message).toContain("authentication");
+    expect(api.runtime.store.getJob(job.id)?.state).toBe("waiting_approval");
+    expect(sim.counts.grok.submits).toBe(0);
   });
 });
 

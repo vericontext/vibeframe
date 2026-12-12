@@ -103,8 +103,12 @@ export interface Route {
   path: string;
   operationId: string;
   summary: string;
-  /** Every route needs the runtime's bearer token (when the runtime has auth on). */
-  auth: "bearer";
+  /**
+   * The credential the route takes, when the runtime has auth on: `bearer`
+   * is the API token; `approval` is the approval token, and only it (see
+   * `api/config.ts`). With auth off an `approval` route refuses everyone.
+   */
+  auth: "bearer" | "approval";
   /** `json`: a JSON object body (optional when `request.required` is false); `stream`: the raw body is the handler's; `none`: no body. */
   body: "json" | "stream" | "none";
   request?: { description: string; required: boolean; contentType?: string; schema: JsonSchema };
@@ -885,11 +889,16 @@ export const routes: readonly Route[] = [
     method: "POST",
     path: "/v1/jobs/{id}/approve",
     operationId: "approveJob",
-    summary: "Approve a job that waits for approval; it is recorded as approved over HTTP.",
-    auth: "bearer",
+    summary:
+      "Approve a job that waits for approval; it is recorded as approved over HTTP. Takes the approval token, not the API token, and is refused when the runtime runs without authentication.",
+    auth: "approval",
     body: "json",
     request: { description: "No fields are needed.", required: false, schema: { type: "object" } },
-    responses: { 200: { description: "The job after the approval.", schema: JOB_RESPONSE }, ...JOB_ERRORS },
+    responses: {
+      200: { description: "The job after the approval.", schema: JOB_RESPONSE },
+      403: { description: "Not the approval token, or the runtime runs without authentication (`APPROVAL_NOT_ALLOWED`); the job keeps waiting." },
+      ...JOB_ERRORS,
+    },
     handler: async (ctx) => {
       const result = await ctx.engine.approve(ctx.params.id, "http");
       return result.ok ? ok(200, { job: result.job }) : fail(result.failure);

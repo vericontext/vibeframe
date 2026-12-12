@@ -6,9 +6,10 @@
  * message, suggestion, retryable, errorKind, exitCode, data}}`, under the
  * HTTP status its code maps to: 400 for usage, validation and version
  * errors, 401 for a missing or wrong token, 402 for the budget, 403 for
- * the policy, approval and path or URL rules, 404 for anything not found,
- * 409 for idempotency and job-state conflicts, 413 for a body too large,
- * 502 for a remote artifact URL that could not be fetched, and 500
+ * the policy, approval and path or URL rules and for a request a web page
+ * sent, 404 for anything not found, 409 for idempotency and job-state
+ * conflicts, 413 for a body too large, 415 for a JSON body not sent as
+ * JSON, 502 for a remote artifact URL that could not be fetched, and 500
  * otherwise.
  */
 
@@ -27,6 +28,8 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   APPROVAL_REQUIRED: 403,
   PATH_NOT_ALLOWED: 403,
   URL_NOT_ALLOWED: 403,
+  ORIGIN_NOT_ALLOWED: 403,
+  HOST_NOT_ALLOWED: 403,
   WORKFLOW_PATH_OUTSIDE_ROOT: 403,
   NOT_FOUND: 404,
   IDEMPOTENCY_CONFLICT: 409,
@@ -38,6 +41,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   WORKFLOW_NOT_WAITING_APPROVAL: 409,
   WORKFLOW_NOT_RESUMABLE: 409,
   PAYLOAD_TOO_LARGE: 413,
+  UNSUPPORTED_MEDIA_TYPE: 415,
   REMOTE_FETCH_FAILED: 502,
 };
 

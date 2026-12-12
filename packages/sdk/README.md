@@ -17,6 +17,7 @@ vibe runtime start --show-api-token --json
 
 The ready line carries `apiUrl` and, with `--show-api-token`, `apiToken`.
 Without that flag, the token is in the runtime's `api-token` file in its state directory.
+Approving a job takes a second token, kept in the `api-approval-token` file beside it and never printed.
 
 ## Connect
 
@@ -26,9 +27,10 @@ import { createClient } from "@vibeframe/sdk";
 const client = createClient({ baseUrl: process.env.VIBEFRAME_RUNTIME_URL!, token: process.env.VIBEFRAME_RUNTIME_TOKEN });
 ```
 
-`createClient({ baseUrl, token, fetch })` returns a `VibeFrameClient`.
+`createClient({ baseUrl, token, approvalToken, fetch })` returns a `VibeFrameClient`.
 Pass `fetch` to use another implementation than the platform's.
-Every request sends `Authorization: Bearer <token>` and `VibeFrame-Schema-Version: 1`.
+Every request sends `Authorization: Bearer <token>` and `VibeFrame-Schema-Version: 1`, except `jobs.approve`, which sends `approvalToken`.
+The runtime approves only with the approval token, which opens no other route, so give `approvalToken` only to a client a person drives: whoever holds it can clear a job's spend.
 
 ## Calls
 
@@ -51,6 +53,7 @@ Jobs:
 - `client.jobs.subscribe(id, { lastEventId?, signal? })` is an async iterable of the job's events, which ends once the job is terminal.
   When the stream drops early, it reconnects with the last seq it yielded, a bounded number of times with a short backoff, and never yields a seq twice.
 - `client.jobs.cancel(id)`, `client.jobs.retry(id)` and `client.jobs.approve(id)` return the job after the action.
+  Without `approvalToken`, `approve` is refused with `APPROVAL_NOT_ALLOWED` and the job keeps waiting.
 
 Artifacts and receipts:
 

@@ -10,6 +10,15 @@
  * loopback host: a non-loopback bind without it is refused with
  * `API_BIND_UNSAFE` before the runtime takes its lock or binds anything.
  *
+ * Approving a job that waits for approval takes a second token, the
+ * approval token, from `VIBEFRAME_API_APPROVAL_TOKEN`, else from its file
+ * (`--api-approval-token-file`, else `<stateDir>/api-approval-token`),
+ * made and checked the same way. It is the only credential the approve
+ * route takes, and it opens no other route, so an agent handed the API
+ * token can submit work but cannot approve its own spend. The two tokens
+ * must differ. With authentication off there is no approval token, and
+ * nothing approves over HTTP.
+ *
  * `checkApiOptions` is the part that needs no disk writes and runs before
  * the lock; `resolveApiConfig` reads or creates the token file after it.
  */
@@ -21,7 +30,7 @@ import { resolve } from "node:path";
 
 import { httpApiError, usageError, type StructuredError } from "../commands/output.js";
 import { MAX_ARTIFACT_BYTES } from "../jobs/artifact-store.js";
-import { apiTokenPath } from "../jobs/paths.js";
+import { apiApprovalTokenPath, apiTokenPath } from "../jobs/paths.js";
 import { realPathOf } from "../utils/path-confine.js";
 import type { HostResolver, RemoteRequest } from "./ssrf.js";
 
@@ -32,6 +41,8 @@ export const DEFAULT_API_PORT = 0;
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 /** The environment variable that sets the API token instead of the token file. */
 export const API_TOKEN_ENV = "VIBEFRAME_API_TOKEN";
+/** The environment variable that sets the approval token instead of its file. */
+export const API_APPROVAL_TOKEN_ENV = "VIBEFRAME_API_APPROVAL_TOKEN";
 /** The shortest token accepted from the environment or a token file. */
 export const MIN_TOKEN_LENGTH = 16;
 
@@ -45,6 +56,10 @@ export interface ApiOptions {
   token?: string;
   /** Where the token is read from, or written to when missing. Default `<stateDir>/api-token`. */
   tokenFile?: string;
+  /** The approval token itself (tests); wins over the environment and its file. */
+  approvalToken?: string;
+  /** Where the approval token is read from, or written to when missing. Default `<stateDir>/api-approval-token`. */
+  approvalTokenFile?: string;
   /** Directories an HTTP caller's file parameters and `cwd` may name, besides its job workspace. */
   allowedRoots?: string[];
   /** The largest artifact upload accepted. Default `MAX_ARTIFACT_BYTES`. */
@@ -65,6 +80,8 @@ export interface CheckedApiOptions extends RemoteSeams {
   auth: boolean;
   token?: string;
   tokenFile?: string;
+  approvalToken?: string;
+  approvalTokenFile?: string;
   /** Resolved, symlinks followed. */
   allowedRoots: string[];
   maxUploadBytes: number;
@@ -78,6 +95,10 @@ export interface ApiConfig extends RemoteSeams {
   token: string | null;
   /** The file the token was read from or written to; null when it came from the environment or the caller, or auth is off. */
   tokenFile: string | null;
+  /** The only token the approve route takes; null when authentication is off. */
+  approvalToken: string | null;
+  /** Its file, as `tokenFile`. */
+  approvalTokenFile: string | null;
   allowedRoots: string[];
   maxBodyBytes: number;
   maxUploadBytes: number;
@@ -159,6 +180,8 @@ export function checkApiOptions(options: ApiOptions = {}): CheckedApiOptions {
     auth,
     ...(options.token !== undefined ? { token: options.token } : {}),
     ...(options.tokenFile !== undefined ? { tokenFile: resolve(options.tokenFile) } : {}),
+    ...(options.approvalToken !== undefined ? { approvalToken: options.approvalToken } : {}),
+    ...(options.approvalTokenFile !== undefined ? { approvalTokenFile: resolve(options.approvalTokenFile) } : {}),
     allowedRoots,
     maxUploadBytes,
     ...(options.resolveHost !== undefined ? { resolveHost: options.resolveHost } : {}),
@@ -201,10 +224,19 @@ function tokenFromFile(file: string): string {
   return checkToken(readFileSync(file, "utf-8").trim(), file);
 }
 
+/** A token from the caller, else the environment variable, else its file (created when missing). */
+function resolveToken(given: string | undefined, env: string, file: string): { token: string; file: string | null } {
+  if (given !== undefined) return { token: checkToken(given, "the runtime options"), file: null };
+  const fromEnv = process.env[env]?.trim();
+  if (fromEnv) return { token: checkToken(fromEnv, env), file: null };
+  return { token: tokenFromFile(file), file };
+}
+
 /**
- * The full configuration: the checked options plus the token, taken from
- * the caller, else `VIBEFRAME_API_TOKEN`, else the token file (created
- * when missing). Run after the runtime holds the state directory.
+ * The full configuration: the checked options plus the API token and the
+ * approval token, each taken from the caller, else its environment
+ * variable, else its file (created when missing). Run after the runtime
+ * holds the state directory.
  */
 export function resolveApiConfig(stateDir: string, checked: CheckedApiOptions): ApiConfig {
   const base = {
@@ -217,10 +249,16 @@ export function resolveApiConfig(stateDir: string, checked: CheckedApiOptions): 
     ...(checked.resolveHost !== undefined ? { resolveHost: checked.resolveHost } : {}),
     ...(checked.remoteRequest !== undefined ? { remoteRequest: checked.remoteRequest } : {}),
   };
-  if (!checked.auth) return { ...base, token: null, tokenFile: null };
-  if (checked.token !== undefined) return { ...base, token: checkToken(checked.token, "the runtime options"), tokenFile: null };
-  const fromEnv = process.env[API_TOKEN_ENV]?.trim();
-  if (fromEnv) return { ...base, token: checkToken(fromEnv, API_TOKEN_ENV), tokenFile: null };
-  const file = checked.tokenFile ?? apiTokenPath(stateDir);
-  return { ...base, token: tokenFromFile(file), tokenFile: file };
+  if (!checked.auth) return { ...base, token: null, tokenFile: null, approvalToken: null, approvalTokenFile: null };
+  const api = resolveToken(checked.token, API_TOKEN_ENV, checked.tokenFile ?? apiTokenPath(stateDir));
+  const approval = resolveToken(checked.approvalToken, API_APPROVAL_TOKEN_ENV, checked.approvalTokenFile ?? apiApprovalTokenPath(stateDir));
+  if (approval.token === api.token) {
+    refuse(
+      usageError(
+        "The approval token is the same as the API token, so whoever may submit work could also approve its spend.",
+        `Give ${API_APPROVAL_TOKEN_ENV} (or the approval token file) a different value, or remove it to have one generated.`,
+      ),
+    );
+  }
+  return { ...base, token: api.token, tokenFile: api.file, approvalToken: approval.token, approvalTokenFile: approval.file };
 }

@@ -1324,7 +1324,7 @@ class Engine implements JobEngine {
 
   private async approveJob(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
     // An approval threshold an agent could clear itself would be no control: an agent over MCP never approves.
-    // The user at the CLI and an application holding the runtime's API token (over HTTP) may.
+    // The user at the CLI may, and over HTTP whoever holds the runtime's approval token (the server checks it).
     if (via === "mcp") {
       return {
         ok: false,

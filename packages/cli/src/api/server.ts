@@ -4,15 +4,28 @@
  * Each request goes through the same steps, in order, and any step can
  * answer it with a structured error before the next one runs:
  *
- * 1. bearer authentication (`tokensEqual`), before routing, so a request
- *    without the token learns nothing, not even which paths exist (401);
- * 2. the route table: an unknown path is 404, a known path with another
+ * 1. requests a web page sends through the user's browser: any request
+ *    carrying an `Origin` header is refused (403 `ORIGIN_NOT_ALLOWED`; the
+ *    API serves programs, not pages, and answers no CORS preflight), and
+ *    on a runtime without authentication a `Host` that is not a loopback
+ *    name is refused (403 `HOST_NOT_ALLOWED`), which stops DNS rebinding;
+ * 2. bearer authentication (`tokensEqual`), before routing, so a request
+ *    without a token the runtime knows learns nothing, not even which
+ *    paths exist (401);
+ * 3. the route table: an unknown path is 404, a known path with another
  *    method 405;
- * 3. the schema version the request states in the `VibeFrame-Schema-Version`
+ * 4. the route's credential: the approve route takes only the approval
+ *    token (403 `APPROVAL_NOT_ALLOWED` for the API token, and for everyone
+ *    when authentication is off), and the approval token opens no other
+ *    route (401);
+ * 5. the schema version the request states in the `VibeFrame-Schema-Version`
  *    header (400 `SCHEMA_VERSION_UNSUPPORTED` unless it is the contract's);
- * 4. the JSON body, at most `maxBodyBytes` (413), parsed as an object (400),
- *    and its own `schemaVersion` checked as the header was;
- * 5. the route's handler; one that throws is a 500 `RUNTIME_ERROR` and the
+ * 6. the JSON body, at most `maxBodyBytes` (413), sent as
+ *    `application/json` (415 `UNSUPPORTED_MEDIA_TYPE`, which also refuses
+ *    the text/plain and form posts a page can send without a preflight),
+ *    parsed as an object (400), and its own `schemaVersion` checked as the
+ *    header was;
+ * 7. the route's handler; one that throws is a 500 `RUNTIME_ERROR` and the
  *    server keeps serving.
  *
  * What is left of a request body is read and discarded, up to a bound,
@@ -31,13 +44,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { httpApiError, jobError, usageError, type StructuredError } from "../commands/output.js";
+import { httpApiError, jobError, policyError, usageError, type StructuredError } from "../commands/output.js";
 import { CONTRACT_VERSION } from "../execution/contract.js";
 import type { JobStore } from "../jobs/store.js";
 import type { JobEngine } from "../runtime/engine.js";
 import { tokensEqual } from "../runtime/protocol.js";
 import type { WorkflowOrchestrator } from "../workflow/orchestrator.js";
-import { apiUrlOf, type ApiConfig } from "./config.js";
+import { apiUrlOf, isLoopbackHost, type ApiConfig } from "./config.js";
 import { errorBody, httpStatusOf } from "./errors.js";
 import { routes as defaultRoutes, type HttpMethod, type Route, type RouteContext, type RouteResult } from "./routes.js";
 import type { EventStream } from "./sse.js";
@@ -160,6 +173,22 @@ function headerOf(req: IncomingMessage, name: string): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+/** The host name of a `Host` header value: `[::1]:80` is `[::1]`, `localhost:80` is `localhost`. */
+function hostnameOf(host: string): string {
+  const value = host.trim();
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]");
+    return end > 0 ? value.slice(0, end + 1) : value;
+  }
+  const colon = value.indexOf(":");
+  return colon >= 0 && colon === value.lastIndexOf(":") ? value.slice(0, colon) : value;
+}
+
+/** The media type of a `Content-Type` header value, lower case, without parameters. */
+function mediaTypeOf(value: string | undefined): string {
+  return (value ?? "").split(";")[0].trim().toLowerCase();
+}
+
 function versionRefusal(requested: unknown): StructuredError {
   const shown = typeof requested === "string" ? requested : JSON.stringify(requested);
   return httpApiError(
@@ -240,12 +269,28 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
   const sendError = (res: ServerResponse, error: StructuredError, status = httpStatusOf(error), extra: Record<string, string> = {}) =>
     sendText(res, status, JSON.stringify(errorBody(error)), extra);
 
-  const authorized = (req: IncomingMessage): boolean => {
-    if (!config.auth || config.token === null) return true;
+  /** Which of the runtime's tokens the request carries: `open` when authentication is off, null for none it knows. */
+  const credentialOf = (req: IncomingMessage): "open" | "api" | "approval" | null => {
+    if (!config.auth || config.token === null) return "open";
     const header = headerOf(req, "authorization") ?? "";
     const bearer = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header);
-    return bearer !== null && tokensEqual(bearer[1], config.token);
+    if (bearer === null) return null;
+    if (tokensEqual(bearer[1], config.token)) return "api";
+    if (config.approvalToken !== null && tokensEqual(bearer[1], config.approvalToken)) return "approval";
+    return null;
   };
+
+  const unauthorized = (res: ServerResponse, message: string) =>
+    sendError(
+      res,
+      jobError(
+        "RUNTIME_UNAUTHORIZED",
+        message,
+        "Send Authorization: Bearer <token>, the token in the runtime's api-token file or VIBEFRAME_API_TOKEN.",
+      ),
+      401,
+      { "WWW-Authenticate": 'Bearer realm="vibeframe"' },
+    );
 
   const respond = async (res: ServerResponse, result: RouteResult) => {
     if ("error" in result) {
@@ -260,17 +305,35 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!authorized(req)) {
+    const origin = headerOf(req, "origin");
+    if (origin !== undefined) {
       await sendError(
         res,
-        jobError(
-          "RUNTIME_UNAUTHORIZED",
-          "The runtime refused the request: missing or wrong bearer token.",
-          "Send Authorization: Bearer <token>, the token in the runtime's api-token file or VIBEFRAME_API_TOKEN.",
+        httpApiError(
+          "ORIGIN_NOT_ALLOWED",
+          `The runtime refused a request from a web page (Origin ${origin}): a page in a browser could otherwise run jobs and spend on your provider keys.`,
+          "Call the API from a program or a server, which sends no Origin header; a page can reach it only through one.",
+          { origin },
         ),
-        401,
-        { "WWW-Authenticate": 'Bearer realm="vibeframe"' },
       );
+      return;
+    }
+    const host = headerOf(req, "host");
+    if (!config.auth && host !== undefined && !isLoopbackHost(hostnameOf(host))) {
+      await sendError(
+        res,
+        httpApiError(
+          "HOST_NOT_ALLOWED",
+          `The runtime runs without authentication and answers only loopback names, not Host ${host}: another name resolving here (DNS rebinding) could otherwise reach it from a web page.`,
+          "Use http://127.0.0.1:<port> or http://localhost:<port>, or start the runtime with authentication on.",
+          { host },
+        ),
+      );
+      return;
+    }
+    const credential = credentialOf(req);
+    if (credential === null) {
+      await unauthorized(res, "The runtime refused the request: missing or wrong bearer token.");
       return;
     }
 
@@ -296,6 +359,27 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
       return;
     }
     const { route, params } = found;
+    if (route.auth === "approval" && credential !== "approval") {
+      const open = credential === "open";
+      await sendError(
+        res,
+        policyError(
+          "APPROVAL_NOT_ALLOWED",
+          open
+            ? "Nothing approves over HTTP while the runtime runs without authentication: anything on this machine could approve its own spend."
+            : "Approving takes the runtime's approval token, not its API token: whoever may submit work must not also clear its spend.",
+          open
+            ? "Approve with: vibe job approve <id>, or restart the runtime with authentication on and send its approval token."
+            : "Send Authorization: Bearer <approval token>, from the runtime's api-approval-token file or VIBEFRAME_API_APPROVAL_TOKEN, or approve with: vibe job approve <id>",
+          { route: route.path },
+        ),
+      );
+      return;
+    }
+    if (route.auth !== "approval" && credential === "approval") {
+      await unauthorized(res, "The approval token only approves jobs; every other route takes the runtime's API token.");
+      return;
+    }
 
     const stated = headerOf(req, SCHEMA_VERSION_HEADER.toLowerCase());
     if (stated !== undefined && stated.trim() !== CONTRACT_VERSION) {
@@ -320,6 +404,19 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
         return;
       }
       if (raw.length > 0) {
+        const type = mediaTypeOf(headerOf(req, "content-type"));
+        if (type !== "application/json") {
+          await sendError(
+            res,
+            httpApiError(
+              "UNSUPPORTED_MEDIA_TYPE",
+              `${route.method} ${route.path} takes a JSON body sent as application/json, not ${type === "" ? "a body with no media type" : type}.`,
+              "Send Content-Type: application/json.",
+              { contentType: type },
+            ),
+          );
+          return;
+        }
         let parsed: unknown;
         try {
           parsed = JSON.parse(raw.toString("utf-8"));

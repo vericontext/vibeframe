@@ -87,19 +87,44 @@ On a loopback bind that is the same exposure as the loopback transport: any loca
 On a non-loopback bind the token and every request and response cross the network in clear text, and anyone who can read that traffic can take the token.
 VibeFrame does not terminate TLS; an operator who binds a non-loopback address must put the API behind TLS (a reverse proxy) or on a private network they trust.
 
+### Requests from a web page
+
+A page open in the user's browser can send requests to `127.0.0.1`, and on a runtime started with `--api-no-auth` nothing else would stop it.
+A cross-site `POST` with a `text/plain` or form body needs no CORS preflight, and DNS rebinding (a name the page controls that resolves to `127.0.0.1`) lets the page read the answers too.
+The API serves programs, not pages, so the server refuses those shapes before authentication, in this order:
+
+1. Any request that carries an `Origin` header is refused with 403 `ORIGIN_NOT_ALLOWED`.
+   Browsers send `Origin` on every cross-origin request except a plain `GET`, and the runtime answers no CORS preflight; Node's `fetch`, the SDK and the CLI send none.
+2. On a runtime without authentication, a `Host` header whose name is not a loopback name (`localhost`, `127.0.0.0/8`, `[::1]`) is refused with 403 `HOST_NOT_ALLOWED`, which stops DNS rebinding.
+   With authentication on, a rebound page has no token, so the `Host` is not checked, and a reverse proxy that keeps the client's `Host` still works.
+3. A non-empty body on a route that takes JSON must be sent as `application/json` (parameters such as `charset` allowed), or it is refused with 415 `UNSUPPORTED_MEDIA_TYPE`, so a form or `text/plain` post is refused even from a browser that sends no `Origin`.
+
+None of these refusals reaches a handler, so none runs or stores anything.
+A browser client is not supported: a page reaches the runtime only through a server of its own.
+
 ### Approval over HTTP
 
 ADR 0004 said only the user at the CLI approves, and the engine refused every approval whose `via` was not `cli`.
-M5 changes the rule to: an agent over MCP never approves.
-The engine now accepts an approval from `cli` and from `http`, and still refuses `mcp` with `APPROVAL_NOT_ALLOWED`, leaving the job waiting with nothing sent.
+An application such as a creative app needs an approve button its user presses, so M5 lets an approval arrive over HTTP, and the engine accepts `cli` and `http` and still refuses `mcp` with `APPROVAL_NOT_ALLOWED`, leaving the job waiting with nothing sent.
 
-The reasoning is that the holder of the runtime's API token is the operator.
-The token is created owner-only in the state directory or set by the operator in the environment, and an application holding it was given it by the operator on purpose, as the CLI user can read the lock file.
+The approve route takes a credential of its own, the approval token, so whoever may submit work is not by that alone able to clear its spend:
+
+- The approval token comes from `VIBEFRAME_API_APPROVAL_TOKEN`, else the file named by `--api-approval-token-file`, else `<stateDir>/api-approval-token`, made, checked and reused like the API token (32 random bytes, owner-only, refused when other users can read it).
+- `POST /v1/jobs/{id}/approve` takes only the approval token.
+  The API token there is 403 `APPROVAL_NOT_ALLOWED`, and the job keeps waiting.
+- The approval token opens no other route: sent anywhere else it is 401 `RUNTIME_UNAUTHORIZED`, so its holder can approve what someone else submitted and do nothing more.
+- The runtime refuses to start when the two tokens are equal.
+- With `--api-no-auth` there is no approval token, and the approve route refuses everyone with `APPROVAL_NOT_ALLOWED`: anything on the machine could otherwise approve its own spend.
+- The ready line names the approval token's file (`apiApprovalTokenFile`) and never the token, `--show-api-token` included.
+- The redactor holds the approval token as it holds the API token.
+- The SDK sends it only from `jobs.approve`, when the client was created with `approvalToken`.
+
+An operator hands an agent or an automated client the API token, and keeps the approval token with the person or the interface that approves.
 An approval over HTTP is recorded as such: the decision's `approvedBy.via` is `http`, so a receipt shows which surface cleared the threshold.
 
-The risk is the one ADR 0004 already names for the CLI, one step further: an operator who hands the API token to an agent, or puts it where an agent can read it, lets that agent approve its own spend.
-The token is the boundary, and VibeFrame cannot tell an application from an agent holding the same token.
-No MCP tool approves, and MCP never receives the API token.
+The boundary is the token file, not the process.
+An agent that runs as the same user can read `<stateDir>/api-approval-token`, as it can run `vibe job approve` in a shell; ADR 0004 names the same limit for the CLI.
+No MCP tool approves, and MCP receives neither token.
 
 Workflow approval is unchanged: `orchestrator.approve` still accepts only `cli`, and there is no HTTP route that approves or rejects a workflow run.
 A run started over HTTP that waits for approval is approved with `vibe workflow approve` on the runtime's state directory.
@@ -178,7 +203,8 @@ The workspace is inside the state directory, so that is the user config or the r
 - Only `http:` and `https:` are allowed; `file:`, `ftp:`, `data:` and every other scheme is refused.
 - The URL is parsed with WHATWG `URL`, which already turns decimal, hex, octal and short IPv4 forms into dotted quads.
 - `localhost` and any `.localhost` name are refused without a lookup.
-- The host is resolved once, through an injectable resolver (default `dns.promises.lookup` with every address), and the URL is refused when any address is not public: loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), carrier-grade NAT (`100.64.0.0/10`), unique-local (`fc00::/7`), unspecified (`0.0.0.0/8`, `::`), multicast and reserved, and IPv6 addresses that embed one of those IPv4 addresses (IPv4-mapped, IPv4-compatible, NAT64 `64:ff9b::/96`).
+- The host is resolved once, through an injectable resolver (default `dns.promises.lookup` with every address), and the URL is refused when any address is not public: loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), carrier-grade NAT (`100.64.0.0/10`), unique-local (`fc00::/7`), unspecified (`0.0.0.0/8`, `::`), multicast and reserved, the IETF protocol block (`192.0.0.0/24`), benchmarking (`198.18.0.0/15`), documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), discard-only (`100::/64`), and IPv6 addresses that embed one of those IPv4 addresses (IPv4-mapped, IPv4-compatible, NAT64 `64:ff9b::/96`).
+  The IPv6 tunnels and translations whose relay the guard cannot see past are refused whole, whatever address they carry: 6to4 (`2002::/16`), Teredo (`2001::/32`) and local-use NAT64 (`64:ff9b:1::/48`).
   An IP literal is checked without a lookup.
 - The connection goes to the address that was checked, not to a second lookup of the name: `node:http` or `node:https` gets a `lookup` pinned to it, while the `Host` header and the TLS server name stay the URL's host.
   So a name that resolves to a public address at the check and a private one a moment later (DNS rebinding) cannot move the connection.
@@ -260,18 +286,22 @@ It reads no state directory and no lock file.
 
 ## Error codes
 
-These are structured errors from `httpApiError` in `commands/output.ts`, except `RUNTIME_UNAUTHORIZED`, which is the existing `jobError` code.
+These are structured errors from `httpApiError` in `commands/output.ts`, except `RUNTIME_UNAUTHORIZED`, which is the existing `jobError` code, and `APPROVAL_NOT_ALLOWED`, the existing `policyError` code.
 
 | Code | Exit | HTTP | When |
 | --- | --- | --- | --- |
 | `SCHEMA_VERSION_UNSUPPORTED` | 2 | 400 | The header or body states a schema version other than `1`. |
-| `RUNTIME_UNAUTHORIZED` | 1 | 401 | The bearer token is missing or wrong. |
+| `RUNTIME_UNAUTHORIZED` | 1 | 401 | The bearer token is missing or wrong, or the approval token was sent to a route other than approve. |
+| `ORIGIN_NOT_ALLOWED` | 2 | 403 | The request carries an `Origin` header: a web page sent it. |
+| `HOST_NOT_ALLOWED` | 2 | 403 | On a runtime without authentication, the `Host` is not a loopback name. |
+| `APPROVAL_NOT_ALLOWED` | 2 | 403 | The approve route got the API token instead of the approval token, or the runtime runs without authentication. |
 | `PATH_NOT_ALLOWED` | 2 | 403 | A file parameter, a `cwd` or an import path is outside the workspace, the artifact store (inputs only) and the allowed roots. |
 | `URL_NOT_ALLOWED` | 2 | 403 | A remote artifact URL has another scheme or reaches a non-public address, directly or through a redirect. |
 | `ROUTE_NOT_FOUND` | 3 | 404 or 405 | No route has that path (404), or the path does not take that method (405, with `Allow`). |
 | `ARTIFACT_NOT_FOUND` | 3 | 404 | No artifact with that sha256. |
 | `RECEIPT_NOT_FOUND` | 3 | 404 | No receipt for that execution id, or the job has none yet. |
 | `PAYLOAD_TOO_LARGE` | 2 | 413 | A JSON body over 1 MiB, or an upload or import over the artifact size limit. |
+| `UNSUPPORTED_MEDIA_TYPE` | 2 | 415 | A non-empty body on a JSON route not sent as `application/json`. |
 | `REMOTE_FETCH_FAILED` | 1 | 502 | A remote URL did not resolve, answered with an error, redirected too often, or its body failed; retryable. |
 | `API_BIND_UNSAFE` | 2 | none | `vibe runtime start` with `--api-no-auth` on a non-loopback host; nothing binds. |
 
@@ -279,7 +309,7 @@ Every other structured error keeps its code and is answered under the status its
 
 - 400: `USAGE_ERROR`, `RUNTIME_PROTOCOL_ERROR`, and every other error that exits with the usage code (workflow validation included);
 - 402: `BUDGET_EXCEEDED`, `WORKFLOW_BUDGET_EXCEEDED`;
-- 403: `POLICY_DENIED`, `APPROVAL_NOT_ALLOWED`, `APPROVAL_REQUIRED`, `WORKFLOW_PATH_OUTSIDE_ROOT`;
+- 403: `POLICY_DENIED`, `APPROVAL_REQUIRED`, `WORKFLOW_PATH_OUTSIDE_ROOT`;
 - 404: `NOT_FOUND` and every code ending in `_NOT_FOUND` (`JOB_NOT_FOUND`, `WORKFLOW_RUN_NOT_FOUND`);
 - 409: `IDEMPOTENCY_CONFLICT`, `JOB_NOT_CANCELLABLE`, `JOB_ALREADY_TERMINAL`, `JOB_NOT_RETRYABLE`, `RETRY_NEEDS_ACKNOWLEDGEMENT`, `JOB_NOT_WAITING_APPROVAL`, `WORKFLOW_NOT_WAITING_APPROVAL`, `WORKFLOW_NOT_RESUMABLE`;
 - 500: anything else, including a handler that throws (`RUNTIME_ERROR`), after which the server keeps serving.
@@ -288,7 +318,7 @@ An error body is `{schemaVersion, error: {code, message, suggestion?, retryable,
 
 ## What is not built
 
-- TLS termination, multiple users or accounts, scoped or per-route tokens, token rotation without a restart, rate limiting, CORS and browser clients.
+- TLS termination, multiple users or accounts, scopes beyond the API token and the approval token, token rotation without a restart, rate limiting, CORS and browser clients.
 - Webhooks or callbacks, a WebSocket transport, and event streams for workflow runs or for all jobs at once.
 - HTTP routes for workflow resume, approve or reject, for job reject, and for the policy and budget, which stay CLI-only.
 - Routing the MCP server or any CLI command other than the six `vibe job` commands through HTTP, and removing the loopback transport.
@@ -306,12 +336,15 @@ Positive:
 - A client can lose its connection without losing events or cancelling work, and resume a stream from the last id it saw.
 - The committed OpenAPI document cannot drift from the served routes.
 - Nothing listens beyond loopback unless asked, and never without a token.
+- A web page in the user's browser cannot drive the API, with or without authentication.
+- An agent handed the API token cannot approve its own spend.
 - The existing CLI, MCP and loopback paths behave as before.
 
 Negative:
 
-- Whoever holds the API token can submit paid work and approve it; on a non-loopback bind, without TLS in front, anyone who can read the traffic can take the token.
-- The API is plain HTTP with one shared token, which suits one operator, not a team.
+- Whoever holds the API token can submit paid work, and whoever holds the approval token can approve it; on a non-loopback bind, without TLS in front, anyone who can read the traffic can take either.
+- An agent running as the operator's user can read both token files, as it can run the CLI.
+- The API is plain HTTP with two shared tokens, which suits one operator, not a team.
 - Redaction is a backstop with known gaps, not a guarantee, for keys outside the environment and for providers outside `providerRequest`.
 - Two transports serve the same runtime, so a change to how clients reach it must keep both in mind.
 - The CLI's HTTP client and the SDK are two small clients of one API, kept apart to avoid a workspace cycle.

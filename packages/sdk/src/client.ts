@@ -2,7 +2,8 @@
  * A typed client for the VibeFrame runtime's HTTP execution API.
  *
  * It uses the platform's `fetch` and web streams only, sends the runtime's
- * bearer token and `VibeFrame-Schema-Version: 1` on every request, and
+ * bearer token (the approval token for `jobs.approve`, the API token for
+ * everything else) and `VibeFrame-Schema-Version: 1` on every request, and
  * throws a `VibeFrameApiError` for every non-2xx answer. It decides
  * nothing itself: policy, budget, approval and path rules are the
  * runtime's, and their refusals come back as they are.
@@ -82,6 +83,7 @@ export interface JobsApi {
   subscribe(id: string, options?: SubscribeOptions): AsyncIterable<JobEvent>;
   cancel(id: string): Promise<Job>;
   retry(id: string, options?: { acknowledgeUnknown?: boolean }): Promise<Job>;
+  /** Sends the client's `approvalToken`, the only credential the runtime approves with. */
   approve(id: string): Promise<Job>;
 }
 
@@ -100,6 +102,8 @@ export interface ReceiptsApi {
 }
 
 interface Call {
+  /** The bearer token for this call instead of the API token. */
+  token?: string;
   query?: URLSearchParams;
   json?: unknown;
   body?: UploadBody;
@@ -168,6 +172,7 @@ export class VibeFrameClient {
   readonly artifacts: ArtifactsApi;
   readonly receipts: ReceiptsApi;
   readonly #token: string | undefined;
+  readonly #approvalToken: string | undefined;
   readonly #fetch: FetchLike;
 
   constructor(options: ClientOptions) {
@@ -176,6 +181,7 @@ export class VibeFrameClient {
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.#token = options.token;
+    this.#approvalToken = options.approvalToken;
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
     this.capabilities = {
@@ -199,7 +205,8 @@ export class VibeFrameClient {
       subscribe: (id, options) => this.#subscribe(id, options ?? {}),
       cancel: (id) => this.#jobAction(id, "cancel", {}),
       retry: (id, options) => this.#jobAction(id, "retry", options?.acknowledgeUnknown ? { acknowledgeUnknown: true } : {}),
-      approve: (id) => this.#jobAction(id, "approve", {}),
+      approve: async (id) =>
+        (await this.#json<{ job: Job }>("POST", `/v1/jobs/${segment(id)}/approve`, { json: {}, token: this.#approvalToken ?? this.#token })).job,
     };
     this.artifacts = {
       upload: (body, options) => this.#upload(body, options ?? {}),
@@ -220,7 +227,8 @@ export class VibeFrameClient {
   /** Send one request; a non-2xx answer is thrown as a `VibeFrameApiError`. */
   async #send(method: "GET" | "POST", path: string, call: Call = {}): Promise<Response> {
     const headers: Record<string, string> = { [SCHEMA_VERSION_HEADER]: SCHEMA_VERSION, Accept: "application/json", ...call.headers };
-    if (this.#token !== undefined) headers.Authorization = `Bearer ${this.#token}`;
+    const token = call.token ?? this.#token;
+    if (token !== undefined) headers.Authorization = `Bearer ${token}`;
     const init: FetchInit = { method, headers };
     if (call.json !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -271,7 +279,7 @@ export class VibeFrameClient {
     return { jobs, nextCursor };
   }
 
-  async #jobAction(id: string, action: "cancel" | "retry" | "approve", body: Record<string, unknown>): Promise<Job> {
+  async #jobAction(id: string, action: "cancel" | "retry", body: Record<string, unknown>): Promise<Job> {
     return (await this.#json<{ job: Job }>("POST", `/v1/jobs/${segment(id)}/${action}`, { json: body })).job;
   }
 

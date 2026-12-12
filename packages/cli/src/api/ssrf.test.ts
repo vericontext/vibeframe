@@ -239,4 +239,27 @@ describe("isBlockedAddress", () => {
       expect(isBlockedAddress(address), address).toBe(true);
     }
   });
+  it("blocks the special-purpose IPv4 ranges and the IPv6 tunnels and translations that can carry a private address", () => {
+    const blocked = [
+      "192.0.0.8", // IETF protocol assignments, 192.0.0.0/24
+      "192.0.2.10", // TEST-NET-1
+      "198.18.0.1", // benchmarking, 198.18.0.0/15
+      "198.19.255.254",
+      "198.51.100.7", // TEST-NET-2
+      "203.0.113.9", // TEST-NET-3
+      "2002:7f00:1::1", // 6to4 of 127.0.0.1
+      "2002:0a00:0001::", // 6to4 of 10.0.0.1
+      "2002:0808:0808::1", // 6to4 of a public address: the relay route itself is refused
+      "2001:0:4136:e378:8000:63bf:3fff:fdd2", // Teredo
+      "2001::1",
+      "64:ff9b:1::a00:1", // local-use NAT64, 64:ff9b:1::/48
+      "64:ff9b:1:ffff::1",
+      "2001:db8::1", // documentation
+      "100::1", // discard-only, 100::/64
+    ];
+    for (const address of blocked) expect(isBlockedAddress(address), address).toBe(true);
+    for (const address of ["198.20.0.1", "198.17.255.255", "192.0.3.1", "203.0.114.1", "2001:4860:4860::8888", "2001:200::1", "2003::1"]) {
+      expect(isBlockedAddress(address), address).toBe(false);
+    }
+  });
 });
