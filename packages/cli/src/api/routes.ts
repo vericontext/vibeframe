@@ -456,12 +456,6 @@ const artifactBody = (ref: { sha256: string; bytes: number; mimeType: string; pa
   artifact: { id: ref.sha256, sha256: ref.sha256, bytes: ref.bytes, mimeType: ref.mimeType, path: ref.path },
 });
 
-/** A Content-Length value as a byte count; undefined when absent or not a plain integer. */
-function declaredLength(raw: string | undefined): number | undefined {
-  const value = raw?.trim();
-  return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
-}
-
 function tooLargeFor(max: number, what: string): StructuredError {
   return httpApiError("PAYLOAD_TOO_LARGE", `${what} is larger than this runtime accepts (${max} bytes); nothing was stored.`, undefined, { maxBytes: max });
 }
@@ -558,7 +552,8 @@ async function importRemote(ctx: RouteContext, url: string): Promise<RouteResult
     return Array.isArray(value) ? value[0] : value;
   };
   // The body is stored as it arrives (nothing decodes it), so Content-Length describes exactly those bytes.
-  const declared = declaredLength(header("content-length"));
+  const rawLength = header("content-length")?.trim();
+  const declared = rawLength !== undefined && /^\d+$/.test(rawLength) ? Number(rawLength) : undefined;
   if (declared !== undefined && declared > max) {
     response.discard();
     return fail(tooLargeFor(max, "The remote file"));
@@ -595,8 +590,10 @@ async function importArtifact(ctx: RouteContext): Promise<RouteResult> {
 
 async function uploadArtifact(ctx: RouteContext): Promise<RouteResult> {
   const max = ctx.config.maxUploadBytes;
-  const declared = declaredLength(headerValue(ctx.req, "content-length"));
-  if (declared !== undefined && declared > max) return fail(tooLargeFor(max, "The upload"));
+  const rawLength = headerValue(ctx.req, "content-length");
+  const declared = rawLength !== undefined && /^\d+$/.test(rawLength) ? Number(rawLength) : undefined;
+  const tooLarge = () => httpApiError("PAYLOAD_TOO_LARGE", `The upload is larger than this runtime accepts (${max} bytes); nothing was stored.`, undefined, { maxBytes: max });
+  if (declared !== undefined && declared > max) return fail(tooLarge());
   if (declared === 0) return fail(usageError("The upload is empty."));
   const contentType = headerValue(ctx.req, "content-type")?.split(";")[0]?.trim();
   try {
@@ -606,10 +603,10 @@ async function uploadArtifact(ctx: RouteContext): Promise<RouteResult> {
       ...(contentType ? { mimeType: contentType } : {}),
       maxBytes: max,
     });
-    return ok(201, artifactBody(ref));
+    return ok(201, { artifact: { id: ref.sha256, sha256: ref.sha256, bytes: ref.bytes, mimeType: ref.mimeType, path: ref.path } });
   } catch (error) {
     if (error instanceof ArtifactIntegrityError) {
-      if (error.reason === "too-large") return fail(tooLargeFor(max, "The upload"));
+      if (error.reason === "too-large") return fail(tooLarge());
       return fail(usageError(`The upload did not match its Content-Length: ${error.message}; nothing was stored.`));
     }
     throw error;
