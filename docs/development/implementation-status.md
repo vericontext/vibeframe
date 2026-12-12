@@ -109,6 +109,21 @@ It says nothing about the behavior or output of any real provider.
 | A request whose `schemaVersion` is not `"1"` is refused. | UNVERIFIED | The check is in `executeOperation`; no test sends another version |
 | A retired catalog model is refused. | UNVERIFIED | The check calls `modelLifecycle`; no test uses a retired model |
 
+### File-access bounds
+
+A security review of the first M1 commits found that an output could be written outside the working directory, that FFmpeg would open any input regardless of its content, and that `operation_execute` was annotated as non-destructive while it overwrote files.
+The first was reproduced end to end (`"output":"../escaped.png"` wrote a file one directory up); the FFmpeg 8.1 build used here refused the playlist trick on its own, which older builds are not guaranteed to do.
+These rows record the fix.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A relative output that climbs out of the working directory is refused for CLI and MCP callers, and nothing is written. | UNIT-VERIFIED | `execute.bounds.test.ts`: "refuses a relative output that climbs out of the working directory" |
+| An MCP caller cannot read or write outside its workspace, through an absolute path, a symlinked directory, or a dangling symlink; a CLI caller may still name an absolute output. | UNIT-VERIFIED | `execute.bounds.test.ts`: the absolute-path, symlink, and "MCP inputs" tests |
+| String parameters with control characters are refused (a newline in a prompt is allowed). | UNIT-VERIFIED | `execute.bounds.test.ts`: "refuses control characters", "still allows a newline in a prompt" |
+| An input is accepted only when its magic bytes are a type the operation lists; a playlist named `.png` is refused by resize, thumbnail, and inspect. | LOCAL-INTEGRATION-VERIFIED | `execute.bounds.test.ts`: "refuses a playlist disguised as an image" (runs FFmpeg); the built CLI refused the same file |
+| Every FFmpeg and ffprobe call opens its input with the file protocol only and the media demuxers only. | LOCAL-INTEGRATION-VERIFIED | `execute.bounds.test.ts`: "keeps FFmpeg on the file protocol and the media demuxers" |
+| No operation replaces a file: an existing output is refused, the mock writes with `wx`, and FFmpeg runs with `-n`, so the `destructive: false` annotation holds. | UNIT-VERIFIED | `execute.bounds.test.ts`: "no operation replaces a file", "refuses a resize onto an existing file" |
+
 ### Schemas, MCP and compatibility
 
 | Claim | Tag | Evidence |

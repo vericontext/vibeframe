@@ -11,7 +11,7 @@ import { resolve, relative } from "node:path";
  * Check if a string contains control characters (below ASCII 0x20,
  * excluding tab=0x09, newline=0x0a, carriage return=0x0d).
  */
-function hasControlChars(str: string): boolean {
+export function hasControlChars(str: string): boolean {
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
     if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {

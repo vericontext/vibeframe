@@ -15,6 +15,7 @@ import { extname } from "node:path";
 import { hashFile } from "../takes/take.js";
 import { commandExists, execSafe } from "../utils/exec-safe.js";
 import type { Artifact, ArtifactMediaType, ValidationCheck } from "./contract.js";
+import { SAFE_INPUT_ARGS } from "./local-media.js";
 
 /** The MIME type each supported output extension promises. */
 export const EXTENSION_MIME: Readonly<Record<string, string>> = {
@@ -49,6 +50,9 @@ export function detectMime(head: Buffer): string {
     if (brand === "M4A " || brand === "M4B ") return "audio/mp4";
     return "video/mp4";
   }
+  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return "video/x-matroska";
+  if (head.length >= 4 && head.toString("ascii", 0, 4) === "OggS") return "audio/ogg";
+  if (head.length >= 4 && head.toString("ascii", 0, 4) === "fLaC") return "audio/flac";
   if (head.length >= 3 && head.toString("ascii", 0, 3) === "ID3") return "audio/mpeg";
   if (head.length >= 2 && head[0] === 0xff && (head[1] & 0xe0) === 0xe0) return "audio/mpeg";
   return UNKNOWN_MIME;
@@ -92,7 +96,7 @@ export function headerDimensions(bytes: Buffer, mime: string): { width: number; 
 export async function probeDimensions(path: string): Promise<{ width: number; height: number } | undefined> {
   if (!commandExists("ffprobe")) return undefined;
   try {
-    const { stdout } = await execSafe("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", path], { timeout: 30000 });
+    const { stdout } = await execSafe("ffprobe", ["-v", "error", ...SAFE_INPUT_ARGS, "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", path], { timeout: 30000 });
     const stream = (JSON.parse(stdout) as { streams?: Array<{ width?: number; height?: number }> }).streams?.[0];
     return stream?.width && stream.height ? { width: stream.width, height: stream.height } : undefined;
   } catch {

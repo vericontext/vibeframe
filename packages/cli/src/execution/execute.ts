@@ -9,15 +9,23 @@
  * runs, its outputs are hashed and validated, and a receipt is returned;
  * a provider failure or a failed check gives a receipt with status failed.
  *
+ * File access is bounded before anything runs. An MCP caller (an agent)
+ * may only read and write inside its workspace, absolute paths and
+ * symlinks included; a CLI caller may name any absolute path, but a
+ * relative output may not climb out of the working directory. An input
+ * must be a media type the operation accepts by its magic bytes, not its
+ * name, and an output that already exists is refused: operations never
+ * replace a file.
+ *
  * A paid image.generate goes through executeImageGenerate, which records
  * the take; the receipt links that take and copies its cost, so the cost is
  * recorded once. The mock provider and local operations record no take.
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { findModel, modelLifecycle } from "@vibeframe/ai-providers";
 
@@ -25,7 +33,9 @@ import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import { failureFromError, generalError, notFoundError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
+import { InputError, validateOutputPath } from "../commands/validate.js";
 import { globalTakeStore, readTake, takeStoreFor } from "../takes/take.js";
+import { hasControlChars } from "../utils/input-validation.js";
 import { resolveProvider } from "../utils/provider-resolver.js";
 import { artifactFor, detectFileMime, mimeForExtension, validateOutput, type ExpectedOutput } from "./artifacts.js";
 import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, getCapability, listCapabilities } from "./capabilities.js";
@@ -87,6 +97,7 @@ export function checkParameters(operation: string, schema: ParametersSchema, par
       spec.type === "string" ? typeof value === "string" : spec.type === "integer" ? Number.isInteger(value) : typeof value === "number" && Number.isFinite(value);
     if (!typeOk) return usageError(`Parameter "${name}" of ${operation} must be ${spec.type === "integer" ? "an integer" : `a ${spec.type}`}.`);
     if (typeof value === "string") {
+      if (hasControlChars(value)) return usageError(`Parameter "${name}" of ${operation} contains control characters.`);
       if (spec.minLength !== undefined && value.length < spec.minLength) return usageError(`Parameter "${name}" of ${operation} must not be empty.`);
       if (spec.enum && !spec.enum.includes(value)) return usageError(`Parameter "${name}" of ${operation} must be one of: ${spec.enum.join(", ")}; got "${value}".`);
       if (spec.pattern && !new RegExp(spec.pattern).test(value)) return usageError(`Parameter "${name}" of ${operation} must match ${spec.pattern}.`);
@@ -99,6 +110,82 @@ export function checkParameters(operation: string, schema: ParametersSchema, par
   const missing = schema.required.filter((name) => params[name] === undefined);
   if (missing.length > 0) return usageError(`${operation} requires parameter${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}.`);
   return undefined;
+}
+
+// ── file access ────────────────────────────────────────────────────────────
+
+/** True when anything, a dangling symlink included, is at `path`. */
+function occupied(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `path` with every symlink in its existing part resolved; the missing tail
+ * is kept as written. Throws on a dangling symlink, whose target cannot be
+ * checked.
+ */
+function realPathOf(path: string): string {
+  const missing: string[] = [];
+  let current = path;
+  while (!occupied(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  return resolve(realpathSync(current), ...missing);
+}
+
+function isInside(path: string, root: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Resolve a file parameter within the caller's bounds. MCP callers stay
+ * inside ctx.cwd after symlinks are followed; CLI callers keep the CLI's
+ * rule (validateOutputPath) for outputs and may read any input.
+ */
+export function resolveFileParam(name: string, value: string, ctx: ExecutionContext, role: "input" | "output"): { path: string } | { failure: StructuredError } {
+  if ([...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
+    return { failure: usageError(`Parameter "${name}" contains control characters.`) };
+  }
+  const path = resolve(ctx.cwd, value);
+  if (ctx.via === "mcp") {
+    let inside: boolean;
+    try {
+      inside = isInside(realPathOf(path), realPathOf(ctx.cwd));
+    } catch {
+      inside = false;
+    }
+    if (!inside) {
+      return { failure: usageError(`Parameter "${name}" points outside the workspace (${ctx.cwd}). Agents may only read and write files inside it.`) };
+    }
+    return { path };
+  }
+  if (role === "input") return { path };
+  try {
+    return { path: validateOutputPath(value, ctx.cwd) };
+  } catch (error) {
+    if (error instanceof InputError) return { failure: usageError(error.message) };
+    throw error;
+  }
+}
+
+/** Refuse an output that already exists: an operation never replaces a file. */
+function existingOutput(operation: string, raw: string, path: string): StructuredError | undefined {
+  if (!occupied(path)) return undefined;
+  return usageError(`${operation} will not overwrite ${raw}: the file already exists.`, "Choose a new output path, or remove the old file first.");
+}
+
+/** True when `mime` matches one of the descriptor's accepted types (`image/*` style wildcards allowed). */
+function acceptsMime(accepted: readonly string[], mime: string): boolean {
+  return accepted.some((type) => (type.endsWith("/*") ? mime.startsWith(type.slice(0, -1)) : type === mime));
 }
 
 // ── image.generate ─────────────────────────────────────────────────────────
@@ -114,11 +201,15 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
       return refuse(usageError(`Parameter "${name}" is not supported by provider "${provider}" for image.generate. Supported: ${entry.parameters.join(", ")}.`));
     }
   }
-  const output = resolve(ctx.cwd, params.output as string);
+  const resolved = resolveFileParam("output", params.output as string, ctx, "output");
+  if ("failure" in resolved) return refuse(resolved.failure);
+  const output = resolved.path;
   const outputMime = mimeForExtension(output);
   if (!outputMime || !IMAGE_OUTPUT_TYPES.includes(outputMime)) {
     return refuse(usageError(`image.generate writes .png, .jpg, .jpeg, or .webp, not ${params.output as string}.`));
   }
+  const exists = existingOutput("image.generate", params.output as string, output);
+  if (exists) return refuse(exists);
   const prompt = params.prompt as string;
 
   if (entry.mock) {
@@ -130,7 +221,7 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
     return {
       run: async () => {
         await mkdir(dirname(output), { recursive: true });
-        await writeFile(output, renderMockPng({ prompt, width, height, seed }));
+        await writeFile(output, renderMockPng({ prompt, width, height, seed }), { flag: "wx" });
         return { provider: MOCK_PROVIDER, model: null, inputs: [], outputs: [{ path: output, mimeType: outputMime, width, height }], cost: NO_COST };
       },
     };
@@ -209,19 +300,38 @@ async function imageCost(
 const FFMPEG_MISSING = () =>
   generalError("FFmpeg not found", "Install with: brew install ffmpeg (macOS) or apt install ffmpeg (Linux). Run `vibe doctor` for details.");
 
-/** The checks every local operation shares: the input exists and FFmpeg is installed. */
-function prepareInput(params: Params, ctx: ExecutionContext): { input: string } | { failure: StructuredError } {
-  const input = resolve(ctx.cwd, params.input as string);
+/**
+ * The checks every local operation shares: the input is within bounds,
+ * exists, is a type the operation accepts by its magic bytes, and FFmpeg
+ * is installed.
+ */
+async function prepareInput(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<{ input: string; mime: string } | { failure: StructuredError }> {
+  const resolved = resolveFileParam("input", params.input as string, ctx, "input");
+  if ("failure" in resolved) return resolved;
+  const input = resolved.path;
   if (!existsSync(input)) return { failure: notFoundError(params.input as string) };
+  const mime = await detectFileMime(input);
+  if (!acceptsMime(descriptor.inputMediaTypes, mime)) {
+    return {
+      failure: usageError(
+        `${descriptor.operation} cannot read ${params.input as string}: its content is ${mime}, not one of ${descriptor.inputMediaTypes.join(", ")}.`,
+        "The type comes from the file's leading bytes, not its name.",
+      ),
+    };
+  }
   if (!ffmpegToolsAvailable()) return { failure: FFMPEG_MISSING() };
-  return { input };
+  return { input, mime };
 }
 
 function prepareOutput(operation: string, params: Params, ctx: ExecutionContext, input: string, allowed: readonly string[]): { output: string; mime: string } | { failure: StructuredError } {
-  const output = resolve(ctx.cwd, params.output as string);
+  const resolved = resolveFileParam("output", params.output as string, ctx, "output");
+  if ("failure" in resolved) return resolved;
+  const output = resolved.path;
   const mime = mimeForExtension(output);
   if (!mime || !allowed.includes(mime)) return { failure: usageError(`${operation} cannot write ${params.output as string}: unsupported output type.`) };
   if (output === input) return { failure: usageError(`${operation} needs an output different from its input.`) };
+  const exists = existingOutput(operation, params.output as string, output);
+  if (exists) return { failure: exists };
   return { output, mime };
 }
 
@@ -254,8 +364,8 @@ async function runToOutput(
   };
 }
 
-function prepareResize(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Prepared {
-  const checked = prepareInput(params, ctx);
+async function prepareResize(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  const checked = await prepareInput(descriptor, params, ctx);
   if ("failure" in checked) return checked;
   const target = prepareOutput("media.resize", params, ctx, checked.input, descriptor.outputMediaTypes);
   if ("failure" in target) return target;
@@ -268,14 +378,14 @@ function prepareResize(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
 }
 
 async function prepareThumbnail(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
-  const checked = prepareInput(params, ctx);
+  const checked = await prepareInput(descriptor, params, ctx);
   if ("failure" in checked) return checked;
   const target = prepareOutput("media.thumbnail", params, ctx, checked.input, descriptor.outputMediaTypes);
   if ("failure" in target) return target;
   const width = params.width as number;
   const height = params.height as number;
   const time = params.time as number | undefined;
-  if (time !== undefined && (await detectFileMime(checked.input)).startsWith("image/")) {
+  if (time !== undefined && checked.mime.startsWith("image/")) {
     return refuse(usageError('Parameter "time" of media.thumbnail applies to video inputs only.'));
   }
   return {
@@ -284,8 +394,8 @@ async function prepareThumbnail(descriptor: CapabilityDescriptor, params: Params
   };
 }
 
-function prepareInspect(_descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Prepared {
-  const checked = prepareInput(params, ctx);
+async function prepareInspect(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  const checked = await prepareInput(descriptor, params, ctx);
   if ("failure" in checked) return checked;
   return {
     run: async () => {

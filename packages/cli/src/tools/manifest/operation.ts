@@ -47,7 +47,7 @@ export const operationExecuteTool = defineTool({
   title: "Execute Operation",
   annotations: { readOnly: false, destructive: false, openWorld: true },
   description:
-    "Run one operation through the execution contract and return its receipt: what ran, input and output artifacts by sha256 with MIME and dimensions, cost with its basis and take id for paid runs, and technical validation. Unknown operations, parameters, providers, or models are refused before anything runs. image.generate with a real provider is paid; provider mock and the media.* operations are free and local. Parameters per operation: capability_list.",
+    "Run one operation through the execution contract and return its receipt: what ran, input and output artifacts by sha256 with MIME and dimensions, cost with its basis and take id for paid runs, and technical validation. Unknown operations, parameters, providers, or models are refused before anything runs. Paths must stay inside the workspace, inputs must be real media by their content, and an output that already exists is refused (nothing is overwritten). image.generate with a real provider is paid; provider mock and the media.* operations are free and local. Parameters per operation: capability_list.",
   schema: z.object({
     operation: z.string().describe("Operation id, e.g. image.generate, media.resize, media.thumbnail, media.inspect."),
     params: z.record(z.unknown()).optional().describe("Operation parameters as a JSON object; see capability_list for each operation's schema."),
