@@ -251,6 +251,34 @@ describe("maximum duration of a sync job", () => {
   });
 });
 
+describe("the charge of a late sync run", () => {
+  it("keeps the estimate committed when a paid sync run that max_duration ended finishes with only an estimate", async () => {
+    process.env.OPENAI_API_KEY = "test-openai";
+    delete process.env.VIBE_TAKES;
+    setPolicy({ maxSpendUsd: LIMIT, maxDurationSeconds: 60 });
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    const slow = createJobEngine({ store, stateDir, concurrency: 1, pollIntervalMs: 1000, now: () => new Date(Date.now() + ahead), hooks: { beforeRun: () => held } });
+    try {
+      const submitted = await slow.submit({ operation: "image.generate", params: { provider: "openai", prompt: "a title card", output: "paid.png" }, cwd: project, via: "cli" });
+      if (!submitted.ok) throw new Error(`${submitted.failure.code}: ${submitted.failure.error}`);
+      const id = submitted.job.id;
+      const committed = job(id).reservation?.usd;
+      expect(committed).toBeDefined();
+      ahead = 61_000;
+      await slow.tick();
+      release();
+      await slow.idle();
+      // Image providers report no usage: the late result carries an estimate, which adds nothing to the estimate already committed.
+      expect((store.events(id).find((e) => e.type === "late_result")?.data?.cost as { basis: string }).basis).toBe("estimate");
+      expect(job(id).reservation).toEqual({ usd: committed, state: "committed" });
+      expect(store.budget(LIMIT)).toMatchObject({ reserved: "0.00", settled: committed });
+    } finally {
+      slow.halt();
+    }
+  });
+});
+
 describe("charges of unpriced work", () => {
   it("counts the reported charge of a job that reserved nothing toward settled spend", async () => {
     vi.mocked(expectedVideoCostUsd).mockImplementation(async () => undefined);

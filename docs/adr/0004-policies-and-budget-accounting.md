@@ -236,7 +236,7 @@ A job past it is ended with a `POLICY_DENIED` job error whose message names `max
 
 - a local job in `running` fails and releases;
 - a paid job in `running` fails, and its hold is committed, because the paid call may still bill;
-- a sync run cannot be interrupted, so a job ended in `running` may still finish its run: the job stays failed, and what the run produced (its outputs, the take, the receipt status and cost) is recorded on the job as its artifacts and in a `late_result` event, so the record matches the files on disk;
+- a sync run cannot be interrupted, so a job ended in `running` may still finish its run: the job stays failed, and what the run produced (its outputs, the take, the receipt status and cost) is recorded on the job as its artifacts and in a `late_result` event, so the record matches the files on disk, and a charge the run reported or metered above what the job's end settled is added to settled spend (`recordCharge`, a `settled` event with `late: true`); an estimate adds nothing, as for any job without a hold, and settled spend is never lowered;
 - a job in `waiting_external` is cancelled at the provider where the provider can cancel (`cancel_requested`, released once a poll confirms the cancel), and otherwise fails with its hold committed.
 
 Jobs in `submitting` or `collecting` are left to finish, and `queued` and `waiting_approval` jobs are not timed.

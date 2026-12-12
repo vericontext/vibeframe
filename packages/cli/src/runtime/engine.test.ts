@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ACTIVE_STATES } from "../jobs/states.js";
 import { openJobStore, type Job, type JobStore } from "../jobs/store.js";
-import { createJobEngine, type JobEngine, type JobEngineHooks } from "./engine.js";
+import { createJobEngine, lateCharge, type JobEngine, type JobEngineHooks } from "./engine.js";
 import { startRuntime, type RuntimeHandle } from "./runtime.js";
 
 const SCHEMA = JSON.parse(
@@ -227,5 +227,22 @@ describe("recovery of sync jobs", () => {
     expect(second.recovery.actions).toEqual([expect.objectContaining({ jobId: submitted.job.id, from: "running", to: "failed" })]);
     await second.stop();
     runtimes.splice(runtimes.indexOf(second), 1);
+  });
+});
+
+describe("lateCharge", () => {
+  const reported = (usd: number) => ({ usd, currency: "USD" as const, basis: "reported" as const, verified: true });
+  it("adds a reported charge above the estimate the job's end committed, and nothing at or below it", () => {
+    const committed = { reservation: { usd: "0.50", state: "committed" as const } };
+    expect(lateCharge(committed, reported(0.8))).toBe("0.30");
+    expect(lateCharge(committed, reported(0.5))).toBeUndefined();
+    expect(lateCharge(committed, reported(0.2))).toBeUndefined();
+  });
+
+  it("adds the whole charge when nothing was settled, and nothing for an estimate", () => {
+    expect(lateCharge({}, reported(0.211))).toBe("0.211");
+    expect(lateCharge({ reservation: { usd: "0.50", state: "released" } }, reported(0.1))).toBe("0.10");
+    expect(lateCharge({}, { usd: 0.211, currency: "USD", basis: "estimate", verified: false })).toBeUndefined();
+    expect(lateCharge({}, null)).toBeUndefined();
   });
 });

@@ -75,7 +75,7 @@ import {
   type TransitionBudget,
 } from "../jobs/store.js";
 import type { BudgetSnapshot, CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
-import { ZERO, compare, formatUsd, fromEstimatorUsd, parseUsd } from "../policy/money.js";
+import { ZERO, compare, formatUsd, fromEstimatorUsd, parseUsd, sub } from "../policy/money.js";
 import { evaluatePolicy, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { settleSubmittedTake } from "../takes/settle.js";
 import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
@@ -282,6 +282,22 @@ function unapproved(job: Job, decision: PolicyDecision, operation: string): Stru
     `Retry it to wait for approval: vibe job retry ${job.id}`,
     { jobId: job.id },
   );
+}
+
+/**
+ * What a run that finished after its job ended still adds to settled spend:
+ * the charge it reported or metered, less what the job's end already
+ * settled (the estimate it committed, if any). Undefined when nothing is
+ * added: no reported charge (an estimate is not spend without a hold), or a
+ * charge no higher than what is settled. Never lowers settled spend, since
+ * the ledger only grows.
+ */
+export function lateCharge(job: Pick<Job, "reservation">, cost: ReceiptCost | null | undefined): string | undefined {
+  const charged = reportedCharge(cost);
+  if (charged === undefined) return undefined;
+  const settled = job.reservation && (job.reservation.state === "committed" || job.reservation.state === "confirmed") ? parseUsd(job.reservation.usd) : ZERO;
+  const extra = sub(parseUsd(charged), settled);
+  return compare(extra, ZERO) > 0 ? formatUsd(extra) : undefined;
 }
 
 /** Keep the hold of a job the provider may still bill, settled at its estimate. */
@@ -667,6 +683,8 @@ class Engine implements JobEngine {
         },
         { type: "late_result", data: { status: receipt.status, state: current.state, outputs: receipt.outputs.map((o) => o.path), cost: receipt.cost } },
       );
+      const extra = lateCharge(current, receipt.cost);
+      if (extra !== undefined) this.store.recordCharge(id, extra, { late: true });
       return;
     }
     // An output that failed validation was still produced (and billed); a provider error of an ambiguous kind may have been billed.

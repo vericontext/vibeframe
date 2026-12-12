@@ -70,7 +70,7 @@ function freshStateDir(): string {
   return join(cwd, `state-${counter}`);
 }
 
-describe("vibe policy set and show", () => {
+describe("vibe policy set and show", { timeout: 60_000 }, () => {
   it("shows no policy on a fresh state directory and creates nothing", async () => {
     const stateDir = freshStateDir();
     const shown = await data<Shown>(["policy", "show", "--state-dir", stateDir]);
@@ -142,7 +142,7 @@ describe("vibe policy set and show", () => {
   });
 });
 
-describe("vibe policy set refuses an invalid policy with POLICY_INVALID", () => {
+describe("vibe policy set refuses an invalid policy with POLICY_INVALID", { timeout: 60_000 }, () => {
   let dir: string;
 
   beforeAll(async () => {

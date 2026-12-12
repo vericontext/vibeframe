@@ -200,6 +200,20 @@ describe("settle and release", () => {
     expect(store({ readOnly: true }).budget("1.00")).toMatchObject({ settled: "0.8125" });
   });
 
+  it("adds a charge reported after a job ended to settled spend, once, across reopen, and refuses a non-positive one", () => {
+    const s = store();
+    const ended = s.createJob({ request: request("ended"), reserve: { usd: "0.50", limit: "1.00" } });
+    s.transition(ended.id, "running");
+    s.transition(ended.id, "failed", {}, "max_duration", { settle: { usd: "0.50", status: "committed" } });
+    const event = s.recordCharge(ended.id, "0.25", { late: true });
+    expect(event).toMatchObject({ type: "settled", data: { late: true, usd: "0.25", status: "confirmed", reserved: null } });
+    expect(s.budget("1.00")).toEqual({ limit: "1.00", reserved: "0.00", settled: "0.75", remaining: "0.25" });
+    expect(() => s.recordCharge(ended.id, "0")).toThrow(RangeError);
+    expect(() => s.recordCharge(ended.id, "-1")).toThrow();
+    s.close();
+    expect(store({ readOnly: true }).budget("1.00")).toMatchObject({ settled: "0.75" });
+  });
+
   it("can settle above the reservation, leaving a negative remaining figure", () => {
     const s = store();
     const job = s.createJob({ request: request(), reserve: { usd: "0.90", limit: "1.00" } });

@@ -528,6 +528,12 @@ export interface JobStore {
     event?: { type: string; data?: Record<string, unknown> }
   ): Job;
   appendEvent(jobId: string, type: string, data?: Record<string, unknown>): JobEvent;
+  /**
+   * Add a confirmed charge to settled spend for a job whose attempt already
+   * ended (a run that reported its charge after the job was ended), with a
+   * `settled` event, in one commit. `usd` is a decimal string above zero.
+   */
+  recordCharge(jobId: string, usd: string, data?: Record<string, unknown>): JobEvent;
   getJob(jobId: string): Job | undefined;
   listJobs(filter?: { state?: JobState | readonly JobState[] }): Job[];
   events(jobId: string, options?: { after?: number }): JobEvent[];
@@ -895,6 +901,19 @@ class JournalJobStore implements JobStore {
     const at = new Date().toISOString();
     const event = this.nextEvent(job, at, type, data === undefined ? undefined : clone(data));
     this.commit(at, [{ op: "event", event }]);
+    return clone(event);
+  }
+
+  recordCharge(jobId: string, usd: string, data: Record<string, unknown> = {}): JobEvent {
+    this.writable();
+    const job = this.require(jobId);
+    rejectBinary(data, "event");
+    const amount = parseUsd(usd);
+    if (compare(amount, ZERO) <= 0) throw new RangeError(`A charge must be above zero, not ${usd}`);
+    const at = new Date().toISOString();
+    const charged = formatUsd(amount);
+    const event = this.nextEvent(job, at, "settled", { ...clone(data), usd: charged, status: "confirmed", reserved: null });
+    this.commit(at, [{ op: "budget", kind: "charge", jobId, usd: charged, status: "confirmed" }, { op: "event", event }]);
     return clone(event);
   }
 

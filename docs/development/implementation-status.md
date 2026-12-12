@@ -670,7 +670,7 @@ Run alone with `pnpm -F @vibeframe/cli exec vitest run src/runtime/budget.networ
 
 ### Fixes after the M3 gate
 
-The commit security review and the judge's notes found five gaps after M3 passed its gate.
+The commit security review and the judge's notes found five gaps after M3 passed its gate, and the review of their fix found a sixth (a late run's charge).
 Each has a test that fails on the gated code and passes now.
 
 | Claim | Tag | Evidence |
@@ -680,6 +680,9 @@ Each has a test that fails on the gated code and passes now.
 | A sync job that `max_duration` ended in `running` stays failed when its run finishes later, and the outputs the run still wrote are recorded as its artifacts and in a `late_result` event. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "keeps a sync job that max_duration ended failed, and records the result its run still produced" |
 | A charge the provider reported for unpriced work that reserved nothing is settled spend and lowers `remaining`, once, across reopen. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "counts the reported charge of a job that reserved nothing toward settled spend"; `jobs/budget.test.ts`: "counts a confirmed charge of a job with no reservation as settled spend, once, across reopen" |
 | A disallowed provider is refused with `POLICY_DENIED` even when its estimator would refuse the request first. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "refuses a disallowed provider with POLICY_DENIED even when its estimator would refuse the request" |
+| A late sync run's reported or metered charge above what the job's end settled is added to settled spend, once, across reopen; an estimate adds nothing. | UNIT-VERIFIED | `runtime/engine.test.ts`: "adds a reported charge above the estimate the job's end committed, and nothing at or below it", "adds the whole charge when nothing was settled, and nothing for an estimate"; `jobs/budget.test.ts`: "adds a charge reported after a job ended to settled spend, once, across reopen, and refuses a non-positive one" |
+| A late paid sync run that reports only an estimate leaves the estimate committed at the job's end as its settled spend. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "keeps the estimate committed when a paid sync run that max_duration ended finishes with only an estimate" |
+| The engine path that records a late reported charge runs end to end. | UNVERIFIED | No sync provider reports usage today (image providers report none), so the fake network cannot drive it; the helper and the store write are tested separately |
 | An agent host that lets an agent run `vibe job approve` without asking still clears the threshold; the CLI does not authenticate a person. | UNVERIFIED | Known limit, recorded in ADR 0004 |
 
 ### Keyless command sequence
