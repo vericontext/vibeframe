@@ -1,0 +1,126 @@
+---
+type: Reference
+title: "Migration Plan: Executors Behind The Execution Contract"
+description: "How VibeFrame's existing executors move behind a versioned execution contract one operation at a time, what stays as it is, and the compatibility rules every step keeps."
+tags: [architecture, execution-contract, migration]
+---
+
+# Migration Plan: Executors Behind The Execution Contract
+
+This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
+It is written at commit `bf7ec34`, before any of the contract exists.
+The repository it starts from is described in [the current-state audit](../research/current-state.md).
+The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
+
+## What the contract is
+
+The execution contract is one way to discover and run a media operation, whatever surface asks for it.
+It has four parts:
+
+- **Capability descriptors**: one machine-readable entry per operation (for example `image.generate` or `media.resize`) naming its inputs, outputs, parameter schema, execution mode, cost characteristics, whether it runs locally or calls a remote provider, and for remote operations the providers and models it accepts.
+- **Execution requests**: an operation id plus parameters, validated strictly against the descriptor before anything runs.
+- **One execute path**: the function every surface calls to validate a request, run it and build the result.
+- **Receipts**: a versioned record of one execution, with the request, input and output artifacts by content hash, timing, cost, technical validation results and, for paid work, a link to the take.
+
+Descriptors, requests and receipts each get a committed JSON Schema, so a consumer can validate them without reading TypeScript.
+
+## Principle: wrap, do not rewrite
+
+The contract calls the executors that exist; it does not replace them.
+Today every paid generation already runs through an `execute*` function that calls `withTake` once, and that function is already reached from the CLI, MCP tools and `vibe run`.
+The contract becomes one more caller of the same function.
+An executor moves behind the contract when a descriptor and a handler exist for it, not when its command changes.
+
+Routing an existing command (`vibe generate image`, `vibe edit ...`, `vibe media ...`, `vibe run`) through the contract is a separate, later decision.
+When it happens, the command's flags, JSON envelope and take behavior must stay byte-for-byte compatible with the snapshot tests.
+
+## The M1 slice
+
+M1 proves the contract with one remote operation and three local ones.
+Everything in this section is planned; none of it exists at `bf7ec34`.
+
+| Operation | Kind | What runs | Existing code it reuses |
+| --- | --- | --- | --- |
+| `image.generate` | remote, paid | The existing image executor with a real `ImageGenerator` adapter | `executeImageGenerate` in `packages/cli/src/commands/ai-image.ts`, which calls `withTake`; `createImageGenerator` through `openImageGenerator` in `packages/cli/src/commands/_shared/image-jobs.ts` |
+| `image.generate` with provider `mock` | local, free | A deterministic image encoder inside the execution module, for keyless tests and demos | None; the mock is never added to the ai-providers registries, the provider resolver, `vibe doctor`, `vibe setup` or the catalog |
+| `media.resize` | local, free | FFmpeg as an external process | `execSafe` in `packages/cli/src/utils/exec-safe.ts`, `ffmpegToolsAvailable` in `packages/cli/src/commands/_shared/ffmpeg-gate.ts` |
+| `media.thumbnail` | local, free | FFmpeg as an external process | Same as `media.resize` |
+| `media.inspect` | local, free | ffprobe as an external process | Same gate; fills the gap that `vibe media info` cannot report image dimensions |
+
+The planned shape, as recorded in the M1 plan:
+
+- New code lives in one module, `packages/cli/src/execution/`, and the JSON Schemas in `packages/cli/schemas/execution/`.
+- Two hand-written Commander commands, `vibe capability list` and `vibe operation execute <operation> --params <json>`, and two manifest tools, `capability_list` and `operation_execute`, all call the same contract functions.
+- The `image.generate` descriptor reads its providers and models from the catalog (`listModels`, `findModel`, `defaultModel`), so a catalog edit changes the listing without a code edit, and no model id is written in contract code.
+- A request with an unknown operation, an undefined parameter, or a provider or model the descriptor does not list is refused with a structured error before anything runs, and leaves no output file and no take.
+- For a real provider, the receipt reads cost, cost basis and take id back from the take `withTake` wrote, so there is exactly one cost record; the receipt carries a summary and the link.
+- Artifact hashes reuse `hashFile` (sha256) from `packages/cli/src/takes/take.ts`, the same hash takes already store.
+
+M1 adds no durable jobs, no persistent state, no receipt store, no new provider adapters and no new operation families.
+
+## What stays
+
+These are not replaced by the contract; the contract is built on them.
+
+- **The take graph** (`packages/cli/src/takes`, `docs/take-graph.md`): every paid generation still writes its take and its ledger line through `withTake`, whichever surface ran it.
+  A receipt links to a take by id; it never becomes a second spend record.
+- **The model catalog** (`packages/ai-providers/src/catalog`): the only source of model ids, aliases, defaults, lifecycle and prices.
+- **The provider contracts**: `ImageGenerator` and `createImageGenerator` (`packages/ai-providers/src/image`), `VideoGenerator` and `createVideoGenerator` (`packages/ai-providers/src/video`), with `providerRequest` and `ProviderError.kind` (`packages/ai-providers/src/shared`).
+  Handlers branch on `error.kind`, never on provider names.
+- **The tool manifest** (`packages/cli/src/tools/manifest`, `defineTool`): new MCP tools are manifest entries, so `packages/mcp-server` picks them up through its bundle without server code changes.
+- **Discovery and control commands**: `vibe schema` stays the source of truth for command paths, cost tiers and surfaces; `vibe run`, `vibe status job` and `--max-cost` keep their behavior.
+- **The fake provider network** (`packages/ai-providers/src/testing`, `packages/cli/src/testing`): contract tests for remote operations run real adapters against it instead of mocking modules.
+
+## How an executor moves behind the contract
+
+Each later operation follows the same steps M1 uses for `image.generate`.
+
+1. Make sure the work is an exported `execute*` function.
+   Where it is not, extract it first without changing the command's output (for example `readMediaInfo` in `packages/cli/src/commands/media.ts`, which is private to its Commander module today).
+2. Make sure the executor opens its provider through a registry factory.
+   The 21 direct `ClaudeProvider`, `GeminiProvider` and `ReplicateProvider` constructions listed in the audit move to registries before their operations get descriptors.
+3. Write the capability descriptor, reading providers, models and prices from the catalog and the tier from the command's cost tier.
+4. Write a handler that calls the executor and maps its result into the receipt; request validation stays in the shared execute path.
+5. If the executor records a take, read cost and take id back from the take instead of computing them again.
+6. Add tests: a contract test (fake provider network for remote operations, local FFmpeg for local ones, skipped where FFmpeg is absent), a schema validation test for the receipt, and an MCP tool test.
+7. Leave the existing command untouched, and confirm its envelope snapshot did not change.
+
+## Compatibility rules
+
+Every milestone keeps these rules.
+A change that would break one needs its own decision record and a major version.
+
+- **Command paths**: every path `vibe schema --list` printed at `bf7ec34` (81 paths) stays listed, and new paths are additions.
+  A committed test asserts the baseline list.
+- **JSON envelopes**: existing commands print the same success and error envelopes; `envelope-snapshots.test.ts` and `error-envelopes.test.ts` pin them, and their snapshots change only by additions for new commands.
+- **MCP tool names**: the 68 existing tool names stay, including names whose command moved (`edit_animated_caption`); new tools follow `<group>_<action>`.
+- **Take format**: takes keep `TAKE_SCHEMA_VERSION` `"1"` and their write rules: a take is written once (a `submitted` take is written once more when it settles), and every write appends its ledger line.
+  The contract adds no fields to takes.
+- **Receipt format**: receipts carry their own schema version, independent of the take version, and change only by a version bump with a matching schema file.
+- **No model ids in contract code**: descriptors and handlers read the catalog.
+- **No credentials in receipts**: a receipt never contains an API key or a value derived from one.
+- **Generated files**: `docs/cli-reference.md`, `MODELS.md` and the agent host configs are regenerated with their scripts, never edited by hand, and their `--check` commands stay green.
+- **Counts**: `scripts/sync-counts.sh --check` stays green after tools are added.
+
+## Later direction
+
+These are directions for later milestones, not commitments, and nothing in M1 depends on them.
+Their order and scope are decided when each milestone is planned.
+
+- More operation families behind the contract, starting with those whose executors already sit on a per-kind contract (image edit, video generation and its continuations, speech).
+- Durable jobs and persisted receipts, building on the job records `vibe status job` already reads.
+- Budget reservations that use the descriptors' cost characteristics before a request runs.
+- Pipeline steps (`packages/cli/src/pipeline`) whose metadata and cost come from descriptors instead of `ACTION_METADATA` and `COST_ESTIMATES`.
+- Other ways to reach the execute path, such as an HTTP API or an SDK.
+- Routing between providers, and outcome checks beyond technical validation.
+
+## Risks
+
+- **Two discovery surfaces**: `vibe schema` describes commands and the capability listing describes operations.
+  Mitigation: the listing covers operations only, and `vibe schema` stays authoritative for command paths, flags, cost tiers and surfaces.
+- **Double cost records**: a handler that prices its own result would disagree with the take.
+  Mitigation: rule 5 above, and a test that the take and the receipt agree.
+- **Mock leaking into real paths**: a mock provider visible to the resolver or `vibe doctor` would mislead users.
+  Mitigation: the mock lives only in the execution module, and no registry lists it.
+- **Local tool availability**: FFmpeg may be missing.
+  Mitigation: the existing FFmpeg gate refuses with a structured error, and FFmpeg tests skip where it is absent.
