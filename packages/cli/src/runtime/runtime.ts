@@ -11,10 +11,17 @@
  * Workflow runs live here too: the workflow orchestrator continues the runs
  * a stopped runtime left open after the engine's recovery, advances them on
  * each tick and whenever a job changes, and takes the `workflow_*` methods.
+ *
+ * Next to the loopback listener the runtime serves the HTTP execution API
+ * (`api/server.ts`), on 127.0.0.1 and an ephemeral port by default, behind
+ * a bearer token. Its configuration is checked before the lock is taken,
+ * so a refused one (`ApiConfigError`) leaves nothing bound and no lock.
  */
 
 import { randomBytes } from "node:crypto";
 
+import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/config.js";
+import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { resolveStateDir } from "../jobs/paths.js";
@@ -37,6 +44,18 @@ export interface StartRuntimeOptions {
   now?: () => Date;
   hooks?: JobEngineHooks;
   log?: (message: string) => void;
+  /** How the HTTP execution API binds and authenticates (see `api/config.ts`). Default: 127.0.0.1, an ephemeral port, a token. */
+  api?: ApiOptions;
+}
+
+/** Where the HTTP execution API listens, and the token it requires (null when auth is off). */
+export interface RuntimeApiHandle {
+  readonly host: string;
+  readonly port: number;
+  readonly url: string;
+  readonly token: string | null;
+  /** The file the token was read from or written to; null when it came from the environment or the options, or auth is off. */
+  readonly tokenFile: string | null;
 }
 
 export interface RuntimeHandle {
@@ -51,12 +70,14 @@ export interface RuntimeHandle {
   readonly orchestrator: WorkflowOrchestrator;
   /** The workflow runs a stopped runtime left open, continued at start. */
   readonly workflowRecovery: { runs: string[] };
+  readonly api: RuntimeApiHandle;
   /** Graceful: stop intake, let in-flight work finish, close the store, release the lock. */
   stop(): Promise<void>;
   /** For tests: drop everything with no state change and keep the lock file, as a crash would. */
   abandon(): void;
 }
 
+/** The origins the loopback protocol accepts; `http` jobs come only through the execution API. */
 const VIAS: readonly JobVia[] = ["cli", "mcp"];
 
 function bad(message: string): HandlerResult {
@@ -165,10 +186,13 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   const log = options.log ?? (() => undefined);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("concurrency must be a positive integer");
   if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) throw new Error("pollIntervalMs must be a positive number");
+  // Throws ApiConfigError before anything binds or the lock is taken.
+  const apiOptions = checkApiOptions(options.api);
 
   const lock: RuntimeLock = await acquireRuntimeLock(stateDir, { probe: probeNonce });
   let store: JobStore | undefined;
   let server: RuntimeServer | undefined;
+  let api: ApiServer | undefined;
   let orchestrator: WorkflowOrchestrator | undefined;
   try {
     store = openJobStore(stateDir);
@@ -182,6 +206,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       hooks: options.hooks,
       log,
       onJobChange: () => void orchestrator?.advance(),
+      allowedRoots: apiOptions.allowedRoots,
     });
     const workflows = createWorkflowOrchestrator({ store, engine, stateDir, now: options.now, log });
     orchestrator = workflows;
@@ -189,7 +214,9 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     const workflowRecovery = await workflows.recover();
     const token = randomBytes(32).toString("hex");
     server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce) });
-    await lock.publishEndpoint({ port: server.port, token });
+    const apiConfig = resolveApiConfig(stateDir, apiOptions);
+    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, log });
+    await lock.publishEndpoint({ port: server.port, token, api: { host: api.host, port: api.port } });
 
     let timer: NodeJS.Timeout | undefined;
     let running = true;
@@ -209,6 +236,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
 
     const openStore = store;
     const listener = server;
+    const http = api;
     return {
       stateDir,
       pid: process.pid,
@@ -220,10 +248,12 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       recovery,
       orchestrator: workflows,
       workflowRecovery,
+      api: { host: http.host, port: http.port, url: http.url, token: apiConfig.token, tokenFile: apiConfig.tokenFile },
       async stop() {
         if (!running) return;
         running = false;
         clearTimeout(timer);
+        await http.close();
         await listener.close();
         await workflows.drain();
         await engine.drain();
@@ -235,6 +265,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
         clearTimeout(timer);
         workflows.halt();
         engine.halt();
+        http.destroy();
         listener.destroy();
         openStore.close();
         lock.forget();
@@ -242,6 +273,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     };
   } catch (error) {
     orchestrator?.halt();
+    api?.destroy();
     server?.destroy();
     store?.close();
     await lock.release();

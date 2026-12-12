@@ -3,7 +3,8 @@
  *
  * `<stateDir>/runtime.lock` is created exclusively (`wx`, mode 0600) and
  * holds `{pid, nonce, startedAt}`; once the runtime listens it is rewritten
- * atomically with `{port, token}`. Only the holder writes the job journal.
+ * atomically with `{port, token}` and, when the execution API listens too,
+ * `{api: {host, port}}`. Only the holder writes the job journal.
  *
  * A second starter that finds the lock decides from the holder's process,
  * never from silence. The lock is stale, and taken over, only when its pid
@@ -33,6 +34,14 @@ export interface RuntimeLockHolder {
   port?: number;
   /** Per-runtime access token, present once the runtime listens. */
   token?: string;
+  /** Where the execution API listens; absent on a lock written before it existed. */
+  api?: RuntimeApiEndpoint;
+}
+
+/** The host and port of the runtime's HTTP execution API. */
+export interface RuntimeApiEndpoint {
+  host: string;
+  port: number;
 }
 
 /**
@@ -58,7 +67,7 @@ export interface RuntimeLock {
   readonly nonce: string;
   readonly startedAt: string;
   /** Atomically rewrite the lock with the endpoint clients connect to. */
-  publishEndpoint(endpoint: { port: number; token: string }): Promise<void>;
+  publishEndpoint(endpoint: { port: number; token: string; api?: RuntimeApiEndpoint }): Promise<void>;
   /** Remove the lock if it is still ours. Safe to call more than once. */
   release(): Promise<void>;
   /** Stop holding the lock without touching its file, as a crash leaves it (tests simulate crashes with this). */
@@ -113,6 +122,10 @@ function parseHolder(text: string): RuntimeLockHolder | null {
   const holder: RuntimeLockHolder = { pid: v.pid as number, nonce: v.nonce, startedAt: v.startedAt };
   if (Number.isInteger(v.port)) holder.port = v.port as number;
   if (typeof v.token === "string") holder.token = v.token;
+  const api = v.api as Record<string, unknown> | null | undefined;
+  if (api && typeof api === "object" && typeof api.host === "string" && Number.isInteger(api.port)) {
+    holder.api = { host: api.host, port: api.port as number };
+  }
   return holder;
 }
 
@@ -299,13 +312,13 @@ function makeLock(stateDir: string, path: string, base: RuntimeLockHolder): Runt
     pid: base.pid,
     nonce: base.nonce,
     startedAt: base.startedAt,
-    async publishEndpoint({ port, token }) {
+    async publishEndpoint({ port, token, api }) {
       if (!(await stillOurs())) throw new Error(`The runtime lock at ${path} is no longer held by this process`);
       const temp = `${path}.${base.nonce}.tmp`;
       const handle = await open(temp, "w", 0o600);
       try {
         await handle.chmod(0o600);
-        await handle.writeFile(`${JSON.stringify({ ...base, port, token })}\n`, "utf-8");
+        await handle.writeFile(`${JSON.stringify({ ...base, port, token, ...(api ? { api } : {}) })}\n`, "utf-8");
         await handle.sync();
       } finally {
         await handle.close();
@@ -326,6 +339,8 @@ export interface RuntimeLiveness {
   running: boolean;
   pid?: number;
   port?: number;
+  /** Where the execution API listens, when the lock records it. */
+  api?: RuntimeApiEndpoint;
 }
 
 /** Read-only liveness: is a runtime holding this state directory right now? */
@@ -333,5 +348,10 @@ export async function runtimeLiveness(stateDir: string, probe: LockProbe): Promi
   const holder = await readRuntimeLock(stateDir);
   if (!holder || !pidAlive(holder.pid)) return { running: false };
   if (!(await probeEchoes(probe, holder))) return { running: false };
-  return { running: true, pid: holder.pid, ...(holder.port !== undefined ? { port: holder.port } : {}) };
+  return {
+    running: true,
+    pid: holder.pid,
+    ...(holder.port !== undefined ? { port: holder.port } : {}),
+    ...(holder.api !== undefined ? { api: holder.api } : {}),
+  };
 }

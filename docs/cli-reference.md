@@ -1940,6 +1940,12 @@ Cost tier: `free`
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 - `concurrency` _(number)_ - How many jobs run at once (default 4)
 - `pollInterval` _(number)_ - How often queued jobs start and waiting jobs are polled, in ms (default 5000)
+- `apiHost` _(string)_ - Address the HTTP execution API binds (default 127.0.0.1)
+- `apiPort` _(string)_ - Port of the HTTP execution API (default 0: an ephemeral port)
+- `apiTokenFile` _(string)_ - File holding the API bearer token, created owner-only when missing (default <state-dir>/api-token; VIBEFRAME_API_TOKEN wins)
+- `apiAllowRoot` _(string)_ - Directory an API caller's files may be read from and written to (repeatable)
+- `apiNoAuth` _(boolean)_ - Serve the API without a token; refused unless --api-host is a loopback address
+- `showApiToken` _(boolean)_ - Print the API token in the ready line
 
 #### `vibe runtime status`
 

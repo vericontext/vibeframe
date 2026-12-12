@@ -13,6 +13,7 @@
  * and the budget but never set or loosen them.
  */
 
+import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { runtimeLiveness } from "../jobs/lock.js";
 import { policyPath, resolveStateDir } from "../jobs/paths.js";
@@ -336,6 +337,8 @@ export interface RuntimeStatusResult {
   running: boolean;
   pid?: number;
   port?: number;
+  /** The base URL of the runtime's HTTP execution API, when its lock records one. */
+  apiUrl?: string;
   stateDir: string;
   counts: Record<JobState, number>;
   /** How to start a runtime on this directory, when none is running. */
@@ -351,6 +354,7 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
     running: liveness.running,
     ...(liveness.pid !== undefined ? { pid: liveness.pid } : {}),
     ...(liveness.port !== undefined ? { port: liveness.port } : {}),
+    ...(liveness.api !== undefined ? { apiUrl: apiUrlOf(liveness.api.host, liveness.api.port) } : {}),
     stateDir,
     counts,
     ...(liveness.running ? {} : { startHint: runtimeStartHint(stateDir) }),
