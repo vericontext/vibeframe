@@ -20,7 +20,7 @@
   ],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"] },
+    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate"] },
     "capabilityVersion": { "type": "string", "minLength": 1 },
     "description": { "type": "string", "minLength": 1 },
     "inputMediaTypes": { "type": "array", "items": { "type": "string" } },
@@ -70,7 +70,11 @@
         "pattern": { "type": "string" },
         "minLength": { "type": "integer", "minimum": 0 },
         "minimum": { "type": "number" },
-        "maximum": { "type": "number" }
+        "maximum": { "type": "number" },
+        "file": {
+          "description": "Set on a parameter that names a file: input is read (its types are the operation's inputMediaTypes), output is written (outputMediaTypes).",
+          "enum": ["input", "output"]
+        }
       }
     },
     "provider": {
@@ -97,7 +101,11 @@
           }
         },
         "defaultModel": { "type": ["string", "null"] },
-        "parameters": { "type": "array", "items": { "type": "string" } }
+        "parameters": { "type": "array", "items": { "type": "string" } },
+        "executionMode": {
+          "description": "Present when this provider runs in another mode than the operation's executionMode, e.g. a local mock provider of an async operation runs sync.",
+          "enum": ["sync", "async"]
+        }
       }
     }
   }

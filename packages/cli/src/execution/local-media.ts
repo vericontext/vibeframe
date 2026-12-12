@@ -54,6 +54,26 @@ export async function thumbnailMedia(input: string, output: string, width: numbe
   await execSafe("ffmpeg", args, { timeout: FFMPEG_TIMEOUT_MS });
 }
 
+/** Flags that keep an encode free of the encoder's version string and the source's metadata, so the same input gives the same bytes on one FFmpeg build. */
+export const BITEXACT_ARGS: readonly string[] = ["-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact"];
+
+/** The size an H.264/yuv420p encode of a `width` x `height` picture comes out at: each side rounded down to even, at least 2. */
+export function evenSize(width: number, height: number): { width: number; height: number } {
+  const even = (side: number) => Math.max(2, side - (side % 2));
+  return { width: even(width), height: even(height) };
+}
+
+/** H.264 in yuv420p, which needs even dimensions; `scale` gives the size (default: the input's, rounded down to even). */
+export function h264Args(scale = "trunc(iw/2)*2:trunc(ih/2)*2"): string[] {
+  return ["-vf", `scale=${scale},setsar=1,format=yuv420p`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"];
+}
+
+/** Re-encode the video `input` to H.264 (and AAC, when it has audio) in the container of `output`'s extension. */
+export async function transcodeMedia(input: string, output: string): Promise<void> {
+  const args = ["-n", "-v", "error", ...SAFE_INPUT_ARGS, "-i", input, "-map", "0:v:0", "-map", "0:a:0?", ...h264Args(), "-c:a", "aac", ...BITEXACT_ARGS, output];
+  await execSafe("ffmpeg", args, { timeout: FFMPEG_TIMEOUT_MS });
+}
+
 /** ffprobe's streams and format for `input`. */
 export async function probeMedia(input: string): Promise<Record<string, unknown>> {
   const { stdout } = await execSafe("ffprobe", ["-v", "error", ...SAFE_INPUT_ARGS, "-show_format", "-show_streams", "-of", "json", input], { timeout: 60000 });

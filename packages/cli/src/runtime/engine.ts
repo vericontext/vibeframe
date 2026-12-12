@@ -56,7 +56,7 @@ import { executeVideoGenerate, type VideoGenerateResult } from "../commands/ai-v
 import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
 import { failureFromError, jobError, notFoundError, policyError, providerFailure, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
-import { getCapability } from "../execution/capabilities.js";
+import { executionModeOf, getCapability } from "../execution/capabilities.js";
 import type { Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
 import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, type Outcome } from "../execution/execute.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
@@ -478,7 +478,8 @@ class Engine implements JobEngine {
     const queued = this.store.listJobs({ state: "queued" }).filter((job) => !this.tasks.has(job.id)).sort(byAge);
     for (const job of queued) {
       if (active >= this.concurrency) break;
-      const mode = getCapability(job.operation)?.executionMode;
+      // The provider's mode where it has its own: the mock video provider runs sync, in this process.
+      const mode = executionModeOf(job.operation, job.request.params);
       this.launch(job.id, () => (mode === "async" ? this.submitExternal(job) : this.runSync(job)));
       active += 1;
     }

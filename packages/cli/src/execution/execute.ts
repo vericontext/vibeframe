@@ -29,7 +29,9 @@
  *
  * The checks are prepareOperation; executeOperation runs what it returns.
  * An async operation (video.generate) passes the same checks but runs only
- * as a durable job, which builds its receipt with buildReceipt.
+ * as a durable job, which builds its receipt with buildReceipt. Its mock
+ * provider runs locally and synchronously (executionModeOf says so), so
+ * a job runs it like any sync operation, and so may executeOperation.
  */
 
 import { randomBytes } from "node:crypto";
@@ -55,7 +57,7 @@ import { hasControlChars } from "../utils/input-validation.js";
 import { occupied, staysInside } from "../utils/path-confine.js";
 import { resolveProvider } from "../utils/provider-resolver.js";
 import { artifactFor, detectFileMime, mimeForExtension, validateOutput, type ExpectedOutput } from "./artifacts.js";
-import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, getCapability, listCapabilities } from "./capabilities.js";
+import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
 import {
   CONTRACT_VERSION,
   type Artifact,
@@ -67,15 +69,17 @@ import {
   type Location,
   type OperationId,
   type ParametersSchema,
+  type ProviderDescriptor,
   type Receipt,
   type ReceiptAccounting,
   type ReceiptCost,
   type ValidationCheck,
 } from "./contract.js";
-import { probeMedia, resizeMedia, thumbnailMedia } from "./local-media.js";
+import { evenSize, probeMedia, resizeMedia, thumbnailMedia, transcodeMedia } from "./local-media.js";
 import { renderMockPng } from "./mock-image.js";
+import { MOCK_VIDEO_DEFAULT_DURATION_SEC, renderMockVideo } from "./mock-video.js";
 import { estimateFor } from "./estimate.js";
-import { planVideoGenerate, resolveVideoTarget, type VideoGeneratePlan, type VideoTarget } from "./video-generate.js";
+import { checkVideoImage, planVideoGenerate, resolveVideoTarget, type VideoGeneratePlan, type VideoTarget } from "./video-generate.js";
 
 type Params = Record<string, unknown>;
 
@@ -100,6 +104,9 @@ type ImageTarget =
   | { kind: "image"; provider: string; model: null; location: Location; mock: true }
   | { kind: "image"; provider: string; model: string; location: Location; mock: false };
 
+/** A video.generate request on the mock provider: no model, runs here. */
+type MockVideoTarget = { kind: "mock-video"; provider: string; model: null; location: Location; mock: true };
+
 /**
  * What a request runs on, resolved from its descriptor before any key is
  * resolved or any file is touched: the policy decides on this.
@@ -114,6 +121,7 @@ type OperationTarget =
       prepare: (descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext) => Promise<Prepared>;
     }
   | ImageTarget
+  | MockVideoTarget
   | { kind: "video"; provider: string; model: string; location: Location; mock: false; video: VideoTarget };
 
 /** The policy side of a prepared request: what it is expected to cost, and what the policy decided. */
@@ -228,11 +236,8 @@ function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): {
   if (!entry) {
     return refuse(usageError(`Provider "${provider}" is not listed for image.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`));
   }
-  for (const name of Object.keys(params)) {
-    if (params[name] !== undefined && !entry.parameters.includes(name)) {
-      return refuse(usageError(`Parameter "${name}" is not supported by provider "${provider}" for image.generate. Supported: ${entry.parameters.join(", ")}.`));
-    }
-  }
+  const unsupported = unsupportedParameter(descriptor, entry, params);
+  if (unsupported) return refuse(unsupported);
   if (entry.mock) return { target: { kind: "image", provider, model: null, location: entry.location, mock: true } };
 
   const asked = params.model as string | undefined;
@@ -243,6 +248,16 @@ function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): {
   const lifecycle = modelLifecycle(spec);
   if (lifecycle.state === "retired") return refuse(usageError(lifecycle.message));
   return { target: { kind: "image", provider, model: spec.id, location: entry.location, mock: false } };
+}
+
+/** The refusal for a parameter the provider `entry` does not take, if the request sets one. */
+function unsupportedParameter(descriptor: CapabilityDescriptor, entry: ProviderDescriptor, params: Params): StructuredError | undefined {
+  for (const name of Object.keys(params)) {
+    if (params[name] !== undefined && !entry.parameters.includes(name)) {
+      return usageError(`Parameter "${name}" is not supported by provider "${entry.id}" for ${descriptor.operation}. Supported: ${entry.parameters.join(", ")}.`);
+    }
+  }
+  return undefined;
 }
 
 function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared {
@@ -388,21 +403,29 @@ async function runLocal(label: string, step: () => Promise<void>): Promise<Recei
   }
 }
 
-/** Run a local step that writes one file of a known type and size from `input`. */
+type Size = { width: number; height: number };
+
+/**
+ * Run a local step that writes one file of a known type from `input`. Its
+ * size is the target's, else what `sizeOf` derives from the input's
+ * record, else not promised (the output is still probed for its record).
+ */
 async function runToOutput(
   input: string,
-  target: { output: string; mime: string; width: number; height: number },
+  target: { output: string; mime: string; width?: number; height?: number },
   label: string,
-  step: () => Promise<void>,
+  step: (size: Size | undefined) => Promise<void>,
+  sizeOf?: (input: Artifact) => Size | undefined,
 ): Promise<Outcome> {
   const inputs = [await artifactFor(input, "input")];
+  const size = target.width !== undefined && target.height !== undefined ? { width: target.width, height: target.height } : sizeOf?.(inputs[0]);
   await mkdir(dirname(target.output), { recursive: true });
-  const error = await runLocal(label, step);
+  const error = await runLocal(label, () => step(size));
   return {
     provider: null,
     model: null,
     inputs,
-    outputs: error ? [] : [{ path: target.output, mimeType: target.mime, width: target.width, height: target.height }],
+    outputs: error ? [] : [{ path: target.output, mimeType: target.mime, ...(size ?? {}) }],
     cost: NO_COST,
     ...(error ? { error } : {}),
   };
@@ -438,6 +461,15 @@ async function prepareThumbnail(descriptor: CapabilityDescriptor, params: Params
   };
 }
 
+async function prepareTranscode(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  const checked = await prepareInput(descriptor, params, ctx);
+  if ("failure" in checked) return checked;
+  const target = prepareOutput("media.transcode", params, ctx, checked.input, descriptor.outputMediaTypes);
+  if ("failure" in target) return target;
+  // No size is promised: FFmpeg applies a rotated source's display matrix, so the output may be the input's size turned.
+  return { run: () => runToOutput(checked.input, target, "FFmpeg transcode", () => transcodeMedia(checked.input, target.output)) };
+}
+
 async function prepareInspect(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
   const checked = await prepareInput(descriptor, params, ctx);
   if ("failure" in checked) return checked;
@@ -453,12 +485,53 @@ async function prepareInspect(descriptor: CapabilityDescriptor, params: Params, 
   };
 }
 
+// ── video.generate with the mock provider ─────────────────────────────────
+
+/** A video.generate request named the mock provider: only the parameters it takes. */
+function resolveMockVideoTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
+  const entry = descriptor.providers.find((p) => p.id === MOCK_PROVIDER && p.mock);
+  if (!entry) return refuse(usageError(`Provider "${MOCK_PROVIDER}" is not listed for ${descriptor.operation}.`));
+  const unsupported = unsupportedParameter(descriptor, entry, params);
+  if (unsupported) return refuse(unsupported);
+  return { target: { kind: "mock-video", provider: MOCK_PROVIDER, model: null, location: entry.location, mock: true } };
+}
+
+/**
+ * The mock video provider: the image (in bounds, present, an image by its
+ * content) held still for `duration` seconds, written as H.264 to the
+ * output (in bounds, .mp4 or .mov, not taken). Free, keyless, and local.
+ */
+async function prepareMockVideo(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  if (params.image === undefined || params.output === undefined) {
+    return refuse(usageError(`The ${MOCK_PROVIDER} provider of video.generate requires image and output.`, "Give an image to animate and an output ending in .mp4 or .mov."));
+  }
+  const image = await checkVideoImage(params.image as string, ctx);
+  if ("failure" in image) return image;
+  if (!ffmpegToolsAvailable()) return refuse(FFMPEG_MISSING());
+  const target = prepareOutput("video.generate", params, ctx, image.path, descriptor.outputMediaTypes);
+  if ("failure" in target) return target;
+  const duration = (params.duration as number | undefined) ?? MOCK_VIDEO_DEFAULT_DURATION_SEC;
+  return {
+    run: async () => {
+      const outcome = await runToOutput(
+        image.path,
+        target,
+        "FFmpeg mock video",
+        (size) => renderMockVideo({ image: image.path, output: target.output, duration, ...(size ? { size } : {}) }),
+        (input) => (input.width !== undefined && input.height !== undefined ? evenSize(input.width, input.height) : undefined),
+      );
+      return { ...outcome, provider: MOCK_PROVIDER };
+    },
+  };
+}
+
 /** Resolve what a request runs on (provider, model, location) without a key or a file. */
 function resolveTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
   switch (descriptor.operation) {
     case "image.generate":
       return resolveImageTarget(descriptor, params);
     case "video.generate": {
+      if (params.provider === MOCK_PROVIDER) return resolveMockVideoTarget(descriptor, params);
       const resolved = resolveVideoTarget(descriptor, params);
       if ("failure" in resolved) return resolved;
       const location = descriptor.providers.find((p) => p.id === resolved.target.provider)?.location ?? descriptor.location;
@@ -472,6 +545,8 @@ function resolveTarget(descriptor: CapabilityDescriptor, params: Params): { fail
       return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareThumbnail } };
     case "media.inspect":
       return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareInspect } };
+    case "media.transcode":
+      return { target: { kind: "local", provider: null, model: null, location: descriptor.location, mock: false, prepare: prepareTranscode } };
   }
 }
 
@@ -482,6 +557,8 @@ function prepareTarget(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
       return prepareImageGenerate(target, params, ctx);
     case "video":
       return planVideoGenerate(target.video, params, ctx);
+    case "mock-video":
+      return prepareMockVideo(descriptor, params, ctx);
     case "local":
       return target.prepare(descriptor, params, ctx);
   }
@@ -758,7 +835,7 @@ export async function validateOperation(
       provider: prepared.provider,
       model: prepared.model,
       location: prepared.location,
-      executionMode: prepared.descriptor.executionMode,
+      executionMode: prepared.mode,
       decision: prepared.decision,
       estimate: prepared.estimate,
     },
@@ -800,7 +877,7 @@ export async function estimateOperation(
       provider: target.provider,
       model: target.model,
       location: target.location,
-      executionMode: descriptor.executionMode,
+      executionMode: executionModeOf(descriptor.operation, assessed.params) ?? descriptor.executionMode,
       estimate: assessed.estimate,
       decision: verdict.ok ? verdict.decision : null,
       refusal: verdict.ok ? null : verdict.failure,
@@ -834,12 +911,14 @@ export function receiptAccounting(decision: PolicyDecision, reservation: Reserva
  * refused and nothing ran; `{ ok: true }` carries the receipt of a run,
  * whose status says whether it succeeded. An async operation is refused
  * before its params are checked: it runs only as a durable job, so the
- * first thing its caller needs to hear is where to send it. A request the
+ * first thing its caller needs to hear is where to send it. A provider
+ * that runs locally and synchronously (the mock video provider) is not. A request the
  * policy holds for approval, and paid remote work under a shared spend
  * limit, are refused too: only a job can wait or reserve.
  */
 export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
-  if (getCapability(request.operation)?.executionMode === "async") return { ok: false, failure: asyncOnly(request.operation) };
+  const asked = request.params && typeof request.params === "object" && !Array.isArray(request.params) ? request.params : {};
+  if (executionModeOf(request.operation, asked) === "async") return { ok: false, failure: asyncOnly(request.operation) };
   const prepared = await prepareOperation(request, ctx);
   if (!prepared.ok) return { ok: false, failure: prepared.failure };
   if (prepared.mode === "async") return { ok: false, failure: asyncOnly(prepared.descriptor.operation) };

@@ -15,7 +15,7 @@ import type { CostStatus, PolicyDecision, Reservation } from "../policy/accounti
 
 export const CONTRACT_VERSION = "1";
 
-export const OPERATION_IDS = ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"] as const;
+export const OPERATION_IDS = ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate"] as const;
 export type OperationId = (typeof OPERATION_IDS)[number];
 
 export function isOperationId(value: string): value is OperationId {
@@ -31,6 +31,12 @@ export interface ParameterSchema {
   minLength?: number;
   minimum?: number;
   maximum?: number;
+  /**
+   * Set on a parameter that names a file: `input` is read (and must exist),
+   * `output` is written (and must not exist). Its media types are the
+   * operation's inputMediaTypes or outputMediaTypes.
+   */
+  file?: "input" | "output";
 }
 
 export interface ParametersSchema {
@@ -67,6 +73,8 @@ export interface ProviderDescriptor {
   defaultModel: string | null;
   /** The request parameters this provider accepts. */
   parameters: string[];
+  /** Set when this provider runs in another mode than the operation's, e.g. the mock video provider runs sync. */
+  executionMode?: ExecutionMode;
 }
 
 export interface CapabilityDescriptor {

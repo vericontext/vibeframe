@@ -5,7 +5,7 @@
  */
 
 export * from "./contract.js";
-export { MOCK_PROVIDER, getCapability, listCapabilities } from "./capabilities.js";
+export { MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
 export {
   asyncOnly,
   buildReceipt,
@@ -27,3 +27,4 @@ export { estimateFor } from "./estimate.js";
 export { VIDEO_OUTPUT_TYPES, prepareVideoGenerate, type VideoGeneratePlan } from "./video-generate.js";
 export { artifactFor, detectMime, headerDimensions, validateOutput, type ExpectedOutput } from "./artifacts.js";
 export { canonicalMockRequest, crc32, renderMockPng, type MockImageRequest } from "./mock-image.js";
+export { MOCK_VIDEO_DEFAULT_DURATION_SEC, renderMockVideo, type MockVideoRequest } from "./mock-video.js";

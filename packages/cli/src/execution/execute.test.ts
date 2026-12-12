@@ -13,12 +13,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IMAGE_GENERATOR_PROVIDERS, VIDEO_GENERATOR_PROVIDERS, defaultModel, findModel, listModels } from "@vibeframe/ai-providers";
 
 import { VIDEO_PROVIDER_ENV, expectedVideoCostUsd } from "../commands/_shared/video-jobs.js";
+import { formatUsd, fromEstimatorUsd } from "../policy/money.js";
 import { globalTakeStore, ledgerPath } from "../takes/take.js";
 import { videoModelSpec } from "../utils/model-lifecycle.js";
 import { CONTRACT_VERSION, OPERATION_IDS, type ExecutionResult, type Receipt } from "./contract.js";
-import { getCapability, listCapabilities } from "./capabilities.js";
-import { executeOperation, prepareOperation } from "./execute.js";
-import { crc32, headerDimensions } from "./index.js";
+import { executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
+import { estimateOperation, executeOperation, prepareOperation, validateOperation } from "./execute.js";
+import { crc32, headerDimensions, renderMockPng } from "./index.js";
+import { videoRequestFor } from "./video-generate.js";
 
 let cwd: string;
 const savedEnv = { ...process.env };
@@ -49,10 +51,10 @@ function takeCount(): number {
 }
 
 describe("capability listing", () => {
-  it("describes the five operations with parameters, cost, mode, and location", () => {
+  it("describes the six operations with parameters, cost, mode, and location", () => {
     const list = listCapabilities();
     expect(list.map((c) => c.operation)).toEqual([...OPERATION_IDS]);
-    expect(list).toHaveLength(5);
+    expect(list).toHaveLength(6);
     for (const c of list) {
       expect(c.schemaVersion).toBe(CONTRACT_VERSION);
       expect(c.executionMode).toBe(c.operation === "video.generate" ? "async" : "sync");
@@ -61,7 +63,7 @@ describe("capability listing", () => {
       expect(["local", "remote"]).toContain(c.location);
       expect(Array.isArray(c.inputMediaTypes) && Array.isArray(c.outputMediaTypes)).toBe(true);
     }
-    for (const id of ["media.resize", "media.thumbnail", "media.inspect"]) {
+    for (const id of ["media.resize", "media.thumbnail", "media.inspect", "media.transcode"]) {
       expect(getCapability(id)).toMatchObject({ location: "local", cost: { kind: "free" }, providers: [] });
     }
     expect(getCapability("nope.unknown")).toBeUndefined();
@@ -83,13 +85,13 @@ describe("capability listing", () => {
     expect(image.parameters.properties.provider.enum).toEqual([...IMAGE_GENERATOR_PROVIDERS, "mock"]);
   });
 
-  it("lists video.generate as async, paid, and remote, with the catalog's video providers and models", () => {
+  it("lists video.generate as async, paid, and remote, with the catalog's video providers and models, plus the mock", () => {
     const video = getCapability("video.generate")!;
-    expect(video).toMatchObject({ executionMode: "async", cost: { kind: "paid" }, location: "remote", inputMediaTypes: [] });
+    expect(video).toMatchObject({ executionMode: "async", cost: { kind: "paid" }, location: "remote", inputMediaTypes: ["image/png", "image/jpeg", "image/webp"] });
     expect(video.outputMediaTypes).toEqual(["video/mp4", "video/quicktime"]);
     expect(video.parameters.required).toEqual(["prompt"]);
-    expect(video.providers.map((p) => p.id)).toEqual([...VIDEO_GENERATOR_PROVIDERS]);
-    expect(video.parameters.properties.provider.enum).toEqual([...VIDEO_GENERATOR_PROVIDERS]);
+    expect(video.providers.map((p) => p.id)).toEqual([...VIDEO_GENERATOR_PROVIDERS, "mock"]);
+    expect(video.parameters.properties.provider.enum).toEqual([...VIDEO_GENERATOR_PROVIDERS, "mock"]);
     for (const provider of VIDEO_GENERATOR_PROVIDERS) {
       const entry = video.providers.find((p) => p.id === provider)!;
       expect(entry).toMatchObject({ mock: false, location: "remote", cost: "paid" });
@@ -342,5 +344,185 @@ describe("refused requests write nothing", () => {
 
   it("a real provider without its key, as API_KEY_MISSING", async () => {
     await refused("image.generate", { provider: "openai", prompt: "x", output: "x.png" }, "API_KEY_MISSING", "OpenAI");
+  });
+});
+
+describe("file parameters, media.transcode, and the video image input", () => {
+  it("marks every path parameter of every operation as an input or output file, and nothing else", () => {
+    const files: Record<string, Record<string, string>> = {};
+    for (const descriptor of listCapabilities()) {
+      for (const [name, spec] of Object.entries(descriptor.parameters.properties)) {
+        if (spec.file) (files[descriptor.operation] ??= {})[name] = spec.file;
+      }
+    }
+    expect(files).toEqual({
+      "image.generate": { output: "output" },
+      "media.resize": { input: "input", output: "output" },
+      "media.thumbnail": { input: "input", output: "output" },
+      "media.inspect": { input: "input" },
+      "media.transcode": { input: "input", output: "output" },
+      "video.generate": { output: "output", image: "input" },
+    });
+  });
+
+  it("lists media.transcode as local, free, and sync, from video to video", () => {
+    const transcode = getCapability("media.transcode")!;
+    expect(transcode).toMatchObject({ executionMode: "sync", location: "local", cost: { kind: "free" }, providers: [] });
+    expect(transcode.inputMediaTypes).toEqual(["video/mp4", "video/quicktime"]);
+    expect(transcode.outputMediaTypes).toEqual(["video/mp4", "video/quicktime"]);
+    expect(transcode.parameters.required).toEqual(["input", "output"]);
+    expect(Object.keys(transcode.parameters.properties)).toEqual(["input", "output"]);
+  });
+
+  it("lists an image input on video.generate that every catalog provider takes, and a local, free, sync mock", () => {
+    const video = getCapability("video.generate")!;
+    expect(video.parameters.properties.image).toMatchObject({ type: "string", file: "input" });
+    expect(video.parameters.required).not.toContain("image");
+    for (const provider of VIDEO_GENERATOR_PROVIDERS) {
+      const entry = video.providers.find((p) => p.id === provider)!;
+      expect(entry.parameters).toContain("image");
+      expect(entry.executionMode).toBeUndefined();
+    }
+    expect(video.providers.find((p) => p.id === "mock")).toEqual({
+      id: "mock",
+      mock: true,
+      location: "local",
+      cost: "free",
+      models: [],
+      defaultModel: null,
+      parameters: ["provider", "prompt", "image", "output", "duration", "seed"],
+      executionMode: "sync",
+    });
+  });
+
+  it("gives the mode a request runs in: the named provider's own, else the operation's", () => {
+    expect(executionModeOf("video.generate", {})).toBe("async");
+    expect(executionModeOf("video.generate", { provider: VIDEO_GENERATOR_PROVIDERS[0] })).toBe("async");
+    expect(executionModeOf("video.generate", { provider: "mock" })).toBe("sync");
+    expect(executionModeOf("image.generate", { provider: "mock" })).toBe("sync");
+    expect(executionModeOf("media.transcode", {})).toBe("sync");
+    expect(executionModeOf("nope.unknown", {})).toBeUndefined();
+  });
+});
+
+describe("video.generate with the mock provider: checks before anything runs", () => {
+  async function refusedMock(params: Record<string, unknown>, code: string, mentions: string) {
+    const ledgerBefore = ledgerLines();
+    const before = readdirSync(cwd);
+    for (const result of [await run("video.generate", params), await prepareOperation({ operation: "video.generate", params }, { cwd, via: "cli" })]) {
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure).toMatchObject({ success: false, code });
+      expect(result.failure.error).toContain(mentions);
+    }
+    expect(readdirSync(cwd)).toEqual(before);
+    expect(ledgerLines()).toBe(ledgerBefore);
+  }
+
+  beforeEach(() => {
+    writeFileSync(join(cwd, "first.png"), renderMockPng({ prompt: "first frame", width: 32, height: 18 }));
+  });
+
+  it("refuses an unknown parameter and the parameters the mock does not take", async () => {
+    await refusedMock({ provider: "mock", prompt: "x", image: "first.png", output: "clip.mp4", bogusParam: 1 }, "USAGE_ERROR", "bogusParam");
+    await refusedMock({ provider: "mock", prompt: "x", image: "first.png", output: "clip.mp4", model: "any" }, "USAGE_ERROR", "model");
+    await refusedMock({ provider: "mock", prompt: "x", image: "first.png", output: "clip.mp4", ratio: "16:9" }, "USAGE_ERROR", "ratio");
+  });
+
+  it("refuses the mock without an image or an output", async () => {
+    await refusedMock({ provider: "mock", prompt: "x", output: "clip.mp4" }, "USAGE_ERROR", "requires image and output");
+    await refusedMock({ provider: "mock", prompt: "x", image: "first.png" }, "USAGE_ERROR", "requires image and output");
+  });
+
+  it("refuses a missing image, an image that is not one by its content, and a non-video output", async () => {
+    await refusedMock({ provider: "mock", prompt: "x", image: "missing.png", output: "clip.mp4" }, "NOT_FOUND", "missing.png");
+    writeFileSync(join(cwd, "fake.png"), "not an image");
+    await refusedMock({ provider: "mock", prompt: "x", image: "fake.png", output: "clip.mp4" }, "USAGE_ERROR", "application/octet-stream");
+  });
+
+  it("refuses an image outside the workspace for an agent", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "vibe-exec-outside-"));
+    try {
+      writeFileSync(join(outside, "frame.png"), renderMockPng({ prompt: "outside", width: 8, height: 8 }));
+      const params = { provider: "mock", prompt: "x", image: join(outside, "frame.png"), output: "clip.mp4" };
+      const prepared = await prepareOperation({ operation: "video.generate", params }, { cwd, via: "mcp" });
+      expect(prepared.ok).toBe(false);
+      if (prepared.ok) return;
+      expect(prepared.failure.error).toContain("outside the workspace");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("estimates exactly zero, local and sync, without touching a file", async () => {
+    const params = { provider: "mock", prompt: "x", image: "first.png", output: "clip.mp4" };
+    const estimated = await estimateOperation({ operation: "video.generate", params }, { cwd, via: "cli" });
+    expect(estimated).toMatchObject({
+      ok: true,
+      estimate: {
+        operation: "video.generate",
+        provider: "mock",
+        model: null,
+        location: "local",
+        executionMode: "sync",
+        estimate: { status: "estimated", usd: "0.00", basis: "none", source: "mock:mock" },
+        decision: { outcome: "allowed" },
+      },
+    });
+    expect(readdirSync(cwd)).toEqual(["first.png"]);
+  });
+});
+
+describe("media.transcode: checks before anything runs", () => {
+  it("refuses an unknown parameter, a missing output, and a missing input, writing nothing", async () => {
+    for (const [params, code, mentions] of [
+      [{ input: "in.mp4", output: "out.mov", crf: 23 }, "USAGE_ERROR", "crf"],
+      [{ input: "in.mp4" }, "USAGE_ERROR", "output"],
+      [{ input: "missing.mp4", output: "out.mov" }, "NOT_FOUND", "missing.mp4"],
+    ] as const) {
+      const result = await run("media.transcode", params);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure).toMatchObject({ code });
+      expect(result.failure.error).toContain(mentions);
+    }
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+});
+
+describe("video.generate with an image on a catalog provider", () => {
+  const provider = VIDEO_GENERATOR_PROVIDERS.includes("runway") ? "runway" : VIDEO_GENERATOR_PROVIDERS[0];
+
+  beforeEach(() => {
+    process.env[VIDEO_PROVIDER_ENV[provider]] = "test-video-key";
+    writeFileSync(join(cwd, "first.png"), renderMockPng({ prompt: "first frame", width: 32, height: 18 }));
+  });
+
+  it("plans the job with the checked image's absolute path", async () => {
+    const prepared = await prepareOperation({ operation: "video.generate", params: { provider, prompt: "a paper boat", image: "first.png" } }, { cwd, via: "cli" });
+    if (!prepared.ok || prepared.mode !== "async") throw new Error("expected an async plan");
+    expect(prepared.plan.options.image).toBe(join(cwd, "first.png"));
+    const validated = await validateOperation({ operation: "video.generate", params: { provider, prompt: "a paper boat", image: "first.png" } }, { cwd, via: "cli" });
+    expect(validated).toMatchObject({ ok: true, validated: { executionMode: "async", provider } });
+  });
+
+  it("refuses a missing image or one that is not an image by its content", async () => {
+    const missing = await prepareOperation({ operation: "video.generate", params: { provider, prompt: "x", image: "nope.png" } }, { cwd, via: "cli" });
+    expect(missing).toMatchObject({ ok: false, failure: { code: "NOT_FOUND" } });
+    writeFileSync(join(cwd, "text.jpg"), "plain text");
+    const text = await prepareOperation({ operation: "video.generate", params: { provider, prompt: "x", image: "text.jpg" } }, { cwd, via: "cli" });
+    expect(text).toMatchObject({ ok: false, failure: { code: "USAGE_ERROR" } });
+  });
+
+  it("prices the request with its image, as the plan does", async () => {
+    // Omni bills the first frame as input tokens, so its estimate reads the image.
+    const model = defaultModel("omni", "video").id;
+    const params = { provider: "omni", prompt: "a paper boat", image: "first.png" };
+    expect(videoRequestFor(model, params).image).toBe("first.png");
+    const withImage = await estimateOperation({ operation: "video.generate", params }, { cwd, via: "cli" });
+    const without = await estimateOperation({ operation: "video.generate", params: { provider: "omni", prompt: "a paper boat" } }, { cwd, via: "cli" });
+    if (!withImage.ok || !without.ok) throw new Error("expected estimates");
+    expect(withImage.estimate.estimate.usd).toBe(formatUsd(fromEstimatorUsd((await expectedVideoCostUsd("omni", videoRequestFor(model, params)))!)));
+    expect(withImage.estimate.estimate.usd).not.toBe(without.estimate.estimate.usd);
   });
 });

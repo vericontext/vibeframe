@@ -45,10 +45,10 @@ No paid provider call was made for M1.
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
-| The listing describes `image.generate`, `media.resize`, `media.thumbnail` and `media.inspect` with media types, a parameter schema, execution mode, cost and location. | UNIT-VERIFIED | `execute.test.ts`: "describes the five operations with parameters, cost, mode, and location" |
+| The listing describes `image.generate`, `media.resize`, `media.thumbnail` and `media.inspect` with media types, a parameter schema, execution mode, cost and location. | UNIT-VERIFIED | `execute.test.ts`: "describes the six operations with parameters, cost, mode, and location" |
 | The `image.generate` providers, models, aliases and defaults equal what the catalog returns through `listModels()` and `defaultModel()`, plus the mock. | UNIT-VERIFIED | `execute.test.ts`: "lists exactly the catalog's image providers and models, plus the mock" |
 | The new non-test source contains no catalog model id literal. | UNIT-VERIFIED | `grep -rnE 'gpt-image\|nano-banana\|grok-imagine'` over the new source files, excluding tests, matched nothing (exit 1) |
-| `vibe capability list --json` runs with no keys, no `.env` and an empty config home. | LOCAL-INTEGRATION-VERIFIED | `operation.test.ts`: "lists the five operations as JSON without keys, video.generate as async"; the keyless run below |
+| `vibe capability list --json` runs with no keys, no `.env` and an empty config home. | LOCAL-INTEGRATION-VERIFIED | `operation.test.ts`: "lists the six operations as JSON without keys, video.generate as async"; the keyless run below |
 | `capability_list` returns the same descriptors as `listCapabilities()`. | UNIT-VERIFIED | `tools/manifest/operation.test.ts`: "returns the same descriptors as listCapabilities()" |
 
 ### Mock image generation
@@ -368,8 +368,8 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`.
 | --- | --- | --- |
 | `video.generate` runs `queued`, `submitting`, `waiting_external`, `collecting`, `completed` against the fake provider network with one submit, the artifact stored and delivered under the hash of the served bytes, a schema-valid receipt, and one take recorded as `submitted` at submit and settled once as `completed`. | MOCK-VERIFIED | `runtime/engine.network.test.ts`: "runs submit, wait, poll, verified collect, receipt, and settles its one take" |
 | Without an `output`, the artifact stays in the store. | MOCK-VERIFIED | `runtime/engine.network.test.ts`: "keeps the artifact in the store when no output was asked for" |
-| `vibe capability list --json` lists `video.generate` with `executionMode: "async"`. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "lists the five operations as JSON without keys, video.generate as async" |
-| The descriptor lists the catalog's video providers and models, and the plan submits without waiting on the catalog model with the take context. | UNIT-VERIFIED | `execution/execute.test.ts`: "lists video.generate as async, paid, and remote, with the catalog's video providers and models", "prepares a plan that submits without waiting, on the catalog model, with the take context" |
+| `vibe capability list --json` lists `video.generate` with `executionMode: "async"`. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "lists the six operations as JSON without keys, video.generate as async" |
+| The descriptor lists the catalog's video providers and models, and the plan submits without waiting on the catalog model with the take context. | UNIT-VERIFIED | `execution/execute.test.ts`: "lists video.generate as async, paid, and remote, with the catalog's video providers and models, plus the mock", "prepares a plan that submits without waiting, on the catalog model, with the take context" |
 
 #### AC-14: M1 keeps working without a runtime
 

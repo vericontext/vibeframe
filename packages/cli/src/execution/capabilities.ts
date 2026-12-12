@@ -3,6 +3,9 @@
  * where it runs. image.generate's and video.generate's providers and models
  * are read from the provider registries and the model catalog on every
  * call, so a catalog edit changes the listing without a code change here.
+ * Every parameter that names a file says so (`file: "input"` or
+ * `"output"`), so a caller can type-check file references against the
+ * operation's media types without a table of its own.
  */
 
 import { IMAGE_GENERATOR_PROVIDERS, defaultModel, listModels } from "@vibeframe/ai-providers";
@@ -11,6 +14,7 @@ import {
   CONTRACT_VERSION,
   isOperationId,
   type CapabilityDescriptor,
+  type ExecutionMode,
   type OperationId,
   type ParameterSchema,
   type ParametersSchema,
@@ -18,13 +22,15 @@ import {
 } from "./contract.js";
 import { VIDEO_OUTPUT_TYPES, videoParameters, videoProviders } from "./video-generate.js";
 
-/** The provider id of the built-in deterministic image generator. */
+/** The provider id of the built-in deterministic image and video generators. */
 export const MOCK_PROVIDER = "mock";
 
 /** The image types every image path can write. */
 export const IMAGE_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp"];
 /** The image and video types the FFmpeg operations read, and media.resize writes. */
 const MEDIA_TYPES = [...IMAGE_OUTPUT_TYPES, "image/gif", "video/mp4", "video/quicktime"];
+/** The video types media.transcode reads and writes; the output's extension picks the container. */
+const TRANSCODE_TYPES = [...VIDEO_OUTPUT_TYPES];
 
 const IMAGE_COMMON = ["provider", "prompt", "output"];
 
@@ -39,6 +45,8 @@ const IMAGE_PROVIDER_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   grok: ["model", "ratio", "resolution", "quality"],
 };
 const MOCK_PARAMETERS = ["width", "height", "seed"];
+/** What the mock video provider takes: an image to animate, where to write the clip, and its length. */
+const MOCK_VIDEO_PARAMETERS = ["provider", "prompt", "image", "output", "duration", "seed"];
 
 const dimension = (what: string): ParameterSchema => ({
   type: "integer",
@@ -99,7 +107,12 @@ function imageGenerate(): CapabilityDescriptor {
       },
       model: { type: "string", minLength: 1, description: "Catalog model id or alias for the provider. Default: the provider's catalog default." },
       prompt: { type: "string", minLength: 1, description: "What to draw." },
-      output: { type: "string", minLength: 1, description: "Output file (.png, .jpg, .jpeg, .webp; the mock provider writes .png); must not exist yet." },
+      output: {
+        type: "string",
+        minLength: 1,
+        file: "output",
+        description: "Output file (.png, .jpg, .jpeg, .webp; the mock provider writes .png); must not exist yet.",
+      },
       ratio: { type: "string", pattern: "^[0-9]+:[0-9]+$", description: "Aspect ratio, e.g. 16:9." },
       size: { type: "string", pattern: "^[0-9]+x[0-9]+$", description: "Exact WxH size where the provider takes one." },
       quality: { type: "string", enum: ["low", "medium", "high"], description: "Quality tier where the provider has one." },
@@ -130,10 +143,10 @@ function mediaResize(): CapabilityDescriptor {
     inputMediaTypes: MEDIA_TYPES,
     outputMediaTypes: MEDIA_TYPES,
     parameters: params(["input", "width", "height", "output"], {
-      input: { type: "string", minLength: 1, description: "Source image or video." },
+      input: { type: "string", minLength: 1, file: "input", description: "Source image or video." },
       width: dimension("Output width"),
       height: dimension("Output height"),
-      output: { type: "string", minLength: 1, description: "Output file (.png, .jpg, .jpeg, .webp, .gif, .mp4, .mov); must not exist yet." },
+      output: { type: "string", minLength: 1, file: "output", description: "Output file (.png, .jpg, .jpeg, .webp, .gif, .mp4, .mov); must not exist yet." },
     }),
     providers: [],
     executionMode: "sync",
@@ -151,10 +164,10 @@ function mediaThumbnail(): CapabilityDescriptor {
     inputMediaTypes: MEDIA_TYPES,
     outputMediaTypes: IMAGE_OUTPUT_TYPES,
     parameters: params(["input", "width", "height", "output"], {
-      input: { type: "string", minLength: 1, description: "Source image or video." },
+      input: { type: "string", minLength: 1, file: "input", description: "Source image or video." },
       width: dimension("Thumbnail width"),
       height: dimension("Thumbnail height"),
-      output: { type: "string", minLength: 1, description: "Output image (.png, .jpg, .jpeg, .webp); must not exist yet." },
+      output: { type: "string", minLength: 1, file: "output", description: "Output image (.png, .jpg, .jpeg, .webp); must not exist yet." },
       time: { type: "number", minimum: 0, description: "Seconds into a video to take the frame from. Default 0. Video inputs only." },
     }),
     providers: [],
@@ -173,7 +186,7 @@ function mediaInspect(): CapabilityDescriptor {
     inputMediaTypes: ["image/*", "video/*", "audio/*"],
     outputMediaTypes: [],
     parameters: params(["input"], {
-      input: { type: "string", minLength: 1, description: "Media file to probe." },
+      input: { type: "string", minLength: 1, file: "input", description: "Media file to probe." },
     }),
     providers: [],
     executionMode: "sync",
@@ -182,15 +195,49 @@ function mediaInspect(): CapabilityDescriptor {
   };
 }
 
+function mediaTranscode(): CapabilityDescriptor {
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "media.transcode",
+    capabilityVersion: "1",
+    description:
+      "Re-encode a video with FFmpeg to H.264 (yuv420p, even dimensions) with AAC audio when the source has audio, in the container the output's extension names (.mp4 or .mov). Metadata is not copied.",
+    inputMediaTypes: TRANSCODE_TYPES,
+    outputMediaTypes: TRANSCODE_TYPES,
+    parameters: params(["input", "output"], {
+      input: { type: "string", minLength: 1, file: "input", description: "Source video." },
+      output: { type: "string", minLength: 1, file: "output", description: "Output video (.mp4 or .mov); must not exist yet." },
+    }),
+    providers: [],
+    executionMode: "sync",
+    cost: LOCAL_COST,
+    location: "local",
+  };
+}
+
+/** The built-in video provider: animates the request's image locally with FFmpeg, free and keyless, inside a job. */
+function mockVideoProvider(): ProviderDescriptor {
+  return {
+    id: MOCK_PROVIDER,
+    mock: true,
+    location: "local",
+    cost: "free",
+    models: [],
+    defaultModel: null,
+    parameters: [...MOCK_VIDEO_PARAMETERS],
+    executionMode: "sync",
+  };
+}
+
 function videoGenerate(): CapabilityDescriptor {
-  const providers = videoProviders();
+  const providers = [...videoProviders(), mockVideoProvider()];
   return {
     schemaVersion: CONTRACT_VERSION,
     operation: "video.generate",
     capabilityVersion: "1",
     description:
-      "Generate one video clip from a text prompt with a catalog video provider. Paid and asynchronous: it runs only as a durable job (vibe job submit), which records a take at submit, polls the provider, and keeps the verified clip in the job's artifact store.",
-    inputMediaTypes: [],
+      "Generate one video clip from a text prompt, optionally starting from an image, with a catalog video provider. Paid and asynchronous: it runs only as a durable job (vibe job submit), which records a take at submit, polls the provider, and keeps the verified clip in the job's artifact store. The mock provider (used only when named) is free and local: it turns the image into a short still clip with FFmpeg, synchronously inside the job.",
+    inputMediaTypes: IMAGE_OUTPUT_TYPES,
     outputMediaTypes: VIDEO_OUTPUT_TYPES,
     parameters: params(["prompt"], videoParameters(providers)),
     providers,
@@ -210,6 +257,7 @@ const BUILDERS: Record<OperationId, () => CapabilityDescriptor> = {
   "media.resize": mediaResize,
   "media.thumbnail": mediaThumbnail,
   "media.inspect": mediaInspect,
+  "media.transcode": mediaTranscode,
   "video.generate": videoGenerate,
 };
 
@@ -221,4 +269,17 @@ export function listCapabilities(): CapabilityDescriptor[] {
 /** One operation's descriptor, or undefined for an unknown id. */
 export function getCapability(id: string): CapabilityDescriptor | undefined {
   return isOperationId(id) ? BUILDERS[id]() : undefined;
+}
+
+/**
+ * How a request runs: the mode of the provider it names when that provider
+ * has its own (the mock video provider runs sync), else the operation's.
+ * Undefined for an unknown operation.
+ */
+export function executionModeOf(operation: string, params: Record<string, unknown>): ExecutionMode | undefined {
+  const descriptor = getCapability(operation);
+  if (!descriptor) return undefined;
+  const provider = typeof params.provider === "string" ? params.provider : undefined;
+  const entry = provider === undefined ? undefined : descriptor.providers.find((p) => p.id === provider);
+  return entry?.executionMode ?? descriptor.executionMode;
 }
