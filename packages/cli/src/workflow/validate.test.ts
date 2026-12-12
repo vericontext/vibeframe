@@ -318,6 +318,20 @@ describe("validateWorkflow refuses", () => {
     expect(viaInput.data).toEqual({ step: "final", parameter: "output" });
   });
 
+  it("a file parameter built from a step's result or with text around a step reference, which no check could bound before the run", async () => {
+    const escapes = [
+      "${{ steps.clip.output }}/../../../outside.mp4",
+      "../../${{ steps.clip.output }}",
+      "${{ steps.clip.result.provider }}/../../../outside.mp4",
+      "${{ steps.clip.result.provider }}",
+    ];
+    for (const input of escapes) {
+      const failure = await refused(withStep(example(), 2, { ...example().steps[2], params: { input, output: "final.mp4" } }));
+      expect(failure.code, input).toBe("WORKFLOW_INVALID_PARAMETER");
+      expect(failure.data, input).toMatchObject({ step: "final", parameter: "input" });
+    }
+  });
+
   it("but accepts a file input inside the runtime's artifact store", async () => {
     mkdirSync(join(stateDir, "artifacts"), { recursive: true });
     writeFileSync(join(stateDir, "artifacts", "frame.png"), renderMockPng({ prompt: "kept", width: 8, height: 8 }));

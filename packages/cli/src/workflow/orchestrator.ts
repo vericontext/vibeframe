@@ -374,7 +374,9 @@ class Orchestrator implements WorkflowOrchestrator {
           ),
         };
       }
-      const validated = await validateWorkflow(input.definition, input.inputs ?? {}, this.ctx(previous.cwd, previous.via));
+      // Resumed under the stricter of the two callers: an agent resuming a run started at the CLI continues it with an agent's limits, and a CLI resume never loosens a run an agent touched.
+      const via: JobVia = previous.via === "mcp" || input.via === "mcp" ? "mcp" : "cli";
+      const validated = await validateWorkflow(input.definition, input.inputs ?? {}, this.ctx(previous.cwd, via));
       if (!validated.ok) return validated;
       const planned = await this.resumePlan(previous, validated.validated.workflow, validated.validated.inputs);
       if (!planned.ok) return planned;
@@ -385,6 +387,7 @@ class Orchestrator implements WorkflowOrchestrator {
       delete reopened.finishedAt;
       const run = this.put({
         ...reopened,
+        via,
         name: workflow.name,
         status: "running",
         definition: workflow as unknown as Record<string, unknown>,

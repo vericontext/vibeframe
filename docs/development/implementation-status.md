@@ -801,6 +801,17 @@ Run one file alone with `pnpm -F @vibeframe/cli exec vitest run <path>`, for exa
 | The receipt's totals cover each step's last job only; the cost of a job a resume replaced is in the budget's `settled`, not the totals. | UNVERIFIED | Recorded in ADR 0005, the workflow page and `workflow/receipt.ts`; no test asserts a replaced job's cost against the totals |
 | An agent host that lets an agent run `vibe workflow approve` without asking still clears the gate; the CLI does not authenticate a person. | UNVERIFIED | Known limit, recorded in ADR 0005 |
 
+### Fixes after the M4 gate
+
+The commit security review found two gaps while M4 was built.
+Each has a test that fails on the gated code and passes now.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A file input built from a step's result, or with text around a step reference (such as `${{ steps.clip.output }}/../../x`), is refused at validation with `WORKFLOW_INVALID_PARAMETER`; only a step's output, whole, may feed a file input. | UNIT-VERIFIED | `workflow/validate.test.ts`: "a file parameter built from a step's result or with text around a step reference, which no check could bound before the run" |
+| A run started at the CLI and resumed via MCP continues as `mcp`, runs its new steps as `mcp`, still reuses its completed paid step, and a later CLI resume keeps it `mcp`. | MOCK-VERIFIED | `workflow/resume.network.test.ts`: "runs what an agent resumes under the agent's limits: a run started at the CLI and resumed via mcp continues as mcp, and still reuses its completed step", "still reuses the completed paid step when a run that changed caller fails again and is resumed once more" |
+| The run-time check of resolved file paths before a step's job is submitted refuses a path outside the allowed roots. | UNVERIFIED | `workflow/orchestrator.ts` checks every resolved file parameter before `engine.submit`; validation now refuses every template that could resolve outside the roots, so no test can reach it |
+
 ### Keyless command sequence
 
 This sequence needs no provider key and no network, only FFmpeg, and it can run in any scratch directory.

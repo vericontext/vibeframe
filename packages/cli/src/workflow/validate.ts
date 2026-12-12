@@ -29,7 +29,11 @@
  * store, symlinks followed: a workflow definition is untrusted, so the
  * bounds are those of an agent's workspace even at the CLI. A step's output
  * path may not be built from another step's result, so every output path is
- * known, and checked, before the run.
+ * known, and checked, before the run, and a file a step reads from another
+ * step is that step's output, whole: a path built from a step's result or
+ * with text around a step reference could point anywhere once resolved. The
+ * runner checks every resolved file path against the same roots again
+ * before it submits the step.
  *
  * Validation resolves no key and makes no request. `validateSteps` is the
  * second pass, run by `vibe workflow validate` and when a run starts (not
@@ -610,6 +614,15 @@ function checkStepParams(step: ShapedStep, c: StepParamsContext, literals: Map<s
           `Parameter "${parameter}" of step "${step.id}" is an output path built from ${stepRefs[0].text}; an output path must be known before the run.`,
           { ...data, reference: stepRefs[0].text },
           "Write the output path in the file, or pass it as an input.",
+        );
+      }
+      // A file read from another step is that step's output, whole: a path built from a result or with text around a reference cannot be bounded before the run.
+      if (spec.file === "input" && !(template.kind === "whole" && template.ref.kind === "output")) {
+        return refuse(
+          "WORKFLOW_INVALID_PARAMETER",
+          `Parameter "${parameter}" of step "${step.id}" is a file path built from ${stepRefs[0].text}; a file read from another step must be that step's output, whole (\${{ steps.<id>.output }}).`,
+          { ...data, reference: stepRefs[0].text },
+          "Pass the step's output as the whole value, or write the path in the file.",
         );
       }
       if (template.kind === "interpolated" && spec.type !== "string") {

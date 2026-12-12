@@ -166,6 +166,9 @@ A file that cannot be read when the step is submitted gets no entry, and the job
 An approval step that was approved stays approved unless a step before it runs again.
 Resuming a completed, running or waiting run changes nothing and returns it (a completed run with its stored receipt); a rejected run is not resumable (`WORKFLOW_NOT_RESUMABLE`).
 A resume that continued a run returns the steps it reused (`reusedSteps`), which `vibe run` labels `(reused)`, and a step that ran again as a new job keeps its earlier jobs in `supersededJobIds`, which `vibe workflow inspect` shows.
+A run is resumed under the stricter of the caller that started it and the caller that resumes it (`mcp` is stricter than `cli`): an agent that resumes a run started at the CLI validates its definition and runs its new steps with an agent's limits, and a later CLI resume does not loosen it.
+A failed step that runs again as a retry of its own job keeps the caller of that job; its parameters were checked when it was first submitted.
+The request hash does not include the caller, so a change of caller never makes a completed step look changed.
 
 ### Per-step retry goes through the engine's retry
 
@@ -212,6 +215,7 @@ A workflow file may come from anywhere, including an agent, so it gets the bound
 - **Path confinement.**
   Every file input and every file parameter, literal or resolved from a reference, must stay inside the run's working directory or the runtime's artifact store after symlinks are followed (`staysInside` in `utils/path-confine.ts`).
   A path outside them is `WORKFLOW_PATH_OUTSIDE_ROOT`, at validation for what is known then and again before a step's job is submitted; the step's job then also passes the contract's own `resolveFileParam`.
+  A file a step reads from another step must be that step's output, whole (`${{ steps.<id>.output }}`): a file path built from a step's result, or with text around a step reference, is refused at validation with `WORKFLOW_INVALID_PARAMETER`, because no check could bound it before the run.
   Over MCP the workflow file itself must also be inside the agent's workspace, and a run started from elsewhere is reported as not found.
 - **Processes only through `execSafe`.**
   The workflow module imports no process API.

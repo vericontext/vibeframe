@@ -133,6 +133,38 @@ describe("resuming a failed workflow run", () => {
     expect(h.sim.counts.grok.submits + h.sim.counts.runway.submits).toBe(3);
   });
 
+  it("runs what an agent resumes under the agent's limits: a run started at the CLI and resumed via mcp continues as mcp, and still reuses its completed step", async () => {
+    h = await openWorkflowHarness({ simulate: { failFirst: { runway: 1 } } });
+    const { runId } = await failOnce(h);
+    expect(h.runtime.store.getWorkflowRun(runId)?.via).toBe("cli");
+
+    const resumed = await h.run("boat.yaml", { resume: true, via: "mcp" });
+    if (!resumed.success) throw new Error(`${resumed.failure.code}: ${resumed.failure.error}`);
+    expect(resumed.reusedSteps).toEqual(["clip"]);
+    const run = h.runtime.store.getWorkflowRun(runId);
+    expect(run?.via).toBe("mcp");
+    const card = run?.steps.card.jobId;
+    expect(card && h.runtime.store.getJob(card)?.request.via).toBe("mcp");
+    expect(h.sim.counts.grok.submits).toBe(1);
+
+    // A CLI resume never loosens a run an agent has touched.
+    const again = await h.run("boat.yaml", { resume: true, runId });
+    if (!again.success) throw new Error(again.failure.error);
+    expect(h.runtime.store.getWorkflowRun(runId)?.via).toBe("mcp");
+  });
+
+  it("still reuses the completed paid step when a run that changed caller fails again and is resumed once more", async () => {
+    h = await openWorkflowHarness({ simulate: { failFirst: { runway: 2 } } });
+    await failOnce(h);
+    const second = await h.run("boat.yaml", { resume: true, via: "mcp" });
+    expect(second.success).toBe(false);
+    const third = await h.run("boat.yaml", { resume: true });
+    if (!third.success) throw new Error(`${third.failure.code}: ${third.failure.error}`);
+    expect(third.reusedSteps).toEqual(["clip"]);
+    expect(h.sim.counts.grok.submits).toBe(1);
+    expect(h.sim.counts.runway.submits).toBe(3);
+  });
+
   it("reuses the completed steps after a runtime restart, from a fresh executor call", async () => {
     h = await openWorkflowHarness({ simulate: { failFirst: { runway: 1 } } });
     const { runId, receipt: before } = await failOnce(h);
