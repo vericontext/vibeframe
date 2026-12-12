@@ -1,14 +1,14 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1)"
-description: "What the M1 execution contract slice actually does, how each claim was verified, and the commands that were run with their exit codes."
-tags: [execution-contract, status, verification]
+title: "Implementation Status: Execution Contract (M1) And Durable Jobs (M2)"
+description: "What the M1 execution contract slice and the M2 durable jobs and local runtime actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1)
+# Implementation Status: Execution Contract (M1) And Durable Jobs (M2)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified.
-It was written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime.
+The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
 ## Verification tags
@@ -45,10 +45,10 @@ No paid provider call was made for M1.
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
-| The listing describes `image.generate`, `media.resize`, `media.thumbnail` and `media.inspect` with media types, a parameter schema, execution mode, cost and location. | UNIT-VERIFIED | `execute.test.ts`: "describes the four operations with parameters, cost, mode, and location" |
+| The listing describes `image.generate`, `media.resize`, `media.thumbnail` and `media.inspect` with media types, a parameter schema, execution mode, cost and location. | UNIT-VERIFIED | `execute.test.ts`: "describes the five operations with parameters, cost, mode, and location" |
 | The `image.generate` providers, models, aliases and defaults equal what the catalog returns through `listModels()` and `defaultModel()`, plus the mock. | UNIT-VERIFIED | `execute.test.ts`: "lists exactly the catalog's image providers and models, plus the mock" |
 | The new non-test source contains no catalog model id literal. | UNIT-VERIFIED | `grep -rnE 'gpt-image\|nano-banana\|grok-imagine'` over the new source files, excluding tests, matched nothing (exit 1) |
-| `vibe capability list --json` runs with no keys, no `.env` and an empty config home. | LOCAL-INTEGRATION-VERIFIED | `operation.test.ts`: "lists the four operations as JSON without keys"; the keyless run below |
+| `vibe capability list --json` runs with no keys, no `.env` and an empty config home. | LOCAL-INTEGRATION-VERIFIED | `operation.test.ts`: "lists the five operations as JSON without keys, video.generate as async"; the keyless run below |
 | `capability_list` returns the same descriptors as `listCapabilities()`. | UNIT-VERIFIED | `tools/manifest/operation.test.ts`: "returns the same descriptors as listCapabilities()" |
 
 ### Mock image generation
@@ -128,7 +128,7 @@ These rows record the fix.
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
-| The committed schemas compile under Ajv (draft 2020-12), every capability descriptor validates, and mock receipts validate while malformed ones (wrong version, cost without fields, `md5` hash, extra `apiKey` field, no `executionId`) do not. | UNIT-VERIFIED | `schemas.test.ts`: "each has an $id and the contract's schema version", "validate every capability descriptor", "validate requests", "validate a mock receipt and reject a malformed one" |
+| The committed schemas compile under Ajv (draft 2020-12), every capability descriptor validates, and mock receipts validate while malformed ones (wrong version, cost without fields, `md5` hash, extra `apiKey` field, no `executionId`) do not. | UNIT-VERIFIED | `schemas.test.ts`: "each has an $id and the contract's schema version", "validate every capability descriptor, sync and async", "validate requests", "validate a mock receipt and reject a malformed one" |
 | Real-adapter receipts, completed and failed, validate against the receipt schema. | MOCK-VERIFIED | `schemas.test.ts`: "validate a real-adapter receipt over the fake network" |
 | Local operation receipts validate against the receipt schema. | LOCAL-INTEGRATION-VERIFIED | `schemas.test.ts`: "validate local operation receipts" (skipped without FFmpeg; it ran here) |
 | `operation_execute` returns a completed receipt for a mock run, through the same `executeOperation`. | UNIT-VERIFIED | `tools/manifest/operation.test.ts`: "returns a completed receipt for a mock image run" |
@@ -224,3 +224,241 @@ These are out of scope for M1 and are not claimed anywhere above:
 - `video.generate`, audio, speech, caption or composition operations;
 - routing existing commands (`vibe generate image`, `vibe edit`, `vibe media`, `vibe run`) through the contract;
 - shipping the JSON Schemas in the published npm package.
+
+## M2: Durable jobs and the local runtime
+
+This section maps every M2 done-when item (AC-1 to AC-18) to the tests that cover it.
+It was written on 2026-12-12 against commit `e397805` (`test: real-process runtime tests for client independence, single writer, and SIGKILL recovery`).
+The design and its reasons are in [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md); the M2 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed.
+
+The tags are the ones defined above.
+A test that spawns real OS processes against the fake provider network is tagged MOCK-VERIFIED, because the provider side is faked.
+Test names are quoted exactly as they appear in the test files; a name with `%s` is a parameterized test, and the cases are named beside it.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M2.
+
+M2 renamed three M1 tests when `video.generate` joined the contract, and the M1 rows above use the current names.
+The M1 counts above (70 MCP tools, 83 schema paths) describe `f22563c`; M2 adds seven MCP tools (77 in total) and eight command paths (91 in total).
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| CLI command | `vibe job submit <operation> --params '<json>' [--idempotency-key <key>] [--wait]` | `executeJobSubmit()`, through the runtime |
+| CLI command | `vibe job inspect <id>` | `executeJobInspect()`, read-only |
+| CLI command | `vibe job list [--state <state>]` | `executeJobList()`, read-only |
+| CLI command | `vibe job cancel <id>` | `executeJobCancel()`, through the runtime |
+| CLI command | `vibe job retry <id> [--acknowledge-unknown]` | `executeJobRetry()`, through the runtime |
+| CLI command | `vibe job events <id> [--after <seq>]` | `executeJobEvents()`, read-only |
+| CLI command | `vibe runtime start [--concurrency <n>] [--poll-interval <ms>]` | `startRuntime()` |
+| CLI command | `vibe runtime status` | `executeRuntimeStatus()`, read-only |
+| MCP tool | `job_submit` (cost tier `high`), `job_inspect`, `job_list`, `job_cancel`, `job_retry`, `job_events`, `runtime_status` (cost tier `free`) | the same executors |
+
+- Every command and tool takes the state directory (`--state-dir`, MCP `stateDir`), else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`.
+- `vibe runtime start` has no MCP tool: it is a long-lived foreground process the user starts.
+- The executors are in `packages/cli/src/runtime/executors.ts`, the commands in `packages/cli/src/commands/job.ts` and `commands/runtime.ts`, and the tools in `packages/cli/src/tools/manifest/job.ts`.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/`.
+
+#### AC-1: a job outlives the process that submitted it
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A job submitted by one CLI process completes after that process exited, and a separate process reads it as `completed` with its receipt and an artifact whose sha256 and byte size match the file. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "completes after the submitter exits, and a third process reads its receipt, artifact, and events" |
+| The MCP tools submit a job and read it back completed with a receipt and artifact references, never media bytes. | UNIT-VERIFIED | `tools/manifest/job.test.ts`: "submits a mock image job and inspects, lists, and reads its events" |
+
+#### AC-2: runtime kill and restart loses no job and does not resubmit
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| After SIGKILL of a real runtime process and a restart on the same state directory, every job is listed, the job that was `waiting_external` completes by polling its stored external id, the fake provider logged exactly one submit and at least one poll after the restart, and the local job is completed or failed with a recorded reason. | MOCK-VERIFIED | `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart" |
+| An abandoned runtime (no graceful shutdown, lock left behind) is replaced, every job is still listed, and waiting jobs complete by polling with one submit each and a `recovered` event. | MOCK-VERIFIED | `runtime/recovery.network.test.ts`: "keeps every job and completes the waiting ones by polling, never resubmitting" |
+| A local job interrupted in `running` is `failed` with `RUNTIME_INTERRUPTED` and a recorded reason after the restart. | UNIT-VERIFIED | `runtime/engine.test.ts`: "fails a job interrupted in running with RUNTIME_INTERRUPTED after a crash" |
+
+#### AC-3: an unknown submit is not completed, not failed and not retried
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A submit the provider accepts but answers with a timeout leaves the job in `unknown_external_state` with the may-have-billed error; further ticks and a restart send no second submit; `job retry` is refused with `RETRY_NEEDS_ACKNOWLEDGEMENT` and accepted only with the acknowledgement. | MOCK-VERIFIED | `runtime/recovery.network.test.ts`: "is unknown_external_state, never resubmitted on its own, and retried only with acknowledgement" |
+| A crash after the provider accepted but before the handle was stored is `unknown_external_state` after the restart, and is never queued again. | MOCK-VERIFIED | `runtime/recovery.network.test.ts`: "leaves a submit the provider accepted before its handle was stored in unknown_external_state" |
+| The paid submit makes exactly one HTTP attempt under `withSingleAttempt`, where `providerRequest` otherwise retries. | MOCK-VERIFIED | `testing/simulated-video-provider.network.test.ts`: "sends exactly one submit on a thrown network error under withSingleAttempt"; `packages/ai-providers/src/shared/http.test.ts`: "makes exactly one attempt on a network error, where the default retries", "makes one attempt on a retryable status", "applies only inside its callback" |
+
+#### AC-4: idempotency keys
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The same key and request returns the same job id with one provider submit; the same key with a different request is refused with `IDEMPOTENCY_CONFLICT`. | MOCK-VERIFIED | `runtime/engine.network.test.ts`: "returns the same job for the same key and request, with one provider submit", "refuses the same key with a different request" |
+| Two `vibe job submit --json` processes with the same key print the same job id, and `vibe job list --json` shows one job. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "returns the same job for the same key and request, and lists one job" |
+| The store finds a job by its key and refuses a second job with the same key; equal requests hash equally regardless of key order. | UNIT-VERIFIED | `jobs/store.test.ts`: "finds a job by key and refuses a second job with the same key", "hashes equal requests equally regardless of key order" |
+| `job_submit` returns the existing job for a repeated key. | UNIT-VERIFIED | `tools/manifest/job.test.ts`: "returns the existing job for a repeated idempotency key" |
+
+#### AC-5: cancel
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A queued job is cancelled. | UNIT-VERIFIED | `runtime/engine.test.ts`: "cancels a queued job" |
+| A waiting job on a provider that cancels moves to `cancel_requested`, then to `cancelled` once a poll confirms it. | MOCK-VERIFIED | `runtime/cancel.network.test.ts`: "a cancelling provider: cancel_requested, then cancelled once a poll confirms it" |
+| With a provider that has no cancel API (Grok) or refuses the cancel (Runway), the job stays `waiting_external`, the cancel error (`CANCEL_NOT_SUPPORTED` or `CANCEL_REFUSED`) is visible in `job inspect` and as one `cancel_failed` event, and the job still completes when the provider does. | MOCK-VERIFIED | `runtime/cancel.network.test.ts`: "%s (%s): the job is not cancelled and carries the cancel error" (cases `grok` with no cancel API and `runway` with `refuse`) |
+| Cancel on a terminal job is refused with `JOB_ALREADY_TERMINAL`. | MOCK-VERIFIED | `runtime/cancel.network.test.ts`: "refuses to cancel a terminal job"; `runtime/engine.test.ts`: "refuses to cancel or retry a completed job" |
+
+#### AC-6: artifact integrity
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A truncated download and a download whose bytes do not match the declared digest both fail the job with `ARTIFACT_INTEGRITY_FAILED`, leave no store entry and no output file, send no second submit, and `job retry` collects again from the same external id to `completed`. | MOCK-VERIFIED | `runtime/integrity.network.test.ts`: "a %s download fails the job, stores nothing, and retry re-collects without a submit" (cases `truncated` and `corrupt-digest`) |
+| The artifact store refuses bytes shorter than declared or with another digest and leaves no entry and no staged file; an entry whose bytes no longer match its address is detected and replaced. | UNIT-VERIFIED | `jobs/artifact-store.test.ts`: "refuses truncated bytes against declaredBytes and leaves no entry and no staged file", "refuses bytes whose digest is not the declared sha256 and leaves nothing behind", "detects bytes changed on disk", "replaces an existing entry whose bytes no longer match its address" |
+| The simulated provider serves fewer bytes than it declares, or a digest the bytes do not match, and every registered video provider returns the same bytes from `fetchVideo` as from `downloadVideo`. | MOCK-VERIFIED | `testing/simulated-video-provider.network.test.ts`: "serves fewer bytes than it declares when truncated", "declares a digest the bytes do not match when corrupt"; `packages/ai-providers/src/video/contract.testkit.ts`: "fetches the same bytes with fetchVideo as with downloadVideo" (run by each provider's contract test) |
+
+#### AC-7: one runtime per state directory
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A second `vibe runtime start` on the same state directory exits non-zero with `RUNTIME_ALREADY_RUNNING` naming the first pid, `vibe runtime status` still reports the first runtime, which keeps running jobs, and after SIGKILL of the first a new runtime starts and lists the earlier jobs. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "refuses a second runtime, and after SIGKILL of the first a new one starts with the earlier job" |
+| In process, a second start is refused while the first keeps serving with its nonce in the lock. | UNIT-VERIFIED | `runtime/transport.test.ts`: "refuses a second runtime on the same state directory while the first keeps serving" |
+| The lock is owner-only, refuses a second holder while the first answers its nonce, and is taken over when its pid is dead, when a live pid does not echo the nonce (pid reuse), or when it is unparsable or never publishes an endpoint after the starting window. | UNIT-VERIFIED | `jobs/lock.test.ts`: "creates an owner-only lock holding pid, nonce and start time", "refuses a second acquire while the holder answers its nonce, and leaves the lock intact", "takes over a lock whose pid is dead", "takes over a lock whose live pid does not echo the nonce (pid reuse)", "takes over an unparsable lock after the starting window", "calls a starting holder that never publishes stale once the window ends" |
+
+#### AC-8: the state machine rejects invalid transitions
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The test enumerates every pair of states with every reason and accepts exactly the table's edges, nothing leaves `completed`, `failed` and `cancelled` are left only through `retry`, and `unknown_external_state` reaches `completed` never and `failed` only with `reconcile`. | UNIT-VERIFIED | `jobs/states.test.ts`: "accepts exactly the table's pairs, honouring the gating reason", "lets nothing out of completed", "leaves failed and cancelled only through an explicit retry", "never settles an unknown external state without reconcile or an acknowledged retry" |
+| An invalid transition throws and leaves the stored job byte-for-byte unchanged, including `completed` or `failed` from `unknown_external_state` without `reconcile`. | UNIT-VERIFIED | `jobs/store.test.ts`: "throws on an invalid transition and leaves the stored job byte-for-byte unchanged", "refuses completed or failed from unknown_external_state without reconcile" |
+| Each accepted transition appends one history entry and one event whose sequence number is greater than the previous one. | UNIT-VERIFIED | `jobs/store.test.ts`: "adds one history entry and one event with a strictly greater seq per accepted transition" |
+
+#### AC-9: commands and MCP tools
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe schema --list` lists `job.submit`, `job.inspect`, `job.list`, `job.cancel`, `job.retry`, `job.events`, `runtime.start` and `runtime.status` on the agent surface, `job.submit` as `high` and the rest as `free`, beside every baseline path. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "lists the job and runtime commands on the agent surface, job submit as high and the rest free" |
+| The MCP server exposes 77 tools, and every job and runtime subcommand maps to a manifest tool (`runtime start` is CLI-only). | UNIT-VERIFIED | `packages/mcp-server/src/index.test.ts`: "should have 77 tools total"; `packages/mcp-server/src/tools/cli-sync.test.ts`: "every CLI subcommand has a CLI_TO_MANIFEST entry (mapped or null)", "every mapped manifest tool name in CLI_TO_MANIFEST exists in the manifest", "every manifest entry shows up in mcp-server's tools array" |
+| The tools call the same executors as the commands and answer with and without a runtime. | UNIT-VERIFIED | `tools/manifest/job.test.ts`: "submits a mock image job and inspects, lists, and reads its events", "job_submit fails with RUNTIME_NOT_RUNNING; reads and runtime_status still answer" |
+| The commands print JSON envelopes and structured errors from the built CLI. | LOCAL-INTEGRATION-VERIFIED | `commands/job.test.ts`: "exits non-zero with RUNTIME_NOT_RUNNING and the command that starts one", "refuses --params that is not JSON, or not an object, before contacting a runtime", "reports not running with the start hint and zero counts" |
+
+#### AC-10: the event log
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe job events <id> --json` returns events with strictly increasing sequence numbers whose states equal the job's history from submit to `completed`, and `--after <seq>` returns only the later events. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "completes after the submitter exits, and a third process reads its receipt, artifact, and events" |
+| Sequence numbers are store-wide across jobs, and a read after a given sequence number returns only later events. | UNIT-VERIFIED | `jobs/store.test.ts`: "numbers events across jobs and reads only those after a given seq" |
+
+#### AC-11: bounded concurrency
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With a limit of 2 and five jobs, the observed maximum of jobs in an active state is exactly 2, three wait queued, and all five complete. | UNIT-VERIFIED | `runtime/engine.test.ts`: "never runs more than the concurrency limit at once, and finishes every job" |
+| `unknown_external_state` and `queued` hold no slot, and terminal states are never active. | UNIT-VERIFIED | `jobs/states.test.ts`: "separates terminal and slot-holding states" |
+
+#### AC-12: legacy job records keep working
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe status job <id> --no-refresh --json` reads a `schemaVersion` `"1"` record in `.vibeframe/jobs` with no runtime running and returns `kind: "job"` with the record. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "vibe status job reads a schemaVersion 1 record with no runtime" |
+| Legacy records are written and read in the pre-M2 `JobRecord` shape; this test file, `status-jobs.ts` and `takes/settle.ts` are unchanged since `bf7ec34`. | UNIT-VERIFIED | `commands/_shared/status-jobs.test.ts`: "writes and reads local job records" |
+| A refresh that sees a provider job finish still settles its submitted take once, and a rebuild lands a finished clip and settles its take; both test files are unchanged since `bf7ec34`. | MOCK-VERIFIED | `takes/settle.network.test.ts`: "fills in the take once: status, output, the reported charge, settledAt"; `takes/build-jobs.network.test.ts`: "lands the clip and settles its take once the job has finished" |
+| A durable job writes no legacy record. | UNIT-VERIFIED | `grep -n "status-jobs" packages/cli/src/runtime/*.ts packages/cli/src/jobs/*.ts` matches nothing: the engine never imports the legacy record writers |
+
+#### AC-13: an asynchronous operation runs end to end as a durable job
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `video.generate` runs `queued`, `submitting`, `waiting_external`, `collecting`, `completed` against the fake provider network with one submit, the artifact stored and delivered under the hash of the served bytes, a schema-valid receipt, and one take recorded as `submitted` at submit and settled once as `completed`. | MOCK-VERIFIED | `runtime/engine.network.test.ts`: "runs submit, wait, poll, verified collect, receipt, and settles its one take" |
+| Without an `output`, the artifact stays in the store. | MOCK-VERIFIED | `runtime/engine.network.test.ts`: "keeps the artifact in the store when no output was asked for" |
+| `vibe capability list --json` lists `video.generate` with `executionMode: "async"`. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "lists the five operations as JSON without keys, video.generate as async" |
+| The descriptor lists the catalog's video providers and models, and the plan submits without waiting on the catalog model with the take context. | UNIT-VERIFIED | `execution/execute.test.ts`: "lists video.generate as async, paid, and remote, with the catalog's video providers and models", "prepares a plan that submits without waiting, on the catalog model, with the take context" |
+
+#### AC-14: M1 keeps working without a runtime
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe operation execute` and `vibe capability list` run from the built CLI with no runtime and an empty config home, as in M1. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts` (every test; none starts a runtime) and the M1 rows above |
+| `prepareOperation` refuses every M1 refusal exactly as `executeOperation` does. | UNIT-VERIFIED | `execution/execute.test.ts`: "refuses %s %j exactly as executeOperation does" (one case per refused request), "refuses an unsupported contract version and non-object params", "returns a sync run for a sync operation without running it" |
+| `video.generate` is refused by `operation execute` with a hint to submit a job, and writes nothing. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "refuses video.generate, which runs only as a job, and writes nothing"; `execution/execute.test.ts`: "is refused by executeOperation with a hint to submit a job, and writes nothing" |
+| Every capability descriptor, sync and async, validates against the schema. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate every capability descriptor, sync and async" |
+
+#### AC-15: the ADR and this ledger
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| ADR 0003 records the store decision and its alternatives, locking, migration, the transition table, recovery and reconciliation, the artifact store, the transport and its access restriction, the legacy bridge and the host-off boundary; this section maps each done-when item to tests; the documents use one sentence per line and no em dash. | UNVERIFIED | No test covers documents; the planner's docs check (`test -f docs/adr/0003-durable-jobs-and-local-runtime.md` and a grep for the em dash) is the tester's to run |
+
+#### AC-16: the store holds metadata only and migrates on open
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The store refuses binary values; artifacts are recorded as hash, bytes, MIME type and path references. | UNIT-VERIFIED | `jobs/store.test.ts`: "refuses binary values" |
+| A journal written at an older schema version is migrated to the current one on a writable open (a read-only open migrates in memory only), a missing or empty journal is initialised at the current version, and a newer one is refused. | UNIT-VERIFIED | `jobs/store.test.ts`: "migrates a journal written at an older schema version on open", "initialises a missing or empty journal at the current version", "refuses a journal newer than this build" |
+| A torn or checksum-failing last line is dropped and truncated away, and a damaged earlier line is refused. | UNIT-VERIFIED | `jobs/store.test.ts`: "drops a truncated last line and truncates it away when writable", "drops a complete last line whose crc does not match", "refuses a damaged line that is not the last" |
+
+#### AC-17: project-wide checks
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check` and `pnpm agent-sync:check` exit 0. | UNVERIFIED | No test covers them; they are the tester's gate checks, and this ledger records no result from them |
+
+#### AC-18: reads without a runtime
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| After a runtime ran a job and stopped, `job inspect` and `job list` return the stored job with `runtimeRunning: false`, while a submit is `RUNTIME_NOT_RUNNING` with the start command. | UNIT-VERIFIED | `runtime/transport.test.ts`: "reports RUNTIME_NOT_RUNNING with the start command when nothing is listening, and reads still answer" |
+| From the built CLI with no runtime, `job list` answers on an absent or empty state directory and creates nothing, and `job inspect` and `job events` on an unknown id are `JOB_NOT_FOUND`. | LOCAL-INTEGRATION-VERIFIED | `commands/job.test.ts`: "lists no jobs on an absent state directory and creates nothing", "lists no jobs on an empty state directory", "answers inspect and events for an unknown job with JOB_NOT_FOUND" |
+| A read of a job that is not terminal, with no runtime running, carries a note that nothing advances it and the command that starts the runtime. | UNVERIFIED | Built in `notRunningNote` in `runtime/executors.ts`; no test reads a non-terminal job with the runtime stopped |
+
+### Other claims in ADR 0003
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The listener binds 127.0.0.1 only and publishes its port and a 64-hex-character token in the lock. | UNIT-VERIFIED | `runtime/transport.test.ts`: "listens on 127.0.0.1 only and publishes its port and token in the lock" |
+| A wrong token, a malformed line, an unknown method and an oversized line are refused without touching the store. | UNIT-VERIFIED | `runtime/transport.test.ts`: "refuses a wrong token, a malformed line, and an oversized line without touching the store" |
+| The lock file stays 0600 when the endpoint is published, and the state directory is created 0700. | UNIT-VERIFIED | `jobs/lock.test.ts`: "publishes the endpoint atomically, keeping the file owner-only"; `jobs/paths.test.ts`: "creates nothing on resolve, and an owner-only directory on ensure" |
+| The state directory resolves from the flag, else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`. | UNIT-VERIFIED | `jobs/paths.test.ts`: "prefers the flag over the env and the default", "prefers VIBEFRAME_RUNTIME_DIR over the default", "defaults to <config home>/runtime" |
+| The runtime resolves provider keys in its own process: the submitting CLI process has no provider key, and the runtime, which has one in its own environment, submits the job. | MOCK-VERIFIED | `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart" (the CLI runs with an environment holding no key; `testing/runtime-fixture.ts` sets the Runway key in the runtime's environment) |
+| Staged files a crash left behind are removed on start, and stored entries are kept. | UNIT-VERIFIED | `jobs/artifact-store.test.ts`: "removes staged files a crash left behind and keeps stored entries" |
+| A read-only view sees committed jobs while a writer holds the journal open. | UNIT-VERIFIED | `jobs/store.test.ts`: "sees committed jobs while a writer holds the journal open" |
+| A refused request creates no job. | UNIT-VERIFIED | `runtime/engine.test.ts`: "creates no job for a refused request" |
+| A failed job is re-queued by `job retry` with `attempts` plus one and its history kept. | UNIT-VERIFIED | `runtime/engine.test.ts`: "re-queues a failed job with attempts + 1 and keeps its history" |
+| An unknown submit's `reconcile` edges are taken by a reconcile probe. | UNVERIFIED | No M2 code takes them; the table allows them and `jobs/states.test.ts` checks the gate only |
+
+### Keyless command sequence
+
+This sequence needs no provider key and no network, and it can run in any scratch directory.
+`<repo>` is the repository root and `<scratch>` an empty directory; the state directory is placed inside it, so nothing is written to `~/.vibeframe`.
+
+```sh
+mkdir -p <scratch>/work <scratch>/config
+cd <scratch>/work
+export VIBEFRAME_CONFIG_HOME=<scratch>/config VIBE_NO_DOTENV=1 VIBEFRAME_RUNTIME_DIR=<scratch>/state
+VIBE="node <repo>/packages/cli/dist/index.js"
+
+$VIBE runtime start --poll-interval 200 --json > runtime.out &
+RUNTIME_PID=$!
+until [ -s runtime.out ]; do sleep 0.2; done   # the ready line
+$VIBE job submit image.generate --params '{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"gen.png"}' --idempotency-key boat-1 --json > submit1.json
+$VIBE job submit image.generate --params '{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"gen.png"}' --idempotency-key boat-1 --json > submit2.json
+$VIBE job list --json
+$VIBE job inspect <job id from submit1.json> --json
+shasum -a 256 gen.png
+$VIBE job events <job id> --json
+$VIBE job events <job id> --after <a seq from the previous output> --json
+$VIBE runtime start --json            # a second runtime: refused, non-zero exit
+$VIBE runtime status --json
+kill -9 $RUNTIME_PID
+$VIBE job inspect <job id> --json     # still answers with no runtime
+$VIBE runtime start --json            # takes over the stale lock
+```
+
+Both submits print the same job id, the job reaches `completed`, its artifact hash equals the `shasum -a 256` of `gen.png`, and the second `runtime start` fails with `RUNTIME_ALREADY_RUNNING` while the first runs.
+
+### Not built in M2
+
+These are out of scope for M2 and are not claimed anywhere above:
+
+- budgets, cost reservations, approval states or execution policies;
+- workflows or multi-step jobs, and moving `vibe run` onto jobs;
+- an HTTP API, event subscriptions, remote clients or an SDK;
+- a remote or hosted runtime, or scheduling beyond a fixed concurrency limit;
+- automatic retries, backoff or provider rate limiting for jobs;
+- moving `vibe generate video`, `generate music`, `vibe build` or `vibe render` onto durable jobs;
+- artifact retention, garbage collection or cleanup commands, and journal compaction;
+- installing the runtime as a launchd or systemd service, and a `vibe runtime stop` command.
