@@ -1,13 +1,13 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1) And Durable Jobs (M2)"
-description: "What the M1 execution contract slice and the M2 durable jobs and local runtime actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2) And Policies And Budgets (M3)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, and the M3 execution policies and budget accounting actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, policy, budget, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1) And Durable Jobs (M2)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2) And Policies And Budgets (M3)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, and in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -483,3 +483,227 @@ These are out of scope for M2 and are not claimed anywhere above:
 - moving `vibe generate video`, `generate music`, `vibe build` or `vibe render` onto durable jobs;
 - artifact retention, garbage collection or cleanup commands, and journal compaction;
 - installing the runtime as a launchd or systemd service, and a `vibe runtime stop` command.
+
+## M3: Execution policies and budget accounting
+
+This section maps every M3 done-when item (AC-1 to AC-13, and the project-level items after them) to the tests that cover it.
+It was written on 2026-12-12 against commit `9f68cbc` (`feat: expose validate, estimate, approval, policy and budget on the CLI and MCP`).
+The design and its reasons are in [ADR 0004](../adr/0004-policies-and-budget-accounting.md); the M3 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed.
+
+The tags are the ones defined above.
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep` in the file named beside it; a name with `%s` is a parameterized test.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M3: every remote case runs against the fake provider network, the mock provider, or local FFmpeg.
+
+### What the policy does not gate in M3
+
+The execution policy and the shared budget apply to `vibe operation execute`, `vibe operation validate|estimate`, durable jobs (`vibe job submit`, `job retry`, `job approve`), their MCP tools, and direct calls to `executeOperation()` and the job engine.
+`vibe generate *`, `vibe edit *`, `vibe build`, `vibe run`, `vibe take extend|edit` and `vibe remix` are not gated by the policy in M3 and reserve nothing against the shared budget.
+They keep their own `--max-cost` ceiling and their behavior from before M3.
+
+A budget stops the next job from being accepted; it does not stop an overrun already in flight, and there is no unconditional hard cap on spend.
+ADR 0004 lists what can take settled spend past the limit.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| CLI command | `vibe operation validate <operation> --params '<json>'` | `validateOperation()` |
+| CLI command | `vibe operation estimate <operation> --params '<json>'` | `estimateOperation()` |
+| CLI command | `vibe job approve <id>` | `executeJobApprove()`, through the runtime |
+| CLI command | `vibe job reject <id> [--reason <text>]` | `executeJobReject()`, through the runtime |
+| CLI command | `vibe policy show` | `executePolicyShow()`, read-only |
+| CLI command | `vibe policy set [--file <json>] [rule flags]` | `executePolicySet()`, CLI only |
+| CLI command | `vibe budget show` | `executeBudgetShow()`, read-only |
+| MCP tool | `operation_validate`, `operation_estimate` (cost tier `free`) | `validateOperation()`, `estimateOperation()` |
+| MCP tool | `job_approve` (cost tier `high`, as `job_submit`), `job_reject` (cost tier `free`) | the same executors |
+| MCP tool | `policy_show`, `budget_show` (cost tier `free`, read-only) | the same executors |
+
+- `vibe policy set` has no MCP tool: no MCP tool can set or loosen the policy or the spend limit.
+- The policy is set once per runtime state directory with `vibe policy set` (rule flags such as `--max-spend 10.00 --approval-threshold 1.00`, or `--file <json>`), and read back with `vibe policy show` and `vibe budget show`.
+  The state directory resolves as in M2: `--state-dir`, else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`.
+- The policy code is in `packages/cli/src/policy/`, the estimate in `packages/cli/src/execution/estimate.ts`, the enforcement in `prepareOperation()` in `packages/cli/src/execution/execute.ts`, the ledger in `packages/cli/src/jobs/store.ts`, and reservation, approval and settlement in `packages/cli/src/runtime/engine.ts`.
+- The commands are in `packages/cli/src/commands/operation.ts`, `commands/job.ts`, `commands/policy.ts` and `commands/budget.ts`, the executors in `packages/cli/src/runtime/executors.ts`, and the tools in `packages/cli/src/tools/manifest/operation.ts`, `manifest/job.ts` and `manifest/policy.ts`.
+- M3 adds six MCP tools (83 in total) and seven command paths.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/`.
+
+#### AC-1: concurrent jobs cannot overspend a shared budget
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Eight paid Grok jobs submitted at once with `Promise.all` under a limit that fits three and a half estimates: exactly three are accepted and dispatched (`sim.counts.grok.submits` equals three), the other five are refused with `BUDGET_EXCEEDED` and the estimate, remaining and limit as decimal strings, reserved plus settled never exceeds the limit at any observed point, and settled spend keeps refusing a later job. | MOCK-VERIFIED | `runtime/budget.network.test.ts`: "dispatches exactly the jobs whose reservations fit, refuses the rest with BUDGET_EXCEEDED, and never holds more than the limit" |
+| A refused submit writes no job and no budget op. | MOCK-VERIFIED | `runtime/budget.network.test.ts`: "writes nothing for a refused submit" |
+| The store checks the fit before it writes, and a journal cut at any line never holds a reservation without its job nor settled spend without its reservation. | UNIT-VERIFIED | `jobs/budget.test.ts`: "admits exactly ten reservations of 0.10 under a budget of 1.00 and refuses the eleventh", "never leaves a reservation without its job nor settled spend without a reservation, whatever line the journal ends on" |
+
+Run alone with `pnpm -F @vibeframe/cli exec vitest run src/runtime/budget.network.test.ts`.
+
+#### AC-2: disallowed provider, model and operation, the same refusal on every surface
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With no API key set, a disallowed provider, model and operation are each refused with `POLICY_DENIED` and the same `data.rule` (`allowed_providers`, `allowed_models`, `allowed_operations`) by `executeOperation`, the engine's `submit`, the `vibe job submit` executor `executeJobSubmit`, and the MCP tools `operation_execute`, `job_submit` and `operation_validate`; the fake network receives no request, no file is written and no job is created. | MOCK-VERIFIED | `commands/policy-parity.network.test.ts`: "refuses a disallowed provider with rule allowed_providers everywhere, with no key and no request", "refuses a disallowed model with rule allowed_models everywhere, with no key and no request", "refuses a disallowed operation with rule allowed_operations everywhere, with no key and no request" |
+| The direct path and `validateOperation` give the identical code and rule, with no request and no file. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses a disallowed provider with POLICY_DENIED rule allowed_providers", "refuses a disallowed model with POLICY_DENIED rule allowed_models", "refuses a disallowed operation with POLICY_DENIED rule allowed_operations" |
+| The built CLI's `operation validate` and `operation execute` exit 1 with the same `POLICY_DENIED` envelope and rule, and the MCP `operation_validate` and `operation_execute` return the same error text. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "returns the policy refusal execute returns, and estimate reports it without enforcing it"; `tools/manifest/operation.test.ts`: "validate returns the refusal operation_execute returns under the policy; estimate reports it" |
+| The decision function refuses each allow list with its rule and carries the request in the denial data. | UNIT-VERIFIED | `policy/policy.test.ts`: "refuses an operation outside allowedOperations with rule allowed_operations", "refuses a provider outside allowedProviders with rule allowed_providers, including the mock", "refuses a model outside allowedModels with rule allowed_models", "carries the request in the denial data" |
+| No command module or manifest tool evaluates or loads the policy. | UNIT-VERIFIED | `grep -rlE 'evaluatePolicy\|loadPolicy\(' packages/cli/src/commands/operation.ts packages/cli/src/commands/job.ts packages/cli/src/tools/manifest` matches nothing (the planner's `enforcement-not-in-surface-layers` check) |
+
+#### AC-3: a local-only policy
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Remote `image.generate` and remote `video.generate` (on the job path and in validate) are refused with `POLICY_DENIED` rule `local_only` and no provider request. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses remote image.generate under a local-only policy with rule local_only", "refuses remote video.generate under a local-only policy with rule local_only, on the job path and in validate" |
+| Under the same local-only policy, the mock provider, `media.resize`, `media.thumbnail` and `media.inspect` complete with real FFmpeg, and each receipt carries the decision, no reservation and an exact zero cost, and validates against the receipt schema; a remote provider in the same state directory is refused. | LOCAL-INTEGRATION-VERIFIED | `execution/execute.policy.ffmpeg.test.ts`: "runs the mock provider, media.resize, media.thumbnail and media.inspect to receipts with accounting", "refuses a remote provider in the same state directory" (skipped where FFmpeg is absent) |
+| The decision function refuses remote work under `localOnly` and allows local work and the mock. | UNIT-VERIFIED | `policy/policy.test.ts`: "refuses remote work under localOnly with rule local_only and allows local work and the mock" |
+
+#### AC-4: approval
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A job over the approval threshold waits in `waiting_approval` with its reservation shown in the budget and no provider request; after `approve` it is submitted once and completes, and its receipt records who approved it. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "holds an over-threshold job in waiting_approval with its reservation and nothing sent, then approve dispatches it once and it completes" |
+| `reject` ends the job `cancelled` with a structured `JOB_REJECTED` reason, sends nothing, releases the reservation and leaves settled spend unchanged; `cancel` withdraws a waiting job and releases its reservation. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "reject ends the job cancelled with a structured reason, sends nothing, releases the reservation and leaves settled spend unchanged", "withdraws a waiting job on cancel and releases its reservation" |
+| `approve` and `reject` of a job that is not waiting for approval are refused with `JOB_NOT_WAITING_APPROVAL`, and an MCP caller reaches only jobs from its workspace. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses approve and reject of a job that is not waiting for approval with JOB_NOT_WAITING_APPROVAL", "keeps an MCP caller to its own workspace" |
+| `job_approve` and `job_reject` through the MCP dispatcher approve or reject a waiting job from the agent's workspace and do not reach one from another workspace. | MOCK-VERIFIED | `tools/manifest/policy.network.test.ts`: "do not reach a waiting job submitted from another workspace", "approve a waiting job from this workspace, which then runs once", "reject a waiting job from this workspace: cancelled with the reason, nothing sent, reservation released" |
+| The runtime transport answers `approve` and `reject`, checks their parameters, and refuses a missing job and one that does not wait. | UNIT-VERIFIED | `runtime/transport.test.ts`: "answers approve and reject: parameter checks, a missing job, and a job that does not wait for approval" |
+| `waiting_approval` is in `JOB_STATES` and `TRANSITIONS`: it leaves for `queued` only with `approved`, or ends `cancelled` or `failed`, and a retry enters it only with the retry's gating reason. | UNIT-VERIFIED | `jobs/states.test.ts`: "leaves waiting_approval for queued only when approved, or ends it", "lets a retry wait for approval only with the retry's own gating reason", "accepts exactly the table's pairs, honouring the gating reason" |
+| The store creates a job in `waiting_approval` with its reservation, and releases it on reject. | UNIT-VERIFIED | `jobs/store.test.ts`: "creates a job waiting for approval and moves it only by approval, rejection or failure"; `jobs/budget.test.ts`: "holds a waiting_approval job's reservation and releases it on reject" |
+| `job approve` and `job reject` map to `job_approve` and `job_reject`. | UNIT-VERIFIED | `packages/mcp-server/src/tools/cli-sync.test.ts`: "every CLI subcommand has a CLI_TO_MANIFEST entry (mapped or null)", "every mapped manifest tool name in CLI_TO_MANIFEST exists in the manifest" |
+
+#### AC-5: unknown cost
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A request the catalog cannot price is estimated as `unknown` with no amount, from `estimateFor` and from `estimateOperation`. | UNIT-VERIFIED | `execution/estimate.test.ts`: "is unknown, with no amount, when the catalog has no price", "reports an unpriced request as unknown with no amount" |
+| A policy that forbids unknown cost refuses it with `POLICY_DENIED` rule `unknown_cost` and no provider request, while estimate reports it as unknown. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses an unpriced request with POLICY_DENIED rule unknown_cost, and estimate reports it as unknown"; `runtime/settlement.network.test.ts`: "is refused with POLICY_DENIED rule unknown_cost before any provider request when the policy forbids it" |
+| An unpriced job that runs is `unknown` on the job and in its receipt, with no amount and no reservation. | MOCK-VERIFIED | `runtime/settlement.network.test.ts`: "is estimated as unknown on the job and in its receipt, with no amount and no reservation" |
+| Unknown cost is denied by default under a spend limit, allowed by default without one, and an estimate without a readable amount counts as unknown. | UNIT-VERIFIED | `policy/policy.test.ts`: "denies unknown cost by default under a spend limit, with rule unknown_cost", "allows unknown cost by default without a spend limit", "follows an explicit unknownCost setting", "treats an estimate without an amount, or with an unreadable one, as unknown" |
+| The estimate code has no tier fallback. | UNIT-VERIFIED | `grep -qE 'lookupCostEstimateUpperBound\|COST_ESTIMATES\|estimateImageCostUsd' packages/cli/src/execution/estimate.ts` matches nothing (the planner's `estimate-has-no-tier-fallback` check) |
+
+#### AC-6: no floating-point drift
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `0.1 + 0.2` is exactly `0.3`, a thousand additions of `0.001` are exactly `1.000`, and subtracting what was added returns to exactly zero. | UNIT-VERIFIED | `policy/money.test.ts`: "0.1 + 0.2 equals exactly 0.3", "1000 additions of 0.001 equal exactly 1.000", "subtracting what was added returns to exactly zero" |
+| The float boundary reads a number through its shortest decimal form and rounds half-up at the sixth decimal; malformed decimal strings and non-finite or negative numbers are refused. | UNIT-VERIFIED | `policy/money.test.ts`: "reads a number through its shortest decimal form", "rounds half-up at the sixth decimal", "refuses %s", "names the reason for a negative amount and for too many decimals" |
+| A budget of `1.00` admits exactly ten reservations of `0.10` and refuses the eleventh; many small reservations sum exactly; release and settle return the ledger to exact values. | UNIT-VERIFIED | `jobs/budget.test.ts`: "admits exactly ten reservations of 0.10 under a budget of 1.00 and refuses the eleventh", "sums many small reservations exactly", "returns the ledger to exact values on release and settle" |
+| The money module uses `bigint` and neither `parseFloat` nor `toFixed`. | UNIT-VERIFIED | The planner's `money-uses-no-float-math` check over `packages/cli/src/policy/money.ts` |
+
+#### AC-7: validate and estimate
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Estimate is exactly zero for every local operation and the mock provider, and a catalog-derived decimal string for a priced image or video request. | UNIT-VERIFIED | `execution/estimate.test.ts`: "is exactly zero for every local operation", "is exactly zero for the mock provider", "is the catalog price, as a decimal string, for a priced image request", "is the catalog-priced usage, as a decimal string, for a priced video request" |
+| Estimate prices a paid request with no key, makes no provider request and writes nothing; it does not need a local input to exist; it refuses what the contract refuses. | MOCK-VERIFIED | `execution/estimate.test.ts`: "prices a paid request with no key set, writes nothing and calls no provider", "is exactly zero for a local operation whose input does not exist yet", "refuses what the contract refuses: an unknown operation and a bad parameter" |
+| Validate returns the decision and a zero estimate for an allowed mock request and writes nothing; it stops at a missing key before any request, as execute does. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "validates an allowed mock request with its decision and a zero estimate, and writes nothing", "passes the policy and stops at the missing key, still before any request" |
+| The built CLI's `operation validate` and `operation estimate` print structured results, leave no file behind and refuse what execute refuses. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "estimates a local operation at exactly zero without touching its input or output", "estimates a priced paid request from the catalog as a decimal string, with no key", "validates a mock image request without drawing it", "refuses a parameter the operation does not define, as execute does" |
+| `operation_validate` and `operation_estimate` call the same contract functions, are free and read-only, and make no request. | UNIT-VERIFIED | `tools/manifest/operation.test.ts`: "validates a mock image request without drawing it, and estimates it at exactly zero", "estimates a priced paid request from the catalog with no key and no request", "declares both tools free and read-only" |
+| Validate and estimate create no job and reserve nothing: after `operation validate`, `operation execute` and `operation estimate` from the built CLI under a policy, the state directory still holds only `policy.json`, with no journal. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "returns the policy refusal execute returns, and estimate reports it without enforcing it"; neither `validateOperation` nor `estimateOperation` in `execution/execute.ts` opens the job store |
+
+#### AC-8: reservations follow the job lifecycle and survive restart
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Completed settles as `confirmed` at a reported charge and as `committed` at the estimate otherwise; a failure the provider confirms with no charge, a cancel before the start, a cancel the provider confirms, and a request refused at dispatch release; `unknown_external_state` keeps the hold. | MOCK-VERIFIED | `runtime/settlement.network.test.ts`: "completed with a reported charge settles as confirmed at that charge", "completed with no reported charge settles as committed at the estimate", "a failure the provider confirms with no charge releases the reservation", "a cancel before the job started releases the reservation", "a cancel the provider confirms releases the reservation; until then it stays held", "a request the policy refuses at dispatch fails, releases its reservation and sends nothing", "unknown_external_state keeps the reservation held" |
+| A retry takes a new reservation, an acknowledged retry commits the hold the unknown submit kept, and a retry whose reservation does not fit is refused with `BUDGET_EXCEEDED` and writes nothing. | MOCK-VERIFIED | `runtime/settlement.network.test.ts`: "an acknowledged retry commits the hold the unknown submit kept and takes a new reservation", "a retry of a failed job takes a new reservation", "refuses a retry whose new reservation does not fit with BUDGET_EXCEEDED and writes nothing" |
+| With a real runtime process, the limit, reserved, settled and remaining figures read the same after a graceful stop and start, and after a SIGKILL and start, on the same state directory. | MOCK-VERIFIED | `runtime/budget-restart.network.test.ts`: "reads the same reserved, settled and remaining figures after a stop and a start on the same state directory" |
+| The store rebuilds the same figures after close and reopen, writable and read-only, and keeps an unknown submit's hold until a retry commits it. | UNIT-VERIFIED | `jobs/budget.test.ts`: "rebuilds the same figures after close and reopen, writable and read-only", "keeps an unknown external state's reservation held and settles it as committed when a retry reserves again", "takes a new reservation on a retry and refuses one that does not fit before writing" |
+| A hand-written schema version 1 journal opens writable and read-only and is rewritten at version 2; a malformed budget op is refused as corrupt. | UNIT-VERIFIED | `jobs/store.test.ts`: "opens a hand-written schema version 1 journal writable and read-only and rewrites it at version 2"; `jobs/budget.test.ts`: "refuses a budget operation with a malformed amount as corrupt, even under a valid crc" |
+| `STORE_SCHEMA_VERSION` is 2 and `MIGRATIONS` has a `from: 1` entry. | UNIT-VERIFIED | The planner's `state-and-schema-version` check over `packages/cli/src/jobs/store.ts` |
+
+#### AC-9: receipts record the policy decision, the reservation and the cost basis
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A job's receipt carries the decision, the reservation as a decimal string with its final state, and the cost status beside the unchanged `cost.usd`, `cost.basis` and `cost.verified`, and validates against `receipt.schema.json`. | MOCK-VERIFIED | `runtime/settlement.network.test.ts`: "completed with a reported charge settles as confirmed at that charge", "completed with no reported charge settles as committed at the estimate" |
+| An approved job's receipt records `approvedBy`. | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "holds an over-threshold job in waiting_approval with its reservation and nothing sent, then approve dispatches it once and it completes" |
+| A paid image receipt from `executeOperation` records the catalog estimate as `committed`; each cost basis maps to its status, and a tier upper bound is `unknown` with no amount. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "records a paid image priced at the catalog estimate as committed, beside the unchanged float cost", "maps each cost basis to its status, with no amount for a tier upper bound" |
+| The receipt schema describes `accounting`, and rejects float amounts, an amount on an unknown cost, a missing amount otherwise, and unknown states. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate the accounting of a receipt and reject float or invented amounts" |
+
+#### AC-10: maximum attempts and maximum duration
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A retry past the maximum attempts is refused with `POLICY_DENIED` rule `max_attempts`, writes nothing and sends nothing; retries up to the maximum are allowed. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "refuses a retry past the maximum with POLICY_DENIED rule max_attempts, writing nothing and sending nothing", "allows retries up to the maximum and refuses the next one" |
+| A job past the maximum duration on the engine's injected clock is ended with an error naming `max_duration`: one the provider cannot cancel fails with its reservation committed, not released; one the provider cancels keeps its reservation until a poll confirms the cancel; a job waiting for approval is not timed. | MOCK-VERIFIED | `runtime/limits.network.test.ts`: "fails a job the provider cannot cancel with max_duration and commits its reservation instead of releasing it", "cancels a job the provider can cancel and releases its reservation only once the cancel is confirmed", "does not time a job that waits for approval" |
+| The contract and the decision function refuse an attempt beyond the maximum. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses an attempt beyond the maximum with rule max_attempts"; `policy/policy.test.ts`: "refuses an attempt beyond maxAttempts with rule max_attempts" |
+
+#### AC-11: set the policy and budget once and read them back
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe policy set` writes the policy owner-only from rule flags or a `--file` document, `vibe policy show` reads it back, the state directory comes from `--state-dir` or `VIBEFRAME_RUNTIME_DIR`, and a fresh state directory shows no policy and creates nothing. | LOCAL-INTEGRATION-VERIFIED | `commands/policy.test.ts`: "shows no policy on a fresh state directory and creates nothing", "round-trips a policy set from rule flags, written owner-only", "reads the state directory from VIBEFRAME_RUNTIME_DIR when no --state-dir is given", "replaces the policy with a --file document, with rule flags laid over it" |
+| An invalid policy is refused with `POLICY_INVALID`, exit 2, and the previous policy stands. | LOCAL-INTEGRATION-VERIFIED | `commands/policy.test.ts`: "a non-numeric --max-attempts", "a negative or over-precise amount", "an unknown --unknown-cost mode and an unknown operation", "a --file that is not JSON, and one with a rule the schema does not know" |
+| The effective policy and the budget figures (limit, reserved, settled, remaining as decimal strings) change as jobs reserve and settle; an invalid policy writes nothing. | MOCK-VERIFIED | `runtime/budget.network.test.ts`: "shows the effective policy and budget figures that change as jobs reserve and settle", "refuses an invalid policy with POLICY_INVALID and writes nothing" |
+| `policy_show` and `budget_show` read what the CLI wrote, ignore a `stateDir` argument, and report figures that move as a job reserves and settles. | MOCK-VERIFIED | `tools/manifest/policy.network.test.ts`: "reports no policy, then the policy the CLI wrote, with its effective unknown-cost handling", "ignores a stateDir argument and reads the configured state directory", "shows limit, reserved, settled, and remaining as decimal strings that move as a job reserves and settles", "reports no limit when the policy sets none" |
+| No MCP tool writes the policy or the budget. | UNIT-VERIFIED | `tools/manifest/policy.network.test.ts`: "has no tool that writes the policy or the budget"; `tools/manifest.test.ts`: "has no tool that writes the execution policy or the budget" |
+| The policy file is written at 0600 in a 0700 directory, and a symlink, a directory, a file others can write, or a state directory others can write fails closed. | UNIT-VERIFIED | `policy/policy.test.ts`: "writes the policy at mode 0600 in a 0700 directory it creates, and reads back the same document", "fails closed when the policy path is a symlink", "fails closed when the policy path is a directory", "fails closed when others can write the policy file", "refuses a state directory others can write, without repairing it" |
+
+#### AC-12: paid sync work cannot bypass the shared budget
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Under a spend limit, paid `image.generate` through `executeOperation` and `validateOperation` is refused with `POLICY_DENIED` rule `budget_requires_job`, pointing at `vibe job submit`, with no request and no file. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses paid sync work under a shared spend limit with rule budget_requires_job, pointing at job submit" |
+| A sync request over the approval threshold is refused with `APPROVAL_REQUIRED`, pointing at `vibe job submit`. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses a sync request over the approval threshold with APPROVAL_REQUIRED, pointing at job submit" |
+| A malformed policy refuses paid work with `POLICY_INVALID` and still runs the mock provider. | MOCK-VERIFIED | `execution/execute.policy.network.test.ts`: "refuses paid work with POLICY_INVALID when the policy file is malformed, and still runs the mock provider" |
+| With no policy, a mock request runs on the direct path, and the M1 contract tests pass with their files unchanged. | UNIT-VERIFIED | `commands/policy-parity.network.test.ts`: "with no policy, the same kind of mock request runs on the direct path"; `execution/execute.test.ts`: "writes the same bytes for the same request, with a full receipt and no cost" |
+| With no policy and no runtime, `vibe operation execute` from the built CLI still runs the mock provider to a completed receipt. | LOCAL-INTEGRATION-VERIFIED | `commands/operation.test.ts`: "runs the mock image provider and prints a completed receipt" |
+| `vibe operation execute` and `operation_execute` return the `budget_requires_job` refusal unchanged. | UNVERIFIED | Both call `executeOperation` and pass its refusal through, as the AC-2 tests show for other rules; no test sends a `budget_requires_job` request through the built CLI or the MCP dispatcher |
+
+#### AC-13: existing behavior is preserved
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The `--max-cost` tests pass with their files unchanged since `c4e1dff`. | MOCK-VERIFIED | `commands/_shared/build-budget.test.ts`: "refuses a call whose estimate would cross the cap, and names it", "reserves before awaiting, so concurrent calls cannot both pass the check"; `takes/build-budget.network.test.ts`: "refuses before any spend when the estimate is over build.maxCostUsd", "does not submit the clip that billed overruns would push past the cap"; `takes/build-tiers.network.test.ts`: "drafts every clip at the draft tier, priced at its rate"; `takes/build-cost.network.test.ts`: "Runway, which gives no estimate, keeps the tier bound"; `commands/error-envelopes.test.ts`: "plan reports the same code and exit status with and without --json" |
+| The take ledger tests pass with their files unchanged since `c4e1dff`. | MOCK-VERIFIED | `takes/settle.network.test.ts`: "fills in the take once: status, output, the reported charge, settledAt"; `takes/build-jobs.network.test.ts`: "lands the clip and settles its take once the job has finished"; `commands/take-format.test.ts`: "shows a stored UTC time in the reader's time zone" |
+| No protected test file was edited. | UNIT-VERIFIED | `git diff --quiet c4e1dff HEAD -- 'packages/cli/src/takes/*.test.ts' packages/cli/src/commands/_shared/build-budget.test.ts packages/cli/src/commands/error-envelopes.test.ts packages/cli/src/commands/take-format.test.ts` and the five M1 `execution/execute*.test.ts` files (the planner's `protected-tests-unedited` check) |
+| The M1 and M2 tests keep passing. | UNVERIFIED | Covered by the M1 and M2 rows above; whether they pass is the tester's `pnpm test` gate, and this ledger records no result |
+
+#### AC-14 to AC-16: project checks, documents and guards
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check` and `pnpm agent-sync:check` exit 0. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+| ADR 0004, the M3 slice of the migration plan and this section match the implementation, claim no unconditional hard spending guarantee, use one sentence per line and no em dash, and leave `CHANGELOG.md` and package versions untouched. | UNVERIFIED | No test covers documents; the planner's `docs-present`, `no-added-em-dash` and `no-version-or-changelog-change` checks are the tester's to run |
+| `job approve`, the one new non-free command, is classified for cost reporting; the MCP server exposes 83 tools in sync with the CLI. | UNIT-VERIFIED | `commands/cost-reporting.test.ts`: "classifies every non-free command"; `packages/mcp-server/src/index.test.ts`: "should have 83 tools total"; `packages/mcp-server/src/tools/cli-sync.test.ts`: "every manifest entry shows up in mcp-server's tools array" |
+
+### Keyless command sequence
+
+This sequence needs no provider key and no network, and it can run in any scratch directory.
+`<repo>` is the repository root and `<scratch>` an empty directory; the state directory is placed inside it, so nothing is written to `~/.vibeframe`.
+
+```sh
+mkdir -p <scratch>/work <scratch>/config
+cd <scratch>/work
+export VIBEFRAME_CONFIG_HOME=<scratch>/config VIBE_NO_DOTENV=1 VIBEFRAME_RUNTIME_DIR=<scratch>/state
+VIBE="node <repo>/packages/cli/dist/index.js"
+
+$VIBE operation estimate media.resize --params '{"input":"gen.png","width":320,"height":180,"output":"small.png"}' --json
+$VIBE operation estimate image.generate --params '{"provider":"openai","prompt":"a paper boat","output":"gen.png"}' --json
+$VIBE operation validate image.generate --params '{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"gen.png"}' --json
+ls -A                                  # nothing was written
+$VIBE policy set --max-spend 1.00 --approval-threshold 0.05 --json
+$VIBE policy show --json
+$VIBE budget show --json
+$VIBE operation execute image.generate --params '{"provider":"openai","prompt":"a paper boat","output":"gen.png"}' --json   # refused before any request
+$VIBE policy set --max-spend -1 --json  # POLICY_INVALID; the previous policy stands
+```
+
+The local estimate is `"0.00"`, the OpenAI estimate is a catalog-priced decimal string, and validate and estimate leave the directory empty.
+Over the threshold, the `operation execute` step is refused with `APPROVAL_REQUIRED`, which points at `vibe job submit`; under the threshold it would be refused with `POLICY_DENIED` rule `budget_requires_job`.
+A paid job that waits for approval needs a provider key, so the approval flow is exercised only by the tests above, on the fake provider network.
+
+### Not built in M3
+
+These are out of scope for M3 and are not claimed anywhere above:
+
+- gating the legacy paid commands (`vibe generate *`, `vibe edit *`, `vibe build`, `vibe run`, `vibe take extend|edit`, `vibe remix`) by the policy or the shared budget;
+- rewriting `BuildBudget`, the take ledger or the existing estimators onto decimal money;
+- per-project, per-team, per-workspace or time-windowed budgets, and currencies other than USD;
+- network-destination or data-retention rules;
+- workflows, workflow budgets, or approval steps inside workflows;
+- an HTTP API, an SDK, authentication or permission scopes;
+- provider routing, fallback or cost-aware provider selection;
+- automatic retries or outcome contracts;
+- an MCP tool that sets or loosens the policy.
