@@ -13,7 +13,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { execSafe } from "./exec-safe.js";
-import { assertInside } from "./path-confine.js";
+import { confinedTarget, confirmLanded } from "./path-confine.js";
 
 export type ImageFormat = "png" | "jpeg" | "webp";
 
@@ -71,6 +71,11 @@ export async function writeImageFile(path: string, buffer: Buffer, options: Writ
   const wanted = EXTENSION_FORMATS[extname(path).toLowerCase()];
   const actual = detectImageFormat(buffer);
   const bytes = wanted && actual && wanted !== actual ? await convertImage(buffer, actual, wanted) : buffer;
-  if (options.confineTo !== undefined) assertInside(path, options.confineTo);
-  await writeFile(path, bytes, { flag: options.exclusive ? "wx" : "w" });
+  if (options.confineTo === undefined) {
+    await writeFile(path, bytes, { flag: options.exclusive ? "wx" : "w" });
+    return;
+  }
+  const target = confinedTarget(path, options.confineTo);
+  await writeFile(target, bytes, { flag: options.exclusive ? "wx" : "w" });
+  await confirmLanded(target, options.confineTo);
 }

@@ -7,7 +7,8 @@
  */
 
 import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** True when anything, a dangling symlink included, is at `path`. */
 export function occupied(path: string): boolean {
@@ -65,4 +66,38 @@ export class PathEscapeError extends Error {
 /** Throw `PathEscapeError` unless `path` stays inside `root`. */
 export function assertInside(path: string, root: string): void {
   if (!staysInside(path, root)) throw new PathEscapeError(path, root);
+}
+
+/**
+ * The path to write `path` at: its existing parent with every symlink
+ * resolved now, plus its name. Writing there instead of at `path` means the
+ * check and the write use the same symlink-free path. Throws
+ * `PathEscapeError` when that path is outside `root`.
+ *
+ * Node has no `openat`, so a directory inside `root` swapped for a symlink
+ * after this call can still move the write; `confirmLanded` catches that
+ * afterwards. The bounds are a guard against an agent's mistakes, not a
+ * sandbox against a process racing the runtime on purpose.
+ */
+export function confinedTarget(path: string, root: string): string {
+  const target = join(realPathOf(dirname(resolve(path))), basename(path));
+  if (!staysInside(target, root)) throw new PathEscapeError(path, root);
+  return target;
+}
+
+/**
+ * After writing `target` (from `confinedTarget`), make sure no symlink
+ * appeared in its path while it was written. If one did, the bytes may have
+ * gone elsewhere: remove what was written there and throw `PathEscapeError`.
+ */
+export async function confirmLanded(target: string, root: string): Promise<void> {
+  let landed: string | undefined;
+  try {
+    landed = realPathOf(target);
+  } catch {
+    landed = undefined;
+  }
+  if (landed === target && staysInside(target, root)) return;
+  await rm(target, { force: true });
+  throw new PathEscapeError(target, root);
 }

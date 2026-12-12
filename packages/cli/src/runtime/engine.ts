@@ -52,7 +52,7 @@ import { hashJobRequest, type Job, type JobArtifact, type JobError, type JobPatc
 import { settleSubmittedTake } from "../takes/settle.js";
 import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
 import { ApiKeyError } from "../utils/api-key-error.js";
-import { staysInside } from "../utils/path-confine.js";
+import { confinedTarget, confirmLanded } from "../utils/path-confine.js";
 
 export const RUNTIME_INTERRUPTED = "RUNTIME_INTERRUPTED";
 export const EXTERNAL_STATE_UNKNOWN = "EXTERNAL_STATE_UNKNOWN";
@@ -655,8 +655,22 @@ class Engine implements JobEngine {
     const output = checked.path;
     try {
       await mkdir(dirname(output), { recursive: true });
-      if (ctx.via === "mcp" && !staysInside(output, ctx.cwd)) return `${raw} now points outside the workspace (${ctx.cwd}); nothing was written there.`;
-      await copyFile(ref.path, output, constants.COPYFILE_EXCL);
+      if (ctx.via !== "mcp") {
+        await copyFile(ref.path, output, constants.COPYFILE_EXCL);
+        return undefined;
+      }
+      let target: string;
+      try {
+        target = confinedTarget(output, ctx.cwd);
+      } catch {
+        return `${raw} now points outside the workspace (${ctx.cwd}); nothing was written there.`;
+      }
+      await copyFile(ref.path, target, constants.COPYFILE_EXCL);
+      try {
+        await confirmLanded(target, ctx.cwd);
+      } catch {
+        return `${raw} moved outside the workspace (${ctx.cwd}) while it was written; what was written was removed.`;
+      }
       return undefined;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") {

@@ -377,6 +377,9 @@ The key lives only in memory for the call; it is not in the request, the journal
 Paths in the request resolve against the client's working directory, which the request carries.
 A job submitted through MCP (`via: "mcp"`) keeps the M1 rule that its inputs and outputs stay inside that workspace.
 The output is checked again when the finished job is delivered, before and after its directory is made, because the workspace may have changed between submit and delivery.
+The bytes are then written through the symlink-free real path that was checked, and the path is checked once more after the write; if a symlink appeared in it meanwhile, what was written is removed and the job fails with `OUTPUT_DELIVERY_FAILED`.
+Node has no `openat`, so this narrows the window between check and write but cannot close it: a directory inside the workspace swapped for a symlink and swapped back within that window is not caught.
+The bounds guard against an agent's mistakes; they are not a sandbox against a process racing the runtime on purpose, which could write outside the workspace on its own anyway.
 
 The MCP tools take no state directory: an agent always uses the one the user configured, so it cannot point the client at a directory and a lock of its choosing.
 Every MCP tool except `job_submit` sees only jobs whose working directory is inside the agent's workspace; any other job is `JOB_NOT_FOUND`, for reads, cancel and retry alike.
