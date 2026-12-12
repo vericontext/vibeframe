@@ -32,6 +32,10 @@
  * while the outcome is unknown. Each tick also ends jobs that ran past the
  * policy's maximum duration.
  *
+ * A job a workflow step submits is tagged with its run and step, and when
+ * the run has a budget its priced estimate is reserved under that ceiling
+ * too, in the same commit, with or without a policy spend limit.
+ *
  * Nothing here sleeps: the runtime calls `tick()` on its interval, and
  * tests call `tick()` and `idle()` themselves.
  */
@@ -110,6 +114,12 @@ export interface JobSubmitInput {
   cwd: string;
   via: JobVia;
   idempotencyKey?: string;
+  /**
+   * The workflow run and step submitting the job, and the run's budget
+   * (decimal-string USD, or null for none). Set only by the in-process
+   * workflow orchestrator; the runtime's wire `submit` does not accept it.
+   */
+  workflow?: { runId: string; stepId: string; budgetUsd: string | null };
 }
 
 export type EngineResult<T> = ({ ok: true } & T) | { ok: false; failure: StructuredError };
@@ -136,6 +146,12 @@ export interface JobEngineOptions {
   now?: () => Date;
   hooks?: JobEngineHooks;
   log?: (message: string) => void;
+  /**
+   * Called when a job's task finishes and after an approve, reject, cancel
+   * or retry changed a job, so a workflow orchestrator can advance without
+   * waiting for the next tick.
+   */
+  onJobChange?: () => void;
 }
 
 export interface RecoveryAction {
@@ -213,26 +229,47 @@ function reportedCost(usage: VideoUsage): ReceiptCost | undefined {
 /** The decision recorded for a job no policy restricted. */
 const NO_POLICY: PolicyDecision = { outcome: "allowed", rules: [] };
 
+/** The workflow run a job draws on, with the run's own budget when it has one. */
+interface RunBudget {
+  runId: string;
+  budgetUsd: string | null;
+}
+
 /**
  * What a new attempt holds against the budget: its estimate, when a spend
- * limit is set and the estimate is a known amount above zero. Unpriced and
- * free work reserves nothing.
+ * limit is set or the job belongs to a workflow run with a budget, and the
+ * estimate is a known amount above zero. The shared limit is the policy's
+ * (null when it sets none); the group limit is the run's budget. Unpriced
+ * and free work reserves nothing.
  */
-function reservationFor(estimate: CostEstimate, policy: ExecutionPolicy | null): ReserveRequest | undefined {
+function reservationFor(estimate: CostEstimate, policy: ExecutionPolicy | null, run?: RunBudget): ReserveRequest | undefined {
   const limit = policy?.maxSpendUsd;
-  if (limit === undefined || estimate.status !== "estimated" || estimate.usd === undefined) return undefined;
+  const group = run && run.budgetUsd !== null ? { id: run.runId, limit: run.budgetUsd } : undefined;
+  if (limit === undefined && group === undefined) return undefined;
+  if (estimate.status !== "estimated" || estimate.usd === undefined) return undefined;
   if (compare(parseUsd(estimate.usd), ZERO) <= 0) return undefined;
-  return { usd: estimate.usd, limit };
+  return { usd: estimate.usd, limit: limit ?? null, ...(group ? { group } : {}) };
 }
 
 /** The store's budget refusal as the structured policy error, amounts as decimal strings. */
 function budgetExceeded(error: JobStoreError, operation: string): StructuredError {
   const data = error.data ?? {};
+  const scope = data.scope === "workflow" ? "workflow" : "shared";
+  const where = scope === "workflow" ? `the remaining budget of workflow run ${String(data.runId)}` : "the remaining budget";
   return policyError(
     "BUDGET_EXCEEDED",
-    `${operation} was not accepted: its estimate of $${String(data.estimate)} does not fit in the remaining budget of $${String(data.remaining)} (limit $${String(data.limit)}).`,
-    "Wait for running jobs to settle or release their reservations, or raise maxSpendUsd with 'vibe policy set'.",
-    { estimateUsd: data.estimate, remainingUsd: data.remaining, limitUsd: data.limit, operation },
+    `${operation} was not accepted: its estimate of $${String(data.estimate)} does not fit in ${where} of $${String(data.remaining)} (limit $${String(data.limit)}).`,
+    scope === "workflow"
+      ? "Raise the workflow's budget, or wait for its running steps to settle or release their reservations."
+      : "Wait for running jobs to settle or release their reservations, or raise maxSpendUsd with 'vibe policy set'.",
+    {
+      estimateUsd: data.estimate,
+      remainingUsd: data.remaining,
+      limitUsd: data.limit,
+      operation,
+      scope,
+      ...(typeof data.runId === "string" ? { runId: data.runId } : {}),
+    },
   );
 }
 
@@ -359,6 +396,7 @@ class Engine implements JobEngine {
   private readonly now: () => Date;
   private readonly hooks: JobEngineHooks;
   private readonly log: (message: string) => void;
+  private readonly onJobChange: () => void;
   /** Work in flight, one entry per job: a start, a poll, a collect, or a cancel. */
   private readonly tasks = new Map<string, Promise<void>>();
   /** The last non-retryable poll error recorded per job, so a repeat is not appended every tick. */
@@ -376,6 +414,23 @@ class Engine implements JobEngine {
     this.now = options.now ?? (() => new Date());
     this.hooks = options.hooks ?? {};
     this.log = options.log ?? (() => undefined);
+    this.onJobChange = options.onJobChange ?? (() => undefined);
+  }
+
+  /** Tell the listener a job changed; its failure never fails the engine's work. */
+  private changed(): void {
+    if (this.halted) return;
+    try {
+      this.onJobChange();
+    } catch (error) {
+      this.log(`job change listener failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** Pass a result through, telling the listener when it changed a job. */
+  private notify<T>(result: EngineResult<T>): EngineResult<T> {
+    if (result.ok) this.changed();
+    return result;
   }
 
   // ── intake ──────────────────────────────────────────────────────────────
@@ -410,7 +465,8 @@ class Engine implements JobEngine {
     }
 
     const decision = prepared.decision;
-    const reserve = reservationFor(prepared.estimate, prepared.policy);
+    const run = input.workflow;
+    const reserve = reservationFor(prepared.estimate, prepared.policy, run);
     const state = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
 
     // Another submit with the same key may have landed while this one was checked.
@@ -431,6 +487,7 @@ class Engine implements JobEngine {
         estimate: prepared.estimate,
         policy: decision,
         ...(reserve ? { reserve } : {}),
+        ...(run ? { workflow: { runId: run.runId, stepId: run.stepId } } : {}),
       });
     } catch (error) {
       if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, request.operation) };
@@ -593,6 +650,7 @@ class Engine implements JobEngine {
     })().finally(() => {
       this.tasks.delete(jobId);
       this.schedule();
+      this.changed();
     });
     this.tasks.set(jobId, task);
     return task;
@@ -1053,6 +1111,10 @@ class Engine implements JobEngine {
   // ── cancel and retry ────────────────────────────────────────────────────
 
   async cancel(jobId: string): Promise<EngineResult<{ job: Job }>> {
+    return this.notify(await this.cancelJob(jobId));
+  }
+
+  private async cancelJob(jobId: string): Promise<EngineResult<{ job: Job }>> {
     let job = this.store.getJob(jobId);
     if (!job) return { ok: false, failure: this.notFound(jobId) };
     if (job.state === "waiting_external" || job.state === "cancel_requested") {
@@ -1144,6 +1206,10 @@ class Engine implements JobEngine {
   }
 
   async retry(jobId: string, options: { acknowledgeUnknown?: boolean } = {}): Promise<EngineResult<{ job: Job }>> {
+    return this.notify(await this.retryJob(jobId, options));
+  }
+
+  private async retryJob(jobId: string, options: { acknowledgeUnknown?: boolean }): Promise<EngineResult<{ job: Job }>> {
     const job = this.store.getJob(jobId);
     if (!job) return { ok: false, failure: this.notFound(jobId) };
     const recollect = job.state === "failed" && Boolean(job.external?.handle) && job.error !== null && RECOLLECT_CODES.has(job.error.code);
@@ -1184,7 +1250,7 @@ class Engine implements JobEngine {
       return { ok: false, failure: jobError("JOB_NOT_RETRYABLE", `Job ${jobId} moved to ${current.state} while the retry was checked; try again.`) };
     }
     const decision = prepared.decision;
-    const reserve = reservationFor(prepared.estimate, prepared.policy);
+    const reserve = reservationFor(prepared.estimate, prepared.policy, this.runBudgetOf(current));
     // Without a new reservation, a hold the previous attempt kept (it may have been billed) is committed.
     const budget: TransitionBudget | undefined = reserve ? { reserve } : commitHeld(current);
     const target = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
@@ -1204,6 +1270,16 @@ class Engine implements JobEngine {
     if (prepared.policy) retried = this.recordDecision(retried, decision, prepared.estimate);
     this.schedule();
     return { ok: true, job: this.store.getJob(jobId) ?? retried };
+  }
+
+  /**
+   * The workflow run a job belongs to, with the budget its stored run record
+   * declares. A job of a run whose record is missing draws on no run budget.
+   */
+  private runBudgetOf(job: Job): RunBudget | undefined {
+    if (!job.workflow) return undefined;
+    const run = this.store.getWorkflowRun(job.workflow.runId);
+    return { runId: job.workflow.runId, budgetUsd: run?.budgetUsd ?? null };
   }
 
   /** The policy's refusal of one more attempt of `job`, if its maximum attempts is reached. */
@@ -1231,6 +1307,10 @@ class Engine implements JobEngine {
   // ── approval ────────────────────────────────────────────────────────────
 
   async approve(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
+    return this.notify(await this.approveJob(jobId, via));
+  }
+
+  private async approveJob(jobId: string, via: JobVia): Promise<EngineResult<{ job: Job }>> {
     // An approval threshold an agent could clear itself would be no control: only a person, through the CLI, approves.
     if (via !== "cli") {
       return {
@@ -1255,6 +1335,10 @@ class Engine implements JobEngine {
   }
 
   async reject(jobId: string, via: JobVia, reason?: string): Promise<EngineResult<{ job: Job }>> {
+    return this.notify(await this.rejectJob(jobId, via, reason));
+  }
+
+  private async rejectJob(jobId: string, via: JobVia, reason?: string): Promise<EngineResult<{ job: Job }>> {
     const job = this.store.getJob(jobId);
     if (!job) return { ok: false, failure: this.notFound(jobId) };
     if (job.state !== "waiting_approval") return { ok: false, failure: this.notWaiting(job) };

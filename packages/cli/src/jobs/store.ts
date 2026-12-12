@@ -24,6 +24,12 @@
  * synchronously in the writer before anything is written, so two submits
  * cannot both take the last of the budget. Amounts are decimal strings on
  * disk and bigint micro-dollars in memory (see `policy/money.ts`).
+ *
+ * A job a workflow step submitted carries `workflow: { runId, stepId }`, and
+ * a reservation may name a group (the run) with its own ceiling: the check
+ * then also requires `group settled + group open + usd <= group limit`,
+ * where the group is every job tagged with that run. The run itself is a
+ * `workflow` op, a whole-record put of its `WorkflowRunRecord`.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -46,6 +52,7 @@ import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 import type { Receipt, ReceiptCost } from "../execution/contract.js";
 import { crc32 } from "../execution/mock-image.js";
 import type {
+  BudgetScope,
   BudgetSnapshot,
   CostEstimate,
   PolicyDecision,
@@ -69,10 +76,11 @@ import {
   type JobState,
 } from "./states.js";
 import { checkStateDir, journalPath } from "./paths.js";
+import type { WorkflowRunRecord } from "./workflow-runs.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
-export const STORE_SCHEMA_VERSION = 2;
+export const STORE_SCHEMA_VERSION = 3;
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -97,6 +105,12 @@ export const MIGRATIONS: readonly StoreMigration[] = [
     from: 1,
     describe:
       "Adds the budget ledger (`budget` ops) and the optional job fields estimate, reservation and policy. A version 1 job carries none of them and reads as a job with no reservation, so its ops stay as they are.",
+    up: (ops) => ops,
+  },
+  {
+    from: 2,
+    describe:
+      "Adds workflow runs (`workflow` ops) and the optional job field workflow, which tags a job with the run and step that submitted it. A version 2 job carries no tag and belongs to no run, so its ops stay as they are.",
     up: (ops) => ops,
   },
 ];
@@ -179,8 +193,16 @@ export interface Job {
   reservation?: Reservation | null;
   /** The policy's verdict on the request. Absent on jobs written before policies. */
   policy?: PolicyDecision | null;
+  /** The workflow run and step that submitted the job. Absent on a job no workflow submitted. */
+  workflow?: JobWorkflowTag;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The workflow run and step a job belongs to. */
+export interface JobWorkflowTag {
+  runId: string;
+  stepId: string;
 }
 
 export interface JobEvent {
@@ -219,6 +241,12 @@ export interface ReserveRequest {
   usd: string;
   /** Decimal-string USD, or null to record the hold without a ceiling. */
   limit: string | null;
+  /**
+   * A second ceiling for one group of jobs: the workflow run `id` (the jobs
+   * whose `workflow.runId` is `id`) may hold and spend at most `limit`
+   * (decimal-string USD). The job reserving must belong to that run.
+   */
+  group?: { id: string; limit: string };
 }
 
 /** The states a job may start in. */
@@ -237,6 +265,8 @@ export interface NewJob {
   policy?: PolicyDecision | null;
   /** Hold this amount against the budget in the same commit that creates the job. */
   reserve?: ReserveRequest;
+  /** The workflow run and step submitting the job. */
+  workflow?: JobWorkflowTag;
 }
 
 /**
@@ -274,7 +304,11 @@ export interface BudgetOp {
   limit?: string;
 }
 
-export type JournalOp = { op: "put"; job: Job } | { op: "event"; event: JobEvent } | BudgetOp;
+export type JournalOp =
+  | { op: "put"; job: Job }
+  | { op: "event"; event: JobEvent }
+  | BudgetOp
+  | { op: "workflow"; run: WorkflowRunRecord };
 
 interface JournalTransaction {
   seq: number;
@@ -298,7 +332,12 @@ export class JobStoreError extends Error {
   constructor(
     readonly code: JobStoreErrorCode,
     message: string,
-    /** Structured detail. For `BUDGET_EXCEEDED`: `estimate`, `remaining` and `limit` as decimal strings. */
+    /**
+     * Structured detail. For `BUDGET_EXCEEDED`: `estimate`, `remaining` and
+     * `limit` as decimal strings; when the reservation named a workflow run,
+     * also `scope` (`shared` for the shared budget, `workflow` for the run's
+     * own) and `runId`. A refusal with no `scope` is of the shared budget.
+     */
     readonly data?: Record<string, unknown>
   ) {
     super(message);
@@ -541,6 +580,13 @@ export interface JobStore {
   countsByState(): Record<JobState, number>;
   /** Where the shared budget stands against `limit` (a decimal string; null or absent: no limit). */
   budget(limit?: string | null): BudgetSnapshot;
+  /** Where one workflow run's own budget stands against `limit`: only the jobs tagged with the run count. */
+  groupBudget(runId: string, limit?: string | null): BudgetSnapshot;
+  /** Put a workflow run record whole, in one commit. Binary values are refused. */
+  putWorkflowRun(run: WorkflowRunRecord): WorkflowRunRecord;
+  getWorkflowRun(runId: string): WorkflowRunRecord | undefined;
+  /** Every workflow run, oldest first. */
+  listWorkflowRuns(): WorkflowRunRecord[];
   close(): void;
 }
 
@@ -553,6 +599,9 @@ class JournalJobStore implements JobStore {
   /** Open reservations by job id. */
   private readonly openReservations = new Map<string, Usd>();
   private settledSpend: Usd = ZERO;
+  private readonly workflowRuns = new Map<string, WorkflowRunRecord>();
+  /** Settled spend by workflow run id, from the jobs tagged with the run. */
+  private readonly groupSettled = new Map<string, Usd>();
   private txSeq = 0;
   private eventSeq = 0;
   private fd: number | undefined;
@@ -618,6 +667,11 @@ class JournalJobStore implements JobStore {
         this.eventSeq = Math.max(this.eventSeq, op.event.seq);
       } else if (op.op === "budget") {
         this.applyBudget(op);
+      } else if (op.op === "workflow") {
+        if (!op.run || typeof op.run.id !== "string") {
+          throw new JobStoreError("STORE_CORRUPT", `${this.path}: a workflow operation is malformed`);
+        }
+        this.workflowRuns.set(op.run.id, op.run);
       } else {
         throw new JobStoreError("STORE_CORRUPT", `${this.path}: unknown journal operation`);
       }
@@ -633,10 +687,10 @@ class JournalJobStore implements JobStore {
       this.openReservations.set(op.jobId, usd);
     } else if (op.kind === "settle") {
       // Spend is settled only against a reservation it closes.
-      if (this.openReservations.delete(op.jobId)) this.settledSpend = add(this.settledSpend, usd);
+      if (this.openReservations.delete(op.jobId)) this.addSettled(op.jobId, usd);
     } else if (op.kind === "charge") {
       // Spend with no reservation to close: unpriced work allowed to run without one.
-      this.settledSpend = add(this.settledSpend, usd);
+      this.addSettled(op.jobId, usd);
     } else if (op.kind === "release") {
       this.openReservations.delete(op.jobId);
     } else {
@@ -644,24 +698,56 @@ class JournalJobStore implements JobStore {
     }
   }
 
-  private openTotal(): Usd {
+  /** Add settled spend to the shared total and to the workflow run the job belongs to. */
+  private addSettled(jobId: string, usd: Usd): void {
+    this.settledSpend = add(this.settledSpend, usd);
+    const runId = this.jobs.get(jobId)?.workflow?.runId;
+    if (runId !== undefined) this.groupSettled.set(runId, add(this.groupSettled.get(runId) ?? ZERO, usd));
+  }
+
+  /** What open reservations hold: all of them, or only those of the jobs tagged with workflow run `runId`. */
+  private openTotal(runId?: string): Usd {
     let total = ZERO;
-    for (const usd of this.openReservations.values()) total = add(total, usd);
+    for (const [jobId, usd] of this.openReservations) {
+      if (runId !== undefined && this.jobs.get(jobId)?.workflow?.runId !== runId) continue;
+      total = add(total, usd);
+    }
     return total;
   }
 
-  /** Refuse a reservation that does not fit under its limit. Runs before anything is written. */
-  private checkFits(request: ReserveRequest): void {
+  /**
+   * Refuse a reservation that does not fit under its limit, or under its
+   * group's limit, for a job tagged with workflow run `runId`. Runs before
+   * anything is written.
+   */
+  private checkFits(request: ReserveRequest, runId: string | undefined): void {
     const usd = parseUsd(request.usd);
-    if (request.limit === null) return;
-    const limit = parseUsd(request.limit);
-    const remaining = sub(sub(limit, this.settledSpend), this.openTotal());
-    if (compare(usd, remaining) > 0) {
+    const group = request.group;
+    if (group && group.id !== runId) {
+      throw new RangeError(`A reservation for workflow run ${group.id} must be made by a job of that run`);
+    }
+    const refuse = (scope: BudgetScope, limit: Usd, remaining: Usd): never => {
+      const where = scope === "workflow" ? `remaining budget of workflow run ${group?.id}` : "remaining budget";
       throw new JobStoreError(
         "BUDGET_EXCEEDED",
-        `The estimate of $${formatUsd(usd)} does not fit in the remaining budget of $${formatUsd(remaining)} (limit $${formatUsd(limit)})`,
-        { estimate: formatUsd(usd), remaining: formatUsd(remaining), limit: formatUsd(limit) }
+        `The estimate of $${formatUsd(usd)} does not fit in the ${where} of $${formatUsd(remaining)} (limit $${formatUsd(limit)})`,
+        {
+          estimate: formatUsd(usd),
+          remaining: formatUsd(remaining),
+          limit: formatUsd(limit),
+          ...(group ? { scope, runId: group.id } : {}),
+        }
       );
+    };
+    if (request.limit !== null) {
+      const limit = parseUsd(request.limit);
+      const remaining = sub(sub(limit, this.settledSpend), this.openTotal());
+      if (compare(usd, remaining) > 0) refuse("shared", limit, remaining);
+    }
+    if (group) {
+      const limit = parseUsd(group.limit);
+      const remaining = sub(sub(limit, this.groupSettled.get(group.id) ?? ZERO), this.openTotal(group.id));
+      if (compare(usd, remaining) > 0) refuse("workflow", limit, remaining);
     }
   }
 
@@ -698,6 +784,9 @@ class JournalJobStore implements JobStore {
       if (budget.reserve.limit !== null) {
         op.limit = formatUsd(parseUsd(budget.reserve.limit));
         data.limit = op.limit;
+      }
+      if (budget.reserve.group) {
+        data.group = { id: budget.reserve.group.id, limit: formatUsd(parseUsd(budget.reserve.group.limit)) };
       }
       record(op, "reserved", data);
       return { ops, reservation: { usd, state: "reserved" } };
@@ -799,7 +888,7 @@ class JournalJobStore implements JobStore {
         `Idempotency key ${key} already names job ${this.byKey.get(key)}`
       );
     }
-    if (input.reserve) this.checkFits(input.reserve);
+    if (input.reserve) this.checkFits(input.reserve, input.workflow?.runId);
     const state: InitialJobState = input.state ?? "queued";
     const request = clone(input.request);
     const job: Job = {
@@ -825,6 +914,7 @@ class JournalJobStore implements JobStore {
     };
     if (input.estimate) job.estimate = clone(input.estimate);
     if (input.policy !== undefined) job.policy = clone(input.policy);
+    if (input.workflow) job.workflow = { runId: input.workflow.runId, stepId: input.workflow.stepId };
     const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
     const step = input.reserve
       ? this.budgetStep(job, at, { reserve: input.reserve }, 2)
@@ -847,7 +937,7 @@ class JournalJobStore implements JobStore {
       throw new InvalidTransitionError(jobId, current.state, to, reason);
     }
     rejectBinary(patch, "patch");
-    if (budget && "reserve" in budget) this.checkFits(budget.reserve);
+    if (budget && "reserve" in budget) this.checkFits(budget.reserve, current.workflow?.runId);
     const at = new Date().toISOString();
     const attempts = isRetryTransition(reason) ? current.attempts + 1 : current.attempts;
     const entry: JobHistoryEntry = { from: current.state, to, at, attempt: attempts };
@@ -954,6 +1044,38 @@ class JournalJobStore implements JobStore {
       settled: formatUsd(this.settledSpend),
       remaining: ceiling === null ? null : formatUsd(sub(sub(ceiling, this.settledSpend), reserved)),
     };
+  }
+
+  groupBudget(runId: string, limit: string | null = null): BudgetSnapshot {
+    const reserved = this.openTotal(runId);
+    const settled = this.groupSettled.get(runId) ?? ZERO;
+    const ceiling = limit === null ? null : parseUsd(limit);
+    return {
+      limit: ceiling === null ? null : formatUsd(ceiling),
+      reserved: formatUsd(reserved),
+      settled: formatUsd(settled),
+      remaining: ceiling === null ? null : formatUsd(sub(sub(ceiling, settled), reserved)),
+    };
+  }
+
+  putWorkflowRun(run: WorkflowRunRecord): WorkflowRunRecord {
+    this.writable();
+    rejectBinary(run, "workflow");
+    if (typeof run.id !== "string" || run.id.length === 0) throw new RangeError("A workflow run needs an id");
+    const record = clone(run);
+    this.commit(new Date().toISOString(), [{ op: "workflow", run: record }]);
+    return clone(record);
+  }
+
+  getWorkflowRun(runId: string): WorkflowRunRecord | undefined {
+    const run = this.workflowRuns.get(runId);
+    return run ? clone(run) : undefined;
+  }
+
+  listWorkflowRuns(): WorkflowRunRecord[] {
+    return [...this.workflowRuns.values()]
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))
+      .map(clone);
   }
 
   close(): void {

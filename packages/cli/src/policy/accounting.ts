@@ -50,7 +50,17 @@ export interface PolicyDecision {
   approvedBy?: { via: "cli" | "mcp"; at: string };
 }
 
-/** Where the shared budget stands. Decimal-string USD; `limit` and `remaining` are null when no limit is set. */
+/**
+ * Which budget refused a reservation: `shared` is the state directory's
+ * spend limit (the policy's `maxSpendUsd`); `workflow` is one workflow run's
+ * own budget, which only the jobs of that run draw on.
+ */
+export type BudgetScope = "shared" | "workflow";
+
+/**
+ * Where a budget stands: the shared one, or one workflow run's. Decimal-string
+ * USD; `limit` and `remaining` are null when no limit is set.
+ */
 export interface BudgetSnapshot {
   limit: string | null;
   /** Held by open reservations. */

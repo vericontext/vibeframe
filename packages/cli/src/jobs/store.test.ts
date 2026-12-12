@@ -358,7 +358,7 @@ describe("schema versions", () => {
     expect(store().getJob(id)!.state).toBe("completed");
   });
 
-  it("opens a hand-written schema version 1 journal writable and read-only and rewrites it at version 2", () => {
+  it("opens a hand-written schema version 1 journal writable and read-only and rewrites it at the current version", () => {
     const at = "2026-11-01T00:00:00.000Z";
     const m2Request = request();
     const m2Job = {
@@ -416,7 +416,7 @@ describe("schema versions", () => {
     expect(header().schemaVersion).toBe(1);
 
     const s = store();
-    expect(header()).toEqual({ type: "header", schemaVersion: 2 });
+    expect(header()).toEqual({ type: "header", schemaVersion: STORE_SCHEMA_VERSION });
     expect(s.findByIdempotencyKey("m2-key")?.id).toBe("job_m2");
     expect(s.events("job_m2").map((e) => e.type)).toEqual(["created"]);
     // A version 1 job holds nothing: settling it changes nothing in the ledger.
