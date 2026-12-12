@@ -1,0 +1,699 @@
+/**
+ * The durable job store: an append-only transactional journal.
+ *
+ * `<dir>/jobs.journal` starts with a header line `{type:"header",
+ * schemaVersion}`. Every later line is one transaction `{seq, at, ops, crc}`
+ * whose crc covers the serialized ops. A commit is one append and one fsync,
+ * and the in-memory state changes only after the write succeeded, so a crash
+ * mid-write leaves at most a torn last line. On open, a last line that is
+ * incomplete or fails its crc is dropped (and truncated away when the store
+ * is writable); a bad line anywhere else is `STORE_CORRUPT`.
+ *
+ * The state is the fold of the journal, held in memory by the single
+ * writer (the runtime). Readers open the journal read-only: they never
+ * write, and they ignore a line a concurrent writer has not finished.
+ *
+ * The store holds metadata only. Artifacts are referenced by hash, size,
+ * MIME type, and path; media bytes and binary values are refused.
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
+import { join } from "node:path";
+
+import type { VideoJob } from "@vibeframe/ai-providers";
+
+import type { Receipt, ReceiptCost } from "../execution/contract.js";
+import { crc32 } from "../execution/mock-image.js";
+import {
+  InvalidTransitionError,
+  JOB_STATES,
+  canTransition,
+  isRetryTransition,
+  type JobState,
+} from "./states.js";
+
+export const STORE_SCHEMA_VERSION = 1;
+export const JOURNAL_FILE = "jobs.journal";
+
+/** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
+export interface StoreMigration {
+  from: number;
+  describe: string;
+  up: (ops: JournalOp[]) => JournalOp[];
+}
+
+/**
+ * Applied in order on open, from the journal's header version up to
+ * `STORE_SCHEMA_VERSION`. A schema change bumps the version and appends one
+ * entry here.
+ */
+export const MIGRATIONS: readonly StoreMigration[] = [
+  {
+    from: 0,
+    describe:
+      "Baseline. No build wrote version 0; the step is the identity so the rewrite path runs from the first release.",
+    up: (ops) => ops,
+  },
+];
+
+export type JobVia = "cli" | "mcp";
+
+/** The execution request as the job runs it. */
+export interface JobRequest {
+  operation: string;
+  params: Record<string, unknown>;
+  /** Relative paths in the request resolve against this directory. */
+  cwd: string;
+  via: JobVia;
+}
+
+export interface JobHistoryEntry {
+  /** Null for the entry that created the job. */
+  from: JobState | null;
+  to: JobState;
+  at: string;
+  reason?: string;
+  attempt: number;
+}
+
+export interface JobExternal {
+  provider: string;
+  id: string;
+  /** The provider's job handle as plain JSON, enough to poll, cancel, or download from another process. */
+  handle: VideoJob | null;
+}
+
+export interface JobArtifact {
+  hash: { algorithm: "sha256"; value: string };
+  bytes: number;
+  mimeType: string;
+  /** Where the output was delivered. */
+  path: string;
+  /** Where the artifact store keeps the verified bytes. */
+  storePath?: string;
+}
+
+export interface JobError {
+  code: string;
+  message: string;
+  kind?: string;
+}
+
+export interface Job {
+  id: string;
+  operation: string;
+  request: JobRequest;
+  requestHash: string;
+  provider: string | null;
+  model: string | null;
+  state: JobState;
+  history: JobHistoryEntry[];
+  /** 1 on submit; each retry adds one. */
+  attempts: number;
+  external: JobExternal | null;
+  takeId: string | null;
+  artifacts: JobArtifact[];
+  error: JobError | null;
+  /** A cancel the provider refused or could not perform; the state stays truthful. */
+  cancelError: JobError | null;
+  idempotencyKey: string | null;
+  cost: ReceiptCost | null;
+  receipt: Receipt | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobEvent {
+  /** Store-wide, strictly increasing. */
+  seq: number;
+  jobId: string;
+  at: string;
+  type: string;
+  /** The job's state after the event. */
+  state?: JobState;
+  data?: Record<string, unknown>;
+}
+
+/** The fields a transition or a patch may change; state and history move only through `transition`. */
+export type JobPatch = Partial<
+  Pick<
+    Job,
+    | "provider"
+    | "model"
+    | "external"
+    | "takeId"
+    | "artifacts"
+    | "error"
+    | "cancelError"
+    | "cost"
+    | "receipt"
+  >
+>;
+
+export interface NewJob {
+  id?: string;
+  request: JobRequest;
+  provider?: string | null;
+  model?: string | null;
+  idempotencyKey?: string | null;
+  cost?: ReceiptCost | null;
+}
+
+export type JournalOp = { op: "put"; job: Job } | { op: "event"; event: JobEvent };
+
+interface JournalTransaction {
+  seq: number;
+  at: string;
+  ops: JournalOp[];
+  crc: number;
+}
+
+export type JobStoreErrorCode =
+  | "STORE_CORRUPT"
+  | "STORE_SCHEMA_UNSUPPORTED"
+  | "STORE_READ_ONLY"
+  | "STORE_CLOSED"
+  | "STORE_BINARY_VALUE"
+  | "JOB_NOT_FOUND"
+  | "JOB_EXISTS"
+  | "IDEMPOTENCY_KEY_EXISTS";
+
+export class JobStoreError extends Error {
+  constructor(
+    readonly code: JobStoreErrorCode,
+    message: string
+  ) {
+    super(message);
+    this.name = "JobStoreError";
+  }
+}
+
+export function newJobId(now: Date = new Date()): string {
+  return `job_${now.getTime().toString(36)}_${randomBytes(4).toString("hex")}`;
+}
+
+/** JSON with object keys sorted, so equal requests serialize equally. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** The identity of a request for idempotency: operation, params, and the directory paths resolve against. */
+export function hashJobRequest(request: JobRequest): string {
+  const canonical = canonicalJson({
+    operation: request.operation,
+    params: request.params,
+    cwd: request.cwd,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+function rejectBinary(value: unknown, path: string): void {
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    throw new JobStoreError(
+      "STORE_BINARY_VALUE",
+      `The job store holds no binary data (at ${path}); store a reference instead`
+    );
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => rejectBinary(item, `${path}[${i}]`));
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) rejectBinary(item, `${path}.${key}`);
+  }
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function opsCrc(ops: JournalOp[]): number {
+  return crc32(Buffer.from(JSON.stringify(ops), "utf-8"));
+}
+
+function serializeTransaction(seq: number, at: string, ops: JournalOp[]): string {
+  return `${JSON.stringify({ seq, at, ops, crc: opsCrc(ops) })}\n`;
+}
+
+function headerLine(schemaVersion: number): string {
+  return `${JSON.stringify({ type: "header", schemaVersion })}\n`;
+}
+
+/** Parse one transaction line; null when it is not valid JSON, has the wrong shape, or fails its crc. */
+function parseTransaction(line: string): JournalTransaction | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const tx = parsed as Partial<JournalTransaction>;
+  if (
+    typeof tx.seq !== "number" ||
+    typeof tx.at !== "string" ||
+    !Array.isArray(tx.ops) ||
+    typeof tx.crc !== "number"
+  ) {
+    return null;
+  }
+  if (opsCrc(tx.ops) !== tx.crc) return null;
+  return tx as JournalTransaction;
+}
+
+interface ReadJournal {
+  schemaVersion: number;
+  transactions: JournalTransaction[];
+  /** Bytes up to the end of the last good line. */
+  goodLength: number;
+  /** True when a torn or checksum-failing last line was dropped. */
+  droppedTail: boolean;
+}
+
+/** Read a journal's committed transactions. Null when the file is missing or empty. */
+function readJournal(file: string): ReadJournal | null {
+  if (!existsSync(file)) return null;
+  const content = readFileSync(file);
+  if (content.length === 0) return null;
+
+  const firstNewline = content.indexOf(0x0a);
+  if (firstNewline < 0)
+    throw new JobStoreError("STORE_CORRUPT", `${file}: the header line is incomplete`);
+  let header: unknown;
+  try {
+    header = JSON.parse(content.subarray(0, firstNewline).toString("utf-8"));
+  } catch {
+    throw new JobStoreError("STORE_CORRUPT", `${file}: the header line is not valid JSON`);
+  }
+  const schemaVersion = (header as { schemaVersion?: unknown } | null)?.schemaVersion;
+  if (
+    (header as { type?: unknown } | null)?.type !== "header" ||
+    !Number.isInteger(schemaVersion)
+  ) {
+    throw new JobStoreError("STORE_CORRUPT", `${file}: the first line is not a journal header`);
+  }
+  if ((schemaVersion as number) > STORE_SCHEMA_VERSION) {
+    throw new JobStoreError(
+      "STORE_SCHEMA_UNSUPPORTED",
+      `${file} was written at schema version ${schemaVersion}; this build reads up to ${STORE_SCHEMA_VERSION}. Upgrade VibeFrame.`
+    );
+  }
+
+  const transactions: JournalTransaction[] = [];
+  let offset = firstNewline + 1;
+  let goodLength = offset;
+  let droppedTail = false;
+  while (offset < content.length) {
+    const newline = content.indexOf(0x0a, offset);
+    const complete = newline >= 0;
+    const end = complete ? newline : content.length;
+    const tx = complete ? parseTransaction(content.subarray(offset, end).toString("utf-8")) : null;
+    const isLast = !complete || end + 1 >= content.length;
+    const expectedSeq = (transactions.at(-1)?.seq ?? 0) + 1;
+    if (!tx || tx.seq !== expectedSeq) {
+      if (isLast) {
+        droppedTail = true;
+        break;
+      }
+      throw new JobStoreError(
+        "STORE_CORRUPT",
+        `${file}: transaction ${transactions.length + 1} is damaged and is not the last line; the journal cannot be trusted`
+      );
+    }
+    transactions.push(tx);
+    offset = end + 1;
+    goodLength = offset;
+  }
+  return { schemaVersion: schemaVersion as number, transactions, goodLength, droppedTail };
+}
+
+/** Run the ordered migrations from `version` up to the current schema. */
+function migrate(version: number, transactions: JournalTransaction[]): JournalTransaction[] {
+  let current = transactions;
+  for (let v = version; v < STORE_SCHEMA_VERSION; v++) {
+    const step = MIGRATIONS.find((m) => m.from === v);
+    if (!step) {
+      throw new JobStoreError(
+        "STORE_SCHEMA_UNSUPPORTED",
+        `No migration from job store schema version ${v}`
+      );
+    }
+    current = current.map((tx) => {
+      const ops = step.up(tx.ops);
+      return { seq: tx.seq, at: tx.at, ops, crc: opsCrc(ops) };
+    });
+  }
+  return current;
+}
+
+function fsyncDir(dir: string): void {
+  // Directory fsync makes a rename durable; some platforms cannot open a directory.
+  let fd: number | undefined;
+  try {
+    fd = openSync(dir, "r");
+    fsyncSync(fd);
+  } catch {
+    // Best effort.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function writeFully(fd: number, data: Buffer): void {
+  let written = 0;
+  while (written < data.length) written += writeSync(fd, data, written, data.length - written);
+}
+
+/** Replace `file` atomically: write a temp file beside it, fsync, rename, fsync the directory. */
+function replaceFile(dir: string, file: string, content: string): void {
+  const temp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    writeFully(fd, Buffer.from(content, "utf-8"));
+    fsyncSync(fd);
+  } catch (error) {
+    closeSync(fd);
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  closeSync(fd);
+  renameSync(temp, file);
+  fsyncDir(dir);
+}
+
+export interface OpenJobStoreOptions {
+  /** Never write: no directory, no header, no truncation, no migration on disk. */
+  readOnly?: boolean;
+}
+
+export interface JobStore {
+  readonly dir: string;
+  readonly path: string;
+  readonly readOnly: boolean;
+  readonly schemaVersion: number;
+  createJob(input: NewJob): Job;
+  transition(jobId: string, to: JobState, patch?: JobPatch, reason?: string): Job;
+  patchJob(
+    jobId: string,
+    patch: JobPatch,
+    event?: { type: string; data?: Record<string, unknown> }
+  ): Job;
+  appendEvent(jobId: string, type: string, data?: Record<string, unknown>): JobEvent;
+  getJob(jobId: string): Job | undefined;
+  listJobs(filter?: { state?: JobState | readonly JobState[] }): Job[];
+  events(jobId: string, options?: { after?: number }): JobEvent[];
+  findByIdempotencyKey(key: string): Job | undefined;
+  countsByState(): Record<JobState, number>;
+  close(): void;
+}
+
+class JournalJobStore implements JobStore {
+  readonly path: string;
+  readonly schemaVersion = STORE_SCHEMA_VERSION;
+  private readonly jobs = new Map<string, Job>();
+  private readonly jobEvents = new Map<string, JobEvent[]>();
+  private readonly byKey = new Map<string, string>();
+  private txSeq = 0;
+  private eventSeq = 0;
+  private fd: number | undefined;
+  private size = 0;
+  private closed = false;
+
+  constructor(
+    readonly dir: string,
+    readonly readOnly: boolean
+  ) {
+    this.path = join(dir, JOURNAL_FILE);
+  }
+
+  open(): void {
+    const read = readJournal(this.path);
+    if (this.readOnly) {
+      if (read) this.load(migrate(read.schemaVersion, read.transactions));
+      return;
+    }
+
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    if (!read) {
+      replaceFile(this.dir, this.path, headerLine(STORE_SCHEMA_VERSION));
+    } else if (read.schemaVersion < STORE_SCHEMA_VERSION) {
+      const migrated = migrate(read.schemaVersion, read.transactions);
+      const body = migrated.map((tx) => serializeTransaction(tx.seq, tx.at, tx.ops)).join("");
+      replaceFile(this.dir, this.path, headerLine(STORE_SCHEMA_VERSION) + body);
+      this.load(migrated);
+    } else {
+      if (read.droppedTail) {
+        const fd = openSync(this.path, "r+");
+        try {
+          ftruncateSync(fd, read.goodLength);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      }
+      this.load(read.transactions);
+    }
+    this.fd = openSync(this.path, "a", 0o600);
+    this.size = fstatSync(this.fd).size;
+  }
+
+  private load(transactions: JournalTransaction[]): void {
+    for (const tx of transactions) {
+      this.apply(tx.ops);
+      this.txSeq = tx.seq;
+    }
+  }
+
+  private apply(ops: JournalOp[]): void {
+    for (const op of ops) {
+      if (op.op === "put") {
+        this.jobs.set(op.job.id, op.job);
+        if (op.job.idempotencyKey) this.byKey.set(op.job.idempotencyKey, op.job.id);
+      } else if (op.op === "event") {
+        const list = this.jobEvents.get(op.event.jobId) ?? [];
+        list.push(op.event);
+        this.jobEvents.set(op.event.jobId, list);
+        this.eventSeq = Math.max(this.eventSeq, op.event.seq);
+      } else {
+        throw new JobStoreError("STORE_CORRUPT", `${this.path}: unknown journal operation`);
+      }
+    }
+  }
+
+  private writable(): number {
+    if (this.closed) throw new JobStoreError("STORE_CLOSED", "The job store is closed");
+    if (this.readOnly || this.fd === undefined) {
+      throw new JobStoreError(
+        "STORE_READ_ONLY",
+        "The job store was opened read-only; only the runtime writes jobs"
+      );
+    }
+    return this.fd;
+  }
+
+  /** One transaction: one append, one fsync, then the in-memory state. */
+  private commit(at: string, ops: JournalOp[]): void {
+    const fd = this.writable();
+    const seq = this.txSeq + 1;
+    const line = Buffer.from(serializeTransaction(seq, at, ops), "utf-8");
+    try {
+      writeFully(fd, line);
+      fsyncSync(fd);
+    } catch (error) {
+      // Cut a partial append so the next commit does not follow a torn line.
+      try {
+        ftruncateSync(fd, this.size);
+      } catch {
+        // The torn tail is dropped on the next open.
+      }
+      throw error;
+    }
+    this.size += line.length;
+    this.txSeq = seq;
+    this.apply(ops);
+  }
+
+  private require(jobId: string): Job {
+    const job = this.jobs.get(jobId);
+    if (!job) throw new JobStoreError("JOB_NOT_FOUND", `No job ${jobId}`);
+    return job;
+  }
+
+  private nextEvent(job: Job, at: string, type: string, data?: Record<string, unknown>): JobEvent {
+    const event: JobEvent = { seq: this.eventSeq + 1, jobId: job.id, at, type, state: job.state };
+    if (data !== undefined) event.data = data;
+    return event;
+  }
+
+  createJob(input: NewJob): Job {
+    this.writable();
+    rejectBinary(input, "job");
+    const at = new Date().toISOString();
+    const id = input.id ?? newJobId();
+    if (this.jobs.has(id)) throw new JobStoreError("JOB_EXISTS", `Job ${id} already exists`);
+    const key = input.idempotencyKey ?? null;
+    if (key && this.byKey.has(key)) {
+      throw new JobStoreError(
+        "IDEMPOTENCY_KEY_EXISTS",
+        `Idempotency key ${key} already names job ${this.byKey.get(key)}`
+      );
+    }
+    const request = clone(input.request);
+    const job: Job = {
+      id,
+      operation: request.operation,
+      request,
+      requestHash: hashJobRequest(request),
+      provider: input.provider ?? null,
+      model: input.model ?? null,
+      state: "queued",
+      history: [{ from: null, to: "queued", at, reason: "submitted", attempt: 1 }],
+      attempts: 1,
+      external: null,
+      takeId: null,
+      artifacts: [],
+      error: null,
+      cancelError: null,
+      idempotencyKey: key,
+      cost: input.cost ? clone(input.cost) : null,
+      receipt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
+    this.commit(at, [
+      { op: "put", job },
+      { op: "event", event },
+    ]);
+    return clone(job);
+  }
+
+  transition(jobId: string, to: JobState, patch: JobPatch = {}, reason?: string): Job {
+    this.writable();
+    const current = this.require(jobId);
+    if (!canTransition(current.state, to, reason)) {
+      throw new InvalidTransitionError(jobId, current.state, to, reason);
+    }
+    rejectBinary(patch, "patch");
+    const at = new Date().toISOString();
+    const attempts = isRetryTransition(reason) ? current.attempts + 1 : current.attempts;
+    const entry: JobHistoryEntry = { from: current.state, to, at, attempt: attempts };
+    if (reason !== undefined) entry.reason = reason;
+    const job: Job = {
+      ...clone(current),
+      ...clone(patch),
+      state: to,
+      attempts,
+      history: [...clone(current.history), entry],
+      updatedAt: at,
+    };
+    const data: Record<string, unknown> = { from: current.state, to, attempt: attempts };
+    if (reason !== undefined) data.reason = reason;
+    if (patch.error) data.error = clone(patch.error);
+    const event = this.nextEvent(job, at, "transition", data);
+    this.commit(at, [
+      { op: "put", job },
+      { op: "event", event },
+    ]);
+    return clone(job);
+  }
+
+  patchJob(
+    jobId: string,
+    patch: JobPatch,
+    event?: { type: string; data?: Record<string, unknown> }
+  ): Job {
+    this.writable();
+    const current = this.require(jobId);
+    rejectBinary(patch, "patch");
+    rejectBinary(event, "event");
+    const at = new Date().toISOString();
+    const job: Job = { ...clone(current), ...clone(patch), updatedAt: at };
+    const recorded = this.nextEvent(
+      job,
+      at,
+      event?.type ?? "patched",
+      event?.data ? clone(event.data) : { fields: Object.keys(patch) }
+    );
+    this.commit(at, [
+      { op: "put", job },
+      { op: "event", event: recorded },
+    ]);
+    return clone(job);
+  }
+
+  appendEvent(jobId: string, type: string, data?: Record<string, unknown>): JobEvent {
+    this.writable();
+    const job = this.require(jobId);
+    rejectBinary(data, "event");
+    const at = new Date().toISOString();
+    const event = this.nextEvent(job, at, type, data === undefined ? undefined : clone(data));
+    this.commit(at, [{ op: "event", event }]);
+    return clone(event);
+  }
+
+  getJob(jobId: string): Job | undefined {
+    const job = this.jobs.get(jobId);
+    return job ? clone(job) : undefined;
+  }
+
+  listJobs(filter: { state?: JobState | readonly JobState[] } = {}): Job[] {
+    const states = filter.state === undefined ? undefined : ([] as JobState[]).concat(filter.state);
+    return [...this.jobs.values()]
+      .filter((job) => !states || states.includes(job.state))
+      .map(clone);
+  }
+
+  events(jobId: string, options: { after?: number } = {}): JobEvent[] {
+    const after = options.after ?? 0;
+    return (this.jobEvents.get(jobId) ?? []).filter((e) => e.seq > after).map(clone);
+  }
+
+  findByIdempotencyKey(key: string): Job | undefined {
+    const id = this.byKey.get(key);
+    return id ? this.getJob(id) : undefined;
+  }
+
+  countsByState(): Record<JobState, number> {
+    const counts = Object.fromEntries(JOB_STATES.map((s) => [s, 0])) as Record<JobState, number>;
+    for (const job of this.jobs.values()) counts[job.state] += 1;
+    return counts;
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.fd !== undefined) closeSync(this.fd);
+    this.fd = undefined;
+  }
+}
+
+/**
+ * Open the job store in `dir`. Writable opens create the directory (0700),
+ * initialise a missing or empty journal, truncate a torn last line, and
+ * migrate an older schema. Read-only opens do none of that and return an
+ * empty view when the journal does not exist.
+ */
+export function openJobStore(dir: string, options: OpenJobStoreOptions = {}): JobStore {
+  const store = new JournalJobStore(dir, options.readOnly === true);
+  store.open();
+  return store;
+}
