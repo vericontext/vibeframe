@@ -365,6 +365,8 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   // Submitting charges nothing; the job then runs one operation, at most a video generation.
   "job submit": { min: 0, max: 5.00, unit: "per job" },
   "job retry": { min: 0, max: 5.00, unit: "per job" },
+  // Approving queues a job that was waiting for approval; it then runs its one operation.
+  "job approve": { min: 0, max: 5.00, unit: "per job" },
   "edit image": { min: 0.05, max: 0.50, unit: "per edit" },
   // Transcription + translation + one TTS call per line.
   "audio dub": { min: 0.05, max: 1.00, unit: "per file" },
