@@ -20,10 +20,10 @@ import {
 /** The provider id of the built-in deterministic image generator. */
 export const MOCK_PROVIDER = "mock";
 
-/** Image output extensions every image path can write. */
+/** The image types every image path can write. */
 export const IMAGE_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const MEDIA_INPUT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime"];
-const MEDIA_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime"];
+/** The image and video types the FFmpeg operations read, and media.resize writes. */
+const MEDIA_TYPES = [...IMAGE_OUTPUT_TYPES, "image/gif", "video/mp4", "video/quicktime"];
 
 const IMAGE_COMMON = ["provider", "prompt", "output"];
 
@@ -126,8 +126,8 @@ function mediaResize(): CapabilityDescriptor {
     operation: "media.resize",
     capabilityVersion: "1",
     description: "Scale an image or video to exactly width x height with FFmpeg (aspect ratio is not preserved).",
-    inputMediaTypes: MEDIA_INPUT_TYPES,
-    outputMediaTypes: MEDIA_OUTPUT_TYPES,
+    inputMediaTypes: MEDIA_TYPES,
+    outputMediaTypes: MEDIA_TYPES,
     parameters: params(["input", "width", "height", "output"], {
       input: { type: "string", minLength: 1, description: "Source image or video." },
       width: dimension("Output width"),
@@ -147,7 +147,7 @@ function mediaThumbnail(): CapabilityDescriptor {
     operation: "media.thumbnail",
     capabilityVersion: "1",
     description: "Make a single-frame thumbnail of exactly width x height from an image or video: scaled to cover, then center-cropped.",
-    inputMediaTypes: MEDIA_INPUT_TYPES,
+    inputMediaTypes: MEDIA_TYPES,
     outputMediaTypes: IMAGE_OUTPUT_TYPES,
     parameters: params(["input", "width", "height", "output"], {
       input: { type: "string", minLength: 1, description: "Source image or video." },

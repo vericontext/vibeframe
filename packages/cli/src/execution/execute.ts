@@ -234,6 +234,26 @@ async function runLocal(label: string, step: () => Promise<void>): Promise<Recei
   }
 }
 
+/** Run a local step that writes one file of a known type and size from `input`. */
+async function runToOutput(
+  input: string,
+  target: { output: string; mime: string; width: number; height: number },
+  label: string,
+  step: () => Promise<void>,
+): Promise<Outcome> {
+  const inputs = [await artifactFor(input, "input")];
+  await mkdir(dirname(target.output), { recursive: true });
+  const error = await runLocal(label, step);
+  return {
+    provider: null,
+    model: null,
+    inputs,
+    outputs: error ? [] : [{ path: target.output, mimeType: target.mime, width: target.width, height: target.height }],
+    cost: NO_COST,
+    ...(error ? { error } : {}),
+  };
+}
+
 function prepareResize(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Prepared {
   const checked = prepareInput(params, ctx);
   if ("failure" in checked) return checked;
@@ -242,19 +262,8 @@ function prepareResize(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
   const width = params.width as number;
   const height = params.height as number;
   return {
-    run: async () => {
-      const inputs = [await artifactFor(checked.input, "input")];
-      await mkdir(dirname(target.output), { recursive: true });
-      const error = await runLocal("FFmpeg resize", () => resizeMedia(checked.input, target.output, width, height, target.mime));
-      return {
-        provider: null,
-        model: null,
-        inputs,
-        outputs: error ? [] : [{ path: target.output, mimeType: target.mime, width, height }],
-        cost: NO_COST,
-        ...(error ? { error } : {}),
-      };
-    },
+    run: () =>
+      runToOutput(checked.input, { ...target, width, height }, "FFmpeg resize", () => resizeMedia(checked.input, target.output, width, height, target.mime)),
   };
 }
 
@@ -270,19 +279,8 @@ async function prepareThumbnail(descriptor: CapabilityDescriptor, params: Params
     return refuse(usageError('Parameter "time" of media.thumbnail applies to video inputs only.'));
   }
   return {
-    run: async () => {
-      const inputs = [await artifactFor(checked.input, "input")];
-      await mkdir(dirname(target.output), { recursive: true });
-      const error = await runLocal("FFmpeg thumbnail", () => thumbnailMedia(checked.input, target.output, width, height, time));
-      return {
-        provider: null,
-        model: null,
-        inputs,
-        outputs: error ? [] : [{ path: target.output, mimeType: target.mime, width, height }],
-        cost: NO_COST,
-        ...(error ? { error } : {}),
-      };
-    },
+    run: () =>
+      runToOutput(checked.input, { ...target, width, height }, "FFmpeg thumbnail", () => thumbnailMedia(checked.input, target.output, width, height, time)),
   };
 }
 
@@ -352,6 +350,14 @@ async function finish(descriptor: CapabilityDescriptor, params: Params, outcome:
   };
 }
 
+/** The structured error for an operation id no capability describes. */
+export function unknownOperation(operation: string): StructuredError {
+  return usageError(
+    `Unknown operation "${operation}". Available: ${listCapabilities().map((c) => c.operation).join(", ")}.`,
+    "Run `vibe capability list --json` for every operation and its parameters.",
+  );
+}
+
 /**
  * The structured error for a run whose receipt failed: a provider failure
  * keeps its error kind, anything else is a general error. The receipt rides
@@ -373,15 +379,7 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
     return { ok: false, failure: usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`) };
   }
   const descriptor = getCapability(request.operation);
-  if (!descriptor) {
-    return {
-      ok: false,
-      failure: usageError(
-        `Unknown operation "${request.operation}". Available: ${listCapabilities().map((c) => c.operation).join(", ")}.`,
-        "Run `vibe capability list --json` for every operation and its parameters.",
-      ),
-    };
-  }
+  if (!descriptor) return { ok: false, failure: unknownOperation(request.operation) };
   const params = request.params;
   if (!params || typeof params !== "object" || Array.isArray(params)) {
     return { ok: false, failure: usageError(`The params of ${descriptor.operation} must be a JSON object.`) };

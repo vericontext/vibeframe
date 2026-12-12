@@ -9,8 +9,7 @@
 import { z } from "zod";
 
 import { defineTool, type AnyTool } from "../define-tool.js";
-import { CONTRACT_VERSION, executeOperation, getCapability, listCapabilities, receiptFailure } from "../../execution/index.js";
-import { usageError } from "../../commands/output.js";
+import { CONTRACT_VERSION, executeOperation, getCapability, listCapabilities, receiptFailure, unknownOperation } from "../../execution/index.js";
 
 export const capabilityListTool = defineTool({
   name: "capability_list",
@@ -27,7 +26,7 @@ export const capabilityListTool = defineTool({
     if (args.operation !== undefined) {
       const one = getCapability(args.operation);
       if (!one) {
-        const failure = usageError(`Unknown operation "${args.operation}". Available: ${listCapabilities().map((c) => c.operation).join(", ")}.`);
+        const failure = unknownOperation(args.operation);
         return { success: false, error: failure.error, failure };
       }
       return { success: true, data: { contractVersion: CONTRACT_VERSION, capabilities: [one] }, humanLines: [one.operation] };

@@ -11,8 +11,8 @@ import { Command } from "commander";
 import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
-import { exitWithError, isJsonMode, outputSuccess, usageError } from "./output.js";
-import { CONTRACT_VERSION, getCapability, listCapabilities, type CapabilityDescriptor } from "../execution/index.js";
+import { exitWithError, isJsonMode, outputSuccess } from "./output.js";
+import { CONTRACT_VERSION, getCapability, listCapabilities, unknownOperation, type CapabilityDescriptor } from "../execution/index.js";
 
 export const capabilityCommand = new Command("capability")
   .description("List the operations the execution contract can run, with their parameters, cost, and providers")
@@ -36,14 +36,7 @@ capabilityCommand
     let capabilities: CapabilityDescriptor[];
     if (options.operation !== undefined) {
       const one = getCapability(options.operation);
-      if (!one) {
-        exitWithError(
-          usageError(
-            `Unknown operation "${options.operation}". Available: ${listCapabilities().map((c) => c.operation).join(", ")}.`,
-            "Run `vibe capability list --json` for every operation.",
-          ),
-        );
-      }
+      if (!one) exitWithError(unknownOperation(options.operation));
       capabilities = [one];
     } else {
       capabilities = listCapabilities();
