@@ -8,6 +8,7 @@ import ora from "ora";
 import { isProviderError } from "@vibeframe/ai-providers";
 import { ApiKeyError } from "../utils/api-key-error.js";
 import { InputError } from "./validate.js";
+import { StateDirError } from "../jobs/paths.js";
 import { actualCostSince } from "./_shared/actual-cost.js";
 import { writeStdout } from "../utils/stdout-guard.js";
 
@@ -139,6 +140,9 @@ export function failureFromError(
   if (error instanceof ApiKeyError) return error.toStructured();
   // Bad input is the caller's to fix, not a provider failure to retry.
   if (error instanceof InputError) return usageError(error.message);
+  if (error instanceof StateDirError) {
+    return jobError("STATE_DIR_UNSAFE", error.message, "Use a directory you own with mode 0700 (VIBEFRAME_RUNTIME_DIR or --state-dir), or fix this one with chmod 700.");
+  }
   const message = error instanceof Error ? error.message : String(error);
   const text = prefix ? `${prefix}: ${message}` : message;
   if (isProviderError(error)) return providerFailure(text, error.kind);
@@ -186,6 +190,7 @@ const JOB_ERROR_EXIT = {
   RUNTIME_UNAUTHORIZED: ExitCode.GENERAL,
   RUNTIME_PROTOCOL_ERROR: ExitCode.GENERAL,
   RUNTIME_ERROR: ExitCode.GENERAL,
+  STATE_DIR_UNSAFE: ExitCode.GENERAL,
 } as const;
 
 export type JobErrorCode = keyof typeof JOB_ERROR_EXIT;
@@ -328,6 +333,7 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   "take edit": { min: 0.50, max: 5.00, unit: "per video" },
   // Submitting charges nothing; the job then runs one operation, at most a video generation.
   "job submit": { min: 0, max: 5.00, unit: "per job" },
+  "job retry": { min: 0, max: 5.00, unit: "per job" },
   "edit image": { min: 0.05, max: 0.50, unit: "per edit" },
   // Transcription + translation + one TTS call per line.
   "audio dub": { min: 0.05, max: 1.00, unit: "per file" },

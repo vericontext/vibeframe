@@ -20,7 +20,10 @@ import { artifactShaDir, artifactTempDir } from "./paths.js";
 
 export const ARTIFACT_INTEGRITY_FAILED = "ARTIFACT_INTEGRITY_FAILED";
 
-export type ArtifactIntegrityReason = "size-mismatch" | "digest-mismatch";
+export type ArtifactIntegrityReason = "size-mismatch" | "digest-mismatch" | "too-large";
+
+/** The most a download may write when the provider declared no size: 4 GiB. */
+export const MAX_ARTIFACT_BYTES = 4 * 1024 ** 3;
 
 export class ArtifactIntegrityError extends Error {
   readonly code = ARTIFACT_INTEGRITY_FAILED;
@@ -32,7 +35,9 @@ export class ArtifactIntegrityError extends Error {
     super(
       reason === "size-mismatch"
         ? `Artifact size mismatch: expected ${expected} bytes, received ${actual}`
-        : `Artifact digest mismatch: expected sha256 ${expected}, received ${actual}`,
+        : reason === "too-large"
+          ? `Artifact too large: more than ${expected} bytes; the download was stopped`
+          : `Artifact digest mismatch: expected sha256 ${expected}, received ${actual}`,
     );
     this.name = "ArtifactIntegrityError";
   }
@@ -53,6 +58,8 @@ export interface PutArtifactOptions {
   declaredSha256?: string;
   /** MIME type the provider declared; used only when the bytes do not identify one. */
   mimeType?: string;
+  /** Upper bound when no size was declared. Default `MAX_ARTIFACT_BYTES`. */
+  maxBytes?: number;
 }
 
 export type ArtifactSource = Uint8Array | AsyncIterable<Uint8Array>;
@@ -101,10 +108,17 @@ export async function putArtifact(stateDir: string, source: ArtifactSource, opti
   const hasher = createHash("sha256");
   let bytes = 0;
   let head = Buffer.alloc(0);
+  // Stop as soon as the bytes pass what was declared (or the cap), before writing them.
+  const limit = options.declaredBytes ?? options.maxBytes ?? MAX_ARTIFACT_BYTES;
   try {
-    const handle = await open(tempPath, "wx");
+    const handle = await open(tempPath, "wx", 0o600);
     try {
       for await (const chunk of chunksOf(source)) {
+        if (bytes + chunk.length > limit) {
+          throw options.declaredBytes !== undefined
+            ? new ArtifactIntegrityError("size-mismatch", options.declaredBytes, `more than ${options.declaredBytes}`)
+            : new ArtifactIntegrityError("too-large", limit, bytes + chunk.length);
+        }
         hasher.update(chunk);
         if (head.length < MIME_HEAD_BYTES) {
           head = Buffer.concat([head, Buffer.from(chunk.subarray(0, MIME_HEAD_BYTES - head.length))]);

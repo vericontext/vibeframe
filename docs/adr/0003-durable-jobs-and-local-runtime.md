@@ -134,8 +134,13 @@ A second starter that finds the lock judges it:
 - **Live**: the pid exists and the endpoint in the lock answers a `ping` with the lock's nonce.
   The start is refused with `RUNTIME_ALREADY_RUNNING`, naming the pid and the state directory, and `vibe runtime start` exits non-zero.
   The running runtime and its lock are untouched.
-- **Stale**: the pid does not exist; or the pid exists but the published endpoint does not answer with the lock's nonce, which is a reused pid or a hung runtime; or the lock cannot be parsed, or names a live pid that never publishes an endpoint, after a five-second starting window.
+- **Stale**: the pid does not exist; or it now belongs to a process that started after the lock was written, which is pid reuse (the start time comes from `ps -o lstart=`, which rounds down to the second, so the holder's own process never looks newer than its lock); or the pid is this process's own and no runtime in this process holds that nonce; or the lock still cannot be parsed after a five-second starting window.
   The starter takes it over.
+- **Unresponsive**: the holder's original process is alive but has not answered with the lock's nonce by the end of the five-second window, re-probed every 100 ms.
+  It may be starting, busy, blocked or hung.
+  The start is refused with `RUNTIME_ALREADY_RUNNING` (`responding: false`), and the message says to stop that pid first.
+  Silence alone never makes a lock stale: a runtime whose event loop is blocked for a few seconds keeps its lock, so two writers can never share the journal.
+  When the start time cannot be read (no `ps`), a silent live holder is refused the same way.
 
 A takeover renames the lock to a name unique to the starter (`runtime.lock.stale.<nonce>`), so of two racing starters only one moves it.
 If what it moved is not the lock it judged stale, because another starter replaced it in between, it puts it back with `link`, which never overwrites.
@@ -143,6 +148,10 @@ It then creates a fresh lock with `wx`, and repeats the whole judgement at most 
 
 A graceful stop (SIGINT or SIGTERM to `vibe runtime start`) stops accepting connections, lets in-flight work finish, closes the store and removes the lock if it is still its own.
 A SIGKILL leaves the lock behind, and the next start finds its pid dead and takes it over.
+
+The state directory itself is checked before anything in it is trusted (`checkStateDir` in `jobs/paths.ts`): it must be a real directory, not a symlink, owned by the current user.
+The runtime tightens its own directory to 0700 if it finds it looser; a reader (the client, `job inspect`, `job list`) refuses a directory other users can write, with `STATE_DIR_UNSAFE`, before it reads a lock or a journal from it.
+Otherwise another local user could plant a lock that sends clients, and the requests they carry, to a port of their choosing.
 There is no `vibe runtime stop` command: the runtime runs in the foreground, and its supervisor sends the signal.
 
 ### The state machine
@@ -263,7 +272,13 @@ When a runtime starts, after the lock and before the first tick, `recover()` wal
 | `unknown_external_state` and terminal states | untouched |
 
 Recovery also removes staged artifact files a crash left in `artifacts/tmp/`.
-The runtime prints what it recovered in its ready line (`recovery.actions`, `recovery.resumed`, `recovery.sweptTemp`).
+
+The take of an async submit is written right after the provider accepts it, and linked to the job after that.
+A stop between the two leaves a take the job does not know, which would never be settled.
+Recovery looks for it among the takes of the job's workspace by the provider job it names (`take.session`), links it with a `take_recorded` event marked `recovered`, and settles it if the job already ended.
+A stop before the take was written leaves none to find: the job gets one `take_missing` event, and its cost stays on the job only.
+
+The runtime prints what it recovered in its ready line (`recovery.actions`, `recovery.resumed`, `recovery.sweptTemp`, `recovery.linkedTakes`).
 
 Reconciliation of an external job is polling: every tick polls each job in `waiting_external`, `cancel_requested` or `collecting` that has no work in flight, with `getVideoJob` on the stored handle.
 A poll that fails leaves the state alone and is tried again on the next tick.
@@ -314,7 +329,8 @@ The engine ticks every `--poll-interval` milliseconds, 5000 by default, to start
 
 A collected output goes into `<stateDir>/artifacts/` (`jobs/artifact-store.ts`):
 
-1. The bytes are written to `artifacts/tmp/<random>`, hashed with sha256 while they are written, and synced.
+1. The bytes are written to `artifacts/tmp/<random>` (mode 0600), hashed with sha256 while they are written, and synced.
+   A chunk that would take the total past the declared size, or past 4 GiB when no size was declared, stops the download before it is written.
 2. They are checked against what the provider declared: the size (`Content-Length` of a body that was not content-encoded) and the sha-256 digest (`Repr-Digest`, `Content-Digest` or `Digest`), when the server sent them.
    Every video provider in the registry implements `fetchVideo`, which returns the bytes with those declarations (`fetchDeclaredBytes` in `packages/ai-providers/src/shared/http.ts`).
 3. Bytes that pass are renamed to `artifacts/sha256/<first two hex characters>/<hash>`, and the directory is synced.
@@ -352,14 +368,19 @@ Loopback TCP with a token from an owner-only file gives the same access restrict
 
 The runtime runs every job in its own process, with its own environment.
 A client sends the operation, its params, its working directory, the surface (`cli` or `mcp`) and the idempotency key, and nothing else: no environment variable and no API key crosses the transport.
-Provider keys are resolved in the runtime process, from its environment, its config home and the `.env` files `loadEnv` finds from its own working directory.
-A job therefore runs with the keys of whoever started the runtime, whichever client submitted it.
-
-The submit-time key check (`prepareVideoGenerate`) also consults the project config nearest the request's working directory, while the provider is opened from the runtime's own configuration.
-When the two disagree, the check passes and the submit fails with `API_KEY_MISSING` before anything is sent.
+One runtime serves jobs from many workspaces, so a key is resolved for the job's workspace each time the runtime calls the provider for it (submit, poll, download, cancel), with `resolveWorkspaceApiKey` in `utils/api-key.ts`: the project or user config found from the job's working directory, then the environment the runtime was launched with, then the `.env` files from the job's working directory upward.
+That is the key a CLI command run in the job's directory would use, in the runtime's environment.
+The `.env` files around the runtime's own working directory are never read for a job, and `process.env` is never written, so a job from one project cannot be billed to another project's key.
+A workspace with no key is refused at submit with `API_KEY_MISSING`, before anything is sent.
+The key lives only in memory for the call; it is not in the request, the journal, the events or the receipt.
 
 Paths in the request resolve against the client's working directory, which the request carries.
 A job submitted through MCP (`via: "mcp"`) keeps the M1 rule that its inputs and outputs stay inside that workspace.
+The output is checked again when the finished job is delivered, before and after its directory is made, because the workspace may have changed between submit and delivery.
+
+The MCP tools take no state directory: an agent always uses the one the user configured, so it cannot point the client at a directory and a lock of its choosing.
+Every MCP tool except `job_submit` sees only jobs whose working directory is inside the agent's workspace; any other job is `JOB_NOT_FOUND`, for reads, cancel and retry alike.
+`job_retry` carries the `high` cost tier of `job_submit`, because retrying a failed or cancelled paid job submits it again and is billed again.
 
 ### Legacy job records are bridged, not migrated
 

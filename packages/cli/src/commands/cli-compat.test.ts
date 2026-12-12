@@ -147,9 +147,9 @@ describe("CLI compatibility with the pre-contract command surface", () => {
     expect(byPath.get("operation.execute")).toMatchObject({ cost: "high", surface: "agent" });
   });
 
-  it("lists the job and runtime commands on the agent surface, job submit as high and the rest free", () => {
+  it("lists the job and runtime commands on the agent surface, job submit and job retry as high and the rest free", () => {
     for (const path of JOB_PATHS) {
-      expect(byPath.get(path), path).toMatchObject({ cost: path === "job.submit" ? "high" : "free", surface: "agent" });
+      expect(byPath.get(path), path).toMatchObject({ cost: path === "job.submit" || path === "job.retry" ? "high" : "free", surface: "agent" });
     }
   });
 });

@@ -58,5 +58,6 @@ describe.skipIf(!hasFfmpeg)("footage cut audio", () => {
     const total = result.report?.totalDurationSec ?? 0;
     expect(total).toBeGreaterThan(10);
     expect(starts.filter((start) => start < total - 0.3 - 0.05)).toEqual([]);
-  });
+    // A real ffmpeg cut of a 10+ second film: about 3 s alone, more beside the rest of the suite.
+  }, 30_000);
 });

@@ -252,9 +252,11 @@ The M1 counts above (70 MCP tools, 83 schema paths) describe `f22563c`; M2 adds 
 | CLI command | `vibe job events <id> [--after <seq>]` | `executeJobEvents()`, read-only |
 | CLI command | `vibe runtime start [--concurrency <n>] [--poll-interval <ms>]` | `startRuntime()` |
 | CLI command | `vibe runtime status` | `executeRuntimeStatus()`, read-only |
-| MCP tool | `job_submit` (cost tier `high`), `job_inspect`, `job_list`, `job_cancel`, `job_retry`, `job_events`, `runtime_status` (cost tier `free`) | the same executors |
+| MCP tool | `job_submit` and `job_retry` (cost tier `high`), `job_inspect`, `job_list`, `job_cancel`, `job_events`, `runtime_status` (cost tier `free`) | the same executors |
 
-- Every command and tool takes the state directory (`--state-dir`, MCP `stateDir`), else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`.
+- Every command takes the state directory (`--state-dir`), else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`.
+  The MCP tools take none: they always use `VIBEFRAME_RUNTIME_DIR` or the default.
+- Every MCP tool except `job_submit` sees only jobs submitted from the agent's workspace.
 - `vibe runtime start` has no MCP tool: it is a long-lived foreground process the user starts.
 - The executors are in `packages/cli/src/runtime/executors.ts`, the commands in `packages/cli/src/commands/job.ts` and `commands/runtime.ts`, and the tools in `packages/cli/src/tools/manifest/job.ts`.
 
@@ -317,7 +319,8 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`.
 | --- | --- | --- |
 | A second `vibe runtime start` on the same state directory exits non-zero with `RUNTIME_ALREADY_RUNNING` naming the first pid, `vibe runtime status` still reports the first runtime, which keeps running jobs, and after SIGKILL of the first a new runtime starts and lists the earlier jobs. | LOCAL-INTEGRATION-VERIFIED | `runtime/process.test.ts`: "refuses a second runtime, and after SIGKILL of the first a new one starts with the earlier job" |
 | In process, a second start is refused while the first keeps serving with its nonce in the lock. | UNIT-VERIFIED | `runtime/transport.test.ts`: "refuses a second runtime on the same state directory while the first keeps serving" |
-| The lock is owner-only, refuses a second holder while the first answers its nonce, and is taken over when its pid is dead, when a live pid does not echo the nonce (pid reuse), or when it is unparsable or never publishes an endpoint after the starting window. | UNIT-VERIFIED | `jobs/lock.test.ts`: "creates an owner-only lock holding pid, nonce and start time", "refuses a second acquire while the holder answers its nonce, and leaves the lock intact", "takes over a lock whose pid is dead", "takes over a lock whose live pid does not echo the nonce (pid reuse)", "takes over an unparsable lock after the starting window", "calls a starting holder that never publishes stale once the window ends" |
+| The lock is owner-only, refuses a second holder while the first answers its nonce, and is taken over when its pid is dead, when the pid belongs to a process started after the lock was written (pid reuse, read with `ps`), when it names this process and no runtime here holds it, or when it is unparsable after the starting window. | UNIT-VERIFIED | `jobs/lock.test.ts`: "creates an owner-only lock holding pid, nonce and start time", "refuses a second acquire while the holder answers its nonce, and leaves the lock intact", "takes over a lock whose pid is dead", "takes over a lock whose live pid does not echo the nonce (pid reuse)", "takes over a live pid that started after the lock was written (pid reuse), read with ps", "takes over an unparsable lock after the starting window", "takes over a lock left by a runtime in this process that is gone" |
+| A live original holder is never taken over because it is silent: one that stops answering, one that has not published an endpoint, one whose endpoint answers another nonce, and one whose start time cannot be read are all refused with `responding: false`, and a holder that answers again within the window (a blocked event loop that recovers) is refused as running. | UNIT-VERIFIED | `jobs/lock.test.ts`: "never takes over a live original holder that stops answering (busy or hung), and leaves its lock alone", "never takes over a live original holder that has not published an endpoint yet", "does not treat an answer with another nonce as proof the live holder is gone", "refuses when the holder's start time cannot be read and it does not answer", "accepts a holder that answers again within the window (a blocked event loop that recovers)" |
 
 #### AC-8: the state machine rejects invalid transitions
 
@@ -413,12 +416,28 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`.
 | A wrong token, a malformed line, an unknown method and an oversized line are refused without touching the store. | UNIT-VERIFIED | `runtime/transport.test.ts`: "refuses a wrong token, a malformed line, and an oversized line without touching the store" |
 | The lock file stays 0600 when the endpoint is published, and the state directory is created 0700. | UNIT-VERIFIED | `jobs/lock.test.ts`: "publishes the endpoint atomically, keeping the file owner-only"; `jobs/paths.test.ts`: "creates nothing on resolve, and an owner-only directory on ensure" |
 | The state directory resolves from the flag, else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`. | UNIT-VERIFIED | `jobs/paths.test.ts`: "prefers the flag over the env and the default", "prefers VIBEFRAME_RUNTIME_DIR over the default", "defaults to <config home>/runtime" |
-| The runtime resolves provider keys in its own process: the submitting CLI process has no provider key, and the runtime, which has one in its own environment, submits the job. | MOCK-VERIFIED | `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart" (the CLI runs with an environment holding no key; `testing/runtime-fixture.ts` sets the Runway key in the runtime's environment) |
+| The runtime resolves provider keys in its own process: the submitting CLI process has no provider key, and the runtime, which has one in its launch environment, submits the job. | MOCK-VERIFIED | `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart" (the CLI runs with an environment holding no key; `testing/runtime-fixture.ts` sets the Runway key in the runtime's environment) |
 | Staged files a crash left behind are removed on start, and stored entries are kept. | UNIT-VERIFIED | `jobs/artifact-store.test.ts`: "removes staged files a crash left behind and keeps stored entries" |
 | A read-only view sees committed jobs while a writer holds the journal open. | UNIT-VERIFIED | `jobs/store.test.ts`: "sees committed jobs while a writer holds the journal open" |
 | A refused request creates no job. | UNIT-VERIFIED | `runtime/engine.test.ts`: "creates no job for a refused request" |
 | A failed job is re-queued by `job retry` with `attempts` plus one and its history kept. | UNIT-VERIFIED | `runtime/engine.test.ts`: "re-queues a failed job with attempts + 1 and keeps its history" |
 | An unknown submit's `reconcile` edges are taken by a reconcile probe. | UNVERIFIED | No M2 code takes them; the table allows them and `jobs/states.test.ts` checks the gate only |
+
+### Security fixes after the M2 gate
+
+These were found by commit security review after the M2 judge passed, reproduced, and fixed with tests that fail on the code before the fix.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every provider call for a job (submit, poll, download) uses the key of the job's workspace (its `.env`), not the one around the runtime's working directory, and the key is in no job record; a workspace with no key is refused before any request. | MOCK-VERIFIED | `runtime/engine.scope.network.test.ts`: "submits, polls and downloads with the key of the job's workspace", "refuses a job from a workspace with no key, before any request" |
+| A real-provider image.generate uses the request workspace's key. | MOCK-VERIFIED | `execution/execute.write.network.test.ts`: "uses the key of the request's workspace, not the one around the process's working directory" |
+| A real-provider image.generate converts formats in a private temporary directory and never follows a symlink planted at `<output>.source.jpg`; it never replaces a file that appears at the output meanwhile; for an agent, a directory swapped for an outside symlink meanwhile receives nothing. | MOCK-VERIFIED | `execution/execute.write.network.test.ts`: "converts in a private directory and never follows a planted <output>.source.jpg symlink", "does not replace a file that appears at the output while the provider works", "for an agent, writes nothing outside when the output's directory becomes a symlink while the provider works" |
+| An agent's video output is checked again at delivery: a directory swapped for an outside symlink after submit receives nothing, the job fails with `OUTPUT_DELIVERY_FAILED`, and the verified artifact stays in the store. | MOCK-VERIFIED | `runtime/engine.scope.network.test.ts`: "checks an agent's output again at delivery: a directory swapped for an outside symlink receives nothing" |
+| A take recorded at submit but not linked when the runtime stopped is linked on recovery and settled once when the job completes. | MOCK-VERIFIED | `runtime/engine.scope.network.test.ts`: "finds the submitted take by its provider job, links it, and settles it once when the job completes" |
+| A stop before the take was written leaves a `take_missing` event and the cost on the job only. | UNVERIFIED | Built in `linkTakes` in `runtime/engine.ts`; no test stops the runtime inside `executeVideoGenerate` |
+| A state directory that is a symlink, writable by other users, or owned by another user is refused before a lock or journal in it is read; the runtime tightens its own loose directory to 0700. | UNIT-VERIFIED | `jobs/paths.test.ts`: the "a state directory is trusted only when it is this user's own" block |
+| A download stops at the first chunk past the declared size, or past the cap when none was declared, without reading the rest; stored entries are owner-only. | UNIT-VERIFIED | `jobs/artifact-store.test.ts`: the "bounded downloads" block |
+| The MCP job tools ignore a `stateDir` argument, show, cancel and retry only jobs from the agent's workspace, and `job_retry` has the cost tier of `job_submit`. | UNIT-VERIFIED | `tools/manifest/job.test.ts`: the "job tools stay inside the agent's workspace" block |
 
 ### Keyless command sequence
 

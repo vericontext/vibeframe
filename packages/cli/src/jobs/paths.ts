@@ -8,6 +8,7 @@
  * at import time, so commands that never use jobs create nothing.
  */
 
+import { chmodSync, lstatSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -24,9 +25,49 @@ export function resolveStateDir(flag?: string): string {
   return resolve(USER_CONFIG_DIR, "runtime");
 }
 
-/** Create the state directory (owner-only) if it does not exist yet. */
+export class StateDirError extends Error {
+  readonly code = "STATE_DIR_UNSAFE";
+  constructor(
+    readonly stateDir: string,
+    reason: string,
+  ) {
+    super(`The runtime state directory ${stateDir} ${reason}; it is not used.`);
+    this.name = "StateDirError";
+  }
+}
+
+/**
+ * Check that an existing state directory can be trusted: a real directory
+ * (not a symlink), owned by this user, and writable by nobody else, so no
+ * other user can plant a lock, a journal or an artifact in it. A directory
+ * of ours that others can read is tightened to 0700 when `repair` is set
+ * (the runtime, which owns it), and refused otherwise only if others can
+ * write it. A missing directory passes: the runtime creates it owner-only.
+ */
+export function checkStateDir(stateDir: string, options: { repair?: boolean } = {}): void {
+  let info;
+  try {
+    info = lstatSync(stateDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  if (!info.isDirectory()) throw new StateDirError(stateDir, info.isSymbolicLink() ? "is a symlink" : "is not a directory");
+  const uid = process.getuid?.();
+  if (uid !== undefined && info.uid !== uid) throw new StateDirError(stateDir, `belongs to another user (uid ${info.uid})`);
+  if ((info.mode & 0o077) === 0) return;
+  if (options.repair) {
+    chmodSync(stateDir, 0o700);
+    return;
+  }
+  if ((info.mode & 0o022) !== 0) throw new StateDirError(stateDir, "is writable by other users");
+}
+
+/** Create the state directory (owner-only) if it does not exist yet, and check it (see `checkStateDir`). */
 export async function ensureStateDir(stateDir: string): Promise<string> {
+  checkStateDir(stateDir, { repair: true });
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
+  checkStateDir(stateDir, { repair: true });
   return stateDir;
 }
 

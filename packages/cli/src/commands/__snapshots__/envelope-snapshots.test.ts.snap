@@ -2561,8 +2561,8 @@ exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`]
 
 exports[`CLI --describe schemas (drift detection) > vibe job retry --describe 1`] = `
 {
-  "cost": "free",
-  "description": "Run a failed job again; a job in unknown_external_state needs --acknowledge-unknown",
+  "cost": "high",
+  "description": "Run a failed or cancelled job again (a paid job submitted again is billed again); a job in unknown_external_state needs --acknowledge-unknown",
   "name": "job.retry",
   "note": "Durable job retry through the runtime.",
   "parameters": {

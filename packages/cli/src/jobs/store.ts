@@ -43,7 +43,7 @@ import {
   isRetryTransition,
   type JobState,
 } from "./states.js";
-import { journalPath } from "./paths.js";
+import { checkStateDir, journalPath } from "./paths.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
@@ -452,6 +452,7 @@ class JournalJobStore implements JobStore {
   }
 
   open(): void {
+    checkStateDir(this.dir, { repair: !this.readOnly });
     const read = readJournal(this.path);
     if (this.readOnly) {
       if (read) this.load(migrate(read.schemaVersion, read.transactions));
@@ -459,6 +460,7 @@ class JournalJobStore implements JobStore {
     }
 
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    checkStateDir(this.dir, { repair: true });
     if (!read) {
       replaceFile(this.dir, this.path, headerLine(STORE_SCHEMA_VERSION));
     } else if (read.schemaVersion < STORE_SCHEMA_VERSION) {

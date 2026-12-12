@@ -187,7 +187,7 @@ jobCommand
 
 jobCommand
   .command("retry")
-  .description("Run a failed job again; a job in unknown_external_state needs --acknowledge-unknown")
+  .description("Run a failed or cancelled job again (a paid job submitted again is billed again); a job in unknown_external_state needs --acknowledge-unknown")
   .argument("<id>", "Job id")
   .option("--acknowledge-unknown", "Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it")
   .option("--state-dir <dir>", STATE_DIR_HELP)
@@ -238,4 +238,4 @@ function formatEvent(event: JobEvent): string {
   return `${String(event.seq).padStart(5)}  ${chalk.dim(event.at)}  ${event.type}${state}`;
 }
 
-applyTiers(jobCommand, { submit: "high", inspect: "free", list: "free", cancel: "free", retry: "free", events: "free" });
+applyTiers(jobCommand, { submit: "high", inspect: "free", list: "free", cancel: "free", retry: "high", events: "free" });

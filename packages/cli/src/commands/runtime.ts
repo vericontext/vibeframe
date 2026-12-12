@@ -71,7 +71,12 @@ runtimeCommand
     } catch (error) {
       if (error instanceof RuntimeAlreadyRunningError) {
         exitWithError(
-          jobError("RUNTIME_ALREADY_RUNNING", `${error.message}.`, statusHint(error.stateDir, explicit), { pid: error.pid, stateDir: error.stateDir }),
+          jobError(
+            "RUNTIME_ALREADY_RUNNING",
+            `${error.message}.`,
+            error.responding ? statusHint(error.stateDir, explicit) : `Stop it first (kill ${error.pid}), then start again.`,
+            { pid: error.pid, stateDir: error.stateDir, responding: error.responding },
+          ),
         );
       }
       exitWithError(failureFromError(error, "Runtime start failed", { fallback: "general" }));

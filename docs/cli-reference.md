@@ -133,9 +133,9 @@ listed in their command sections for compatibility.
 
 | Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
 | ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| **Free**      |    55 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +47 more                | local, no API call                              |
+| **Free**      |    54 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +46 more                | local, no API call                              |
 | **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
-| **High**      |    11 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.submit` · `operation.execute` · +3 more   | about $0.01-$2 per call                         |
+| **High**      |    12 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.retry` · `job.submit` · +4 more           | about $0.01-$2 per call                         |
 | **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
@@ -1834,12 +1834,12 @@ Cost tier: `free`
 
 #### `vibe job retry`
 
-Run a failed job again; a job in unknown_external_state needs --acknowledge-unknown
+Run a failed or cancelled job again (a paid job submitted again is billed again); a job in unknown_external_state needs --acknowledge-unknown
 
 Product surface: `agent`
 Note: Durable job retry through the runtime.
 
-Cost tier: `free`
+Cost tier: `high`
 
 **Parameters:**
 

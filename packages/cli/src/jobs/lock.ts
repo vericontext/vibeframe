@@ -5,18 +5,24 @@
  * holds `{pid, nonce, startedAt}`; once the runtime listens it is rewritten
  * atomically with `{port, token}`. Only the holder writes the job journal.
  *
- * A second starter that finds the lock asks the injected `probe` to ping the
- * holder's endpoint. The holder is live only when the endpoint answers with
- * the nonce in the lock; a dead pid, a live pid that does not answer with
- * that nonce (pid reuse) or an unparsable lock is stale and is taken over.
- * The takeover renames the lock to a name unique to this starter, so of two
- * racers only one rename succeeds, and then creates a fresh lock with `wx`.
+ * A second starter that finds the lock decides from the holder's process,
+ * never from silence. The lock is stale, and taken over, only when its pid
+ * is gone, when that pid now belongs to a process started after the lock
+ * was written (pid reuse), or when the lock cannot be parsed after the
+ * starting window. A holder whose endpoint answers with the lock's nonce is
+ * live. A holder whose original process is still alive but does not answer
+ * (busy, blocked, hung or still starting) is never replaced: after the
+ * starting window the starter refuses, so two writers cannot share the
+ * journal. The takeover renames the lock to a name unique to this starter,
+ * so of two racers only one rename succeeds, and then creates a fresh lock
+ * with `wx`.
  */
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { link, open, readFile, rename, unlink } from "node:fs/promises";
 
-import { ensureStateDir, lockPath } from "./paths.js";
+import { checkStateDir, ensureStateDir, lockPath } from "./paths.js";
 
 /** What the lock file says about the runtime that holds it. */
 export interface RuntimeLockHolder {
@@ -37,6 +43,8 @@ export type LockProbe = (holder: RuntimeLockHolder) => Promise<string | null | u
 
 export interface AcquireLockOptions {
   probe: LockProbe;
+  /** When the process with this pid started, or undefined when that cannot be read. Default: `ps`. */
+  processStartedAt?: (pid: number) => Date | undefined;
   /** How long a live holder without an endpoint is treated as starting. */
   startingWindowMs?: number;
   /** Pause between probes while a holder is starting. */
@@ -53,15 +61,30 @@ export interface RuntimeLock {
   publishEndpoint(endpoint: { port: number; token: string }): Promise<void>;
   /** Remove the lock if it is still ours. Safe to call more than once. */
   release(): Promise<void>;
+  /** Stop holding the lock without touching its file, as a crash leaves it (tests simulate crashes with this). */
+  forget(): void;
 }
+
+/**
+ * The nonces of the locks this process holds right now. A lock naming this
+ * process's pid with a nonce not in here was left by a runtime in this
+ * process that is gone, so it is stale; no probe or `ps` is needed.
+ */
+const heldHere = new Set<string>();
 
 export class RuntimeAlreadyRunningError extends Error {
   readonly code = "RUNTIME_ALREADY_RUNNING";
   constructor(
     readonly pid: number,
     readonly stateDir: string,
+    /** False when the holder is alive but did not answer within the starting window. */
+    readonly responding = true,
   ) {
-    super(`A runtime (pid ${pid}) is already running on ${stateDir}`);
+    super(
+      responding
+        ? `A runtime (pid ${pid}) is already running on ${stateDir}`
+        : `A runtime (pid ${pid}) holds ${stateDir} but did not answer; it may be busy or hung, and a live runtime is never replaced`,
+    );
     this.name = "RuntimeAlreadyRunningError";
   }
 }
@@ -109,6 +132,8 @@ async function readLockFile(path: string): Promise<LockRead> {
 
 /** The lock's holder, or null when there is no lock or it cannot be parsed. */
 export async function readRuntimeLock(stateDir: string): Promise<RuntimeLockHolder | null> {
+  // A lock in a directory someone else controls could send clients (and their token) anywhere.
+  checkStateDir(stateDir);
   const read = await readLockFile(lockPath(stateDir));
   return read.kind === "holder" ? read.holder : null;
 }
@@ -133,16 +158,50 @@ async function probeEchoes(probe: LockProbe, holder: RuntimeLockHolder): Promise
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-type Verdict = { kind: "live"; holder: RuntimeLockHolder } | { kind: "stale"; nonce: string | null } | { kind: "gone" };
+/** When `pid` started, read with `ps` (macOS and Linux); undefined when it cannot be read. */
+export function psStartedAt(pid: number): Date | undefined {
+  try {
+    const text = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf-8",
+      timeout: 2_000,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, LC_ALL: "C" },
+    }).trim();
+    if (!text) return undefined;
+    const at = new Date(text);
+    return Number.isNaN(at.getTime()) ? undefined : at;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * Decide whether the current lock is live or stale. A lock that is still
- * being written (unparsable) or a live holder that has not published its
- * endpoint yet gets the starting window before it is called stale.
+ * True only when the pid provably belongs to another process now: one that
+ * started after the lock was written. `ps` reports whole seconds, rounded
+ * down, so the holder's own process never looks newer than its lock.
+ */
+function pidReused(holder: RuntimeLockHolder, startedAtOf: (pid: number) => Date | undefined): boolean {
+  const lockedAt = Date.parse(holder.startedAt);
+  if (Number.isNaN(lockedAt)) return false;
+  const started = startedAtOf(holder.pid);
+  return started !== undefined && started.getTime() > lockedAt;
+}
+
+type Verdict =
+  | { kind: "live"; holder: RuntimeLockHolder }
+  | { kind: "unresponsive"; holder: RuntimeLockHolder }
+  | { kind: "stale"; nonce: string | null }
+  | { kind: "gone" };
+
+/**
+ * Decide whether the current lock is live, stale or held by a live process
+ * that does not answer. Silence alone never makes a lock stale: only a dead
+ * or reused pid does, or a lock still unparsable when the window ends.
  */
 async function judgeLock(path: string, options: AcquireLockOptions): Promise<Verdict> {
   const windowMs = options.startingWindowMs ?? DEFAULT_STARTING_WINDOW_MS;
   const intervalMs = options.retryIntervalMs ?? DEFAULT_RETRY_INTERVAL_MS;
+  const startedAtOf = options.processStartedAt ?? psStartedAt;
   const deadline = Date.now() + windowMs;
   for (;;) {
     const read = await readLockFile(path);
@@ -150,11 +209,10 @@ async function judgeLock(path: string, options: AcquireLockOptions): Promise<Ver
     if (read.kind === "holder") {
       const { holder } = read;
       if (!pidAlive(holder.pid)) return { kind: "stale", nonce: holder.nonce };
+      if (holder.pid === process.pid && !heldHere.has(holder.nonce)) return { kind: "stale", nonce: holder.nonce };
       if (await probeEchoes(options.probe, holder)) return { kind: "live", holder };
-      // A published endpoint that does not answer with the nonce is pid reuse
-      // or a dead runtime; only a holder without an endpoint may be starting.
-      if (holder.port !== undefined) return { kind: "stale", nonce: holder.nonce };
-      if (Date.now() >= deadline) return { kind: "stale", nonce: holder.nonce };
+      if (pidReused(holder, startedAtOf)) return { kind: "stale", nonce: holder.nonce };
+      if (Date.now() >= deadline) return { kind: "unresponsive", holder };
     } else if (Date.now() >= deadline) {
       return { kind: "stale", nonce: null };
     }
@@ -223,12 +281,14 @@ export async function acquireRuntimeLock(stateDir: string, options: AcquireLockO
     }
     const verdict = await judgeLock(path, options);
     if (verdict.kind === "live") throw new RuntimeAlreadyRunningError(verdict.holder.pid, stateDir);
+    if (verdict.kind === "unresponsive") throw new RuntimeAlreadyRunningError(verdict.holder.pid, stateDir, false);
     if (verdict.kind === "stale") await takeOver(path, verdict.nonce, nonce);
   }
   throw new Error(`Could not acquire the runtime lock at ${path}: it kept changing`);
 }
 
 function makeLock(stateDir: string, path: string, base: RuntimeLockHolder): RuntimeLock {
+  heldHere.add(base.nonce);
   const stillOurs = async () => {
     const read = await readLockFile(path);
     return read.kind === "holder" && read.holder.nonce === base.nonce;
@@ -253,7 +313,11 @@ function makeLock(stateDir: string, path: string, base: RuntimeLockHolder): Runt
       await rename(temp, path);
     },
     async release() {
+      heldHere.delete(base.nonce);
       if (await stillOurs()) await unlink(path).catch(() => undefined);
+    },
+    forget() {
+      heldHere.delete(base.nonce);
     },
   };
 }

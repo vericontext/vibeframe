@@ -163,6 +163,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
         engine.halt();
         listener.destroy();
         openStore.close();
+        lock.forget();
       },
     };
   } catch (error) {

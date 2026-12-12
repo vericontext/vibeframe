@@ -24,7 +24,7 @@
  */
 
 import { constants } from "node:fs";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, lstat, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import {
@@ -40,18 +40,19 @@ import {
 } from "@vibeframe/ai-providers";
 
 import { executeVideoGenerate, type VideoGenerateResult } from "../commands/ai-video.js";
-import { openVideoGenerator } from "../commands/_shared/video-jobs.js";
+import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
 import { failureFromError, jobError, notFoundError, providerFailure, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { getCapability } from "../execution/capabilities.js";
 import type { ReceiptCost } from "../execution/contract.js";
-import { buildReceipt, newExecutionId, prepareOperation, type Outcome } from "../execution/execute.js";
+import { buildReceipt, newExecutionId, prepareOperation, resolveFileParam, type Outcome } from "../execution/execute.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
 import { hashJobRequest, type Job, type JobArtifact, type JobError, type JobPatch, type JobRequest, type JobStore, type JobVia } from "../jobs/store.js";
 import { settleSubmittedTake } from "../takes/settle.js";
-import { globalTakeStore, hashFile, readTake, takeStoreFor } from "../takes/take.js";
+import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
 import { ApiKeyError } from "../utils/api-key-error.js";
+import { staysInside } from "../utils/path-confine.js";
 
 export const RUNTIME_INTERRUPTED = "RUNTIME_INTERRUPTED";
 export const EXTERNAL_STATE_UNKNOWN = "EXTERNAL_STATE_UNKNOWN";
@@ -97,7 +98,11 @@ export interface JobEngineOptions {
   concurrency: number;
   /** How often the runtime ticks the engine (and so polls waiting jobs). */
   pollIntervalMs: number;
-  openGenerator?: (provider: string) => Promise<VideoGenerator>;
+  /**
+   * Open a provider for a job's poll or cancel. `cwd` is the job's
+   * workspace: its key, not the runtime's, is the one used.
+   */
+  openGenerator?: (provider: string, cwd: string) => Promise<VideoGenerator>;
   now?: () => Date;
   hooks?: JobEngineHooks;
   log?: (message: string) => void;
@@ -116,6 +121,8 @@ export interface RecoveryReport {
   resumed: string[];
   /** Staged artifact files a crash left behind and that were removed. */
   sweptTemp: number;
+  /** Jobs whose submitted take was recorded but not yet linked when the runtime stopped, and is linked now. */
+  linkedTakes: string[];
 }
 
 export interface JobEngine {
@@ -176,7 +183,7 @@ class Engine implements JobEngine {
   readonly pollIntervalMs: number;
   private readonly store: JobStore;
   private readonly stateDir: string;
-  private readonly openGenerator: (provider: string) => Promise<VideoGenerator>;
+  private readonly openGenerator: (provider: string, cwd: string) => Promise<VideoGenerator>;
   private readonly now: () => Date;
   private readonly hooks: JobEngineHooks;
   private readonly log: (message: string) => void;
@@ -193,7 +200,7 @@ class Engine implements JobEngine {
     this.stateDir = options.stateDir;
     this.concurrency = options.concurrency;
     this.pollIntervalMs = options.pollIntervalMs;
-    this.openGenerator = options.openGenerator ?? ((provider) => openVideoGenerator(provider));
+    this.openGenerator = options.openGenerator ?? openWorkspaceVideoGenerator;
     this.now = options.now ?? (() => new Date());
     this.hooks = options.hooks ?? {};
     this.log = options.log ?? (() => undefined);
@@ -484,7 +491,7 @@ class Engine implements JobEngine {
     let generator: VideoGenerator;
     let state: VideoJobState;
     try {
-      generator = await this.openGenerator(handle.provider);
+      generator = await this.openGenerator(handle.provider, job.request.cwd);
       this.check();
       state = await generator.getVideoJob(handle);
     } catch (error) {
@@ -569,6 +576,7 @@ class Engine implements JobEngine {
 
     const params = job.request.params;
     const output = typeof params.output === "string" ? resolve(job.request.cwd, params.output) : undefined;
+    const ctx = { cwd: job.request.cwd, via: job.request.via };
     const outputMime = output ? mimeForExtension(output) : undefined;
     let ref: ArtifactRef;
     try {
@@ -593,7 +601,7 @@ class Engine implements JobEngine {
 
     let delivered = ref.path;
     if (output) {
-      const problem = await this.deliver(ref, output);
+      const problem = await this.deliver(ref, params.output as string, ctx);
       this.check();
       if (problem) {
         this.store.transition(
@@ -635,16 +643,25 @@ class Engine implements JobEngine {
     }
   }
 
-  /** Copy a verified artifact to the requested output without replacing anything; a string says why it could not. */
-  private async deliver(ref: ArtifactRef, output: string): Promise<string | undefined> {
+  /**
+   * Copy a verified artifact to the requested output without replacing
+   * anything; a string says why it could not. The output is checked again
+   * here, before and after its directory is made: the job may finish long
+   * after it was accepted, and the workspace may have changed since.
+   */
+  private async deliver(ref: ArtifactRef, raw: string, ctx: { cwd: string; via: JobVia }): Promise<string | undefined> {
+    const checked = resolveFileParam("output", raw, ctx, "output");
+    if ("failure" in checked) return `${checked.failure.error}`;
+    const output = checked.path;
     try {
       await mkdir(dirname(output), { recursive: true });
+      if (ctx.via === "mcp" && !staysInside(output, ctx.cwd)) return `${raw} now points outside the workspace (${ctx.cwd}); nothing was written there.`;
       await copyFile(ref.path, output, constants.COPYFILE_EXCL);
       return undefined;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        // A collect that was interrupted after the copy left these same bytes.
-        if ((await hashFile(output)).sha256 === ref.sha256) return undefined;
+        // A collect that was interrupted after the copy left these same bytes (in a real file, not a link).
+        if (!(await lstat(output)).isSymbolicLink() && (await hashFile(output)).sha256 === ref.sha256) return undefined;
         return `${output} already exists with other content; it was not replaced.`;
       }
       return `Could not write ${output}: ${messageOf(error)}.`;
@@ -731,7 +748,7 @@ class Engine implements JobEngine {
     if (!handle) return this.cancelFailed(job, "CANCEL_FAILED", "the job has no stored provider handle");
     let generator: VideoGenerator;
     try {
-      generator = await this.openGenerator(handle.provider);
+      generator = await this.openGenerator(handle.provider, job.request.cwd);
     } catch (error) {
       return this.cancelFailed(job, "CANCEL_FAILED", messageOf(error));
     }
@@ -854,8 +871,49 @@ class Engine implements JobEngine {
         resumed.push(job.id);
       }
     }
+    const linkedTakes = await this.linkTakes();
     const sweptTemp = await sweepTemp(this.stateDir);
-    return { actions, resumed, sweptTemp };
+    return { actions, resumed, sweptTemp, linkedTakes };
+  }
+
+  /**
+   * A stop between the move to waiting_external and the take link leaves
+   * the take (recorded right after the submit returns) unknown to the job,
+   * so it would never be settled. Find it by the provider job it names,
+   * link it, and settle it if the job already ended. When the stop came
+   * before the take was written, there is none to find: the job says so in
+   * an event, and its cost stays on the job.
+   */
+  private async linkTakes(): Promise<string[]> {
+    const linked: string[] = [];
+    const orphans = this.store.listJobs().filter((job) => !job.takeId && job.external?.id && job.state !== "queued" && job.state !== "submitting");
+    if (orphans.length === 0) return linked;
+    const takesByStore = new Map<string, Take[]>();
+    for (const job of orphans.sort(byAge)) {
+      const store = takeStoreFor(job.request.cwd);
+      let takes = takesByStore.get(store.dir);
+      if (!takes) {
+        takes = await listTakes(store).catch(() => []);
+        takesByStore.set(store.dir, takes);
+      }
+      const external = job.external!;
+      const take = takes.find((t) => t.session?.id === external.id && t.session.provider === external.provider);
+      if (!take) {
+        if (!this.store.events(job.id).some((event) => event.type === "take_missing")) {
+          this.store.appendEvent(job.id, "take_missing", { message: "The runtime stopped before this job's take was recorded; its cost is kept on the job only." });
+        }
+        continue;
+      }
+      const withTake = this.store.patchJob(job.id, { takeId: take.id }, { type: "take_recorded", data: { takeId: take.id, recovered: true } });
+      linked.push(job.id);
+      const usage = withTake.usage ?? undefined;
+      if (withTake.state === "completed") {
+        await this.settleTake(withTake, "completed", withTake.artifacts[0]?.path, usage);
+      } else if (withTake.state === "cancelled" || (withTake.state === "failed" && withTake.error && !RECOLLECT_CODES.has(withTake.error.code))) {
+        await this.settleTake(withTake, "failed", undefined, usage, withTake.error?.message ?? "The provider job did not finish.");
+      }
+    }
+    return linked;
   }
 
   /** True when an interrupted run cost nothing outside this machine: a local operation, or a mock, free, or local provider. */

@@ -1,10 +1,11 @@
 /**
  * The single-writer lock: a live holder refuses a second acquire, while a
- * dead pid, a reused pid that does not echo the nonce, or an unparsable lock
- * is taken over.
+ * dead pid, a reused pid (a process started after the lock was written), or
+ * an unparsable lock is taken over. A live original holder that does not
+ * answer is never taken over.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,9 +27,23 @@ beforeEach(() => {
   stateDir = join(mkdtempSync(join(tmpdir(), "vibe-lock-")), "state");
 });
 
+const children: ChildProcess[] = [];
+
 afterEach(() => {
+  for (const child of children.splice(0)) child.kill("SIGKILL");
   rmSync(dirname(stateDir), { recursive: true, force: true });
 });
+
+/** A live process other than this one, started now, to stand in for another runtime. */
+function livePid(): number {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" });
+  children.push(child);
+  if (!child.pid) throw new Error("could not spawn a child process");
+  return child.pid;
+}
+
+/** A lock time after the holder's process started, as a real runtime writes it. */
+const justNow = () => new Date(Date.now() + 1_000).toISOString();
 
 /** Stands in for the transport ping: a live holder echoes its nonce. */
 const echoing: LockProbe = async (holder) => holder.nonce;
@@ -91,7 +106,7 @@ describe("acquireRuntimeLock", () => {
   });
 
   it("waits for a starting holder that publishes its endpoint, then refuses", async () => {
-    const holder: RuntimeLockHolder = { pid: process.pid, nonce: "starting", startedAt: "2026-01-01T00:00:00.000Z" };
+    const holder: RuntimeLockHolder = { pid: livePid(), nonce: "starting", startedAt: justNow() };
     writeLock(holder);
     setTimeout(() => writeLock({ ...holder, port: 5000, token: "t" }), 20);
     const probe: LockProbe = async (h) => (h.port !== undefined ? h.nonce : null);
@@ -101,10 +116,57 @@ describe("acquireRuntimeLock", () => {
     expect((await readRuntimeLock(stateDir))?.nonce).toBe("starting");
   });
 
-  it("calls a starting holder that never publishes stale once the window ends", async () => {
+  it("takes over a lock left by a runtime in this process that is gone", async () => {
     writeLock({ pid: process.pid, nonce: "stuck", startedAt: "2026-01-01T00:00:00.000Z" });
     const lock = await acquireRuntimeLock(stateDir, { probe: silent, ...fast });
     expect((await readRuntimeLock(stateDir))?.nonce).toBe(lock.nonce);
+  });
+
+  it("takes over a live pid that started after the lock was written (pid reuse), read with ps", async () => {
+    writeLock({ pid: livePid(), nonce: "old", startedAt: "2026-01-01T00:00:00.000Z", port: 1, token: "t" });
+    const lock = await acquireRuntimeLock(stateDir, { probe: silent, ...fast });
+    expect((await readRuntimeLock(stateDir))?.nonce).toBe(lock.nonce);
+  });
+
+  it("never takes over a live original holder that stops answering (busy or hung), and leaves its lock alone", async () => {
+    const pid = livePid();
+    writeLock({ pid, nonce: "busy", startedAt: justNow(), port: 1, token: "t" });
+    const attempt = acquireRuntimeLock(stateDir, { probe: silent, ...fast });
+    await expect(attempt).rejects.toBeInstanceOf(RuntimeAlreadyRunningError);
+    await expect(attempt).rejects.toMatchObject({ code: "RUNTIME_ALREADY_RUNNING", pid, responding: false });
+    expect((await readRuntimeLock(stateDir))?.nonce).toBe("busy");
+    expect(lockFiles()).toEqual(["runtime.lock"]);
+  });
+
+  it("never takes over a live original holder that has not published an endpoint yet", async () => {
+    writeLock({ pid: livePid(), nonce: "starting-slowly", startedAt: justNow() });
+    await expect(acquireRuntimeLock(stateDir, { probe: silent, ...fast })).rejects.toMatchObject({ responding: false });
+    expect((await readRuntimeLock(stateDir))?.nonce).toBe("starting-slowly");
+  });
+
+  it("does not treat an answer with another nonce as proof the live holder is gone", async () => {
+    writeLock({ pid: livePid(), nonce: "mine", startedAt: justNow(), port: 1, token: "t" });
+    const probe: LockProbe = async () => "someone-else";
+    await expect(acquireRuntimeLock(stateDir, { probe, ...fast })).rejects.toMatchObject({ responding: false });
+    expect((await readRuntimeLock(stateDir))?.nonce).toBe("mine");
+  });
+
+  it("refuses when the holder's start time cannot be read and it does not answer", async () => {
+    writeLock({ pid: livePid(), nonce: "unknown", startedAt: "2026-01-01T00:00:00.000Z", port: 1, token: "t" });
+    const attempt = acquireRuntimeLock(stateDir, { probe: silent, processStartedAt: () => undefined, ...fast });
+    await expect(attempt).rejects.toMatchObject({ responding: false });
+  });
+
+  it("accepts a holder that answers again within the window (a blocked event loop that recovers)", async () => {
+    const pid = livePid();
+    writeLock({ pid, nonce: "slow", startedAt: justNow(), port: 1, token: "t" });
+    let calls = 0;
+    const probe: LockProbe = async (h) => (++calls >= 3 ? h.nonce : null);
+    await expect(acquireRuntimeLock(stateDir, { probe, startingWindowMs: 2_000, retryIntervalMs: 5 })).rejects.toMatchObject({
+      pid,
+      responding: true,
+    });
+    expect(calls).toBeGreaterThanOrEqual(3);
   });
 });
 

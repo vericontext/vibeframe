@@ -27,19 +27,22 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { findModel, modelLifecycle } from "@vibeframe/ai-providers";
 
 import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
+import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import { failureFromError, generalError, notFoundError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
 import { InputError, validateOutputPath } from "../commands/validate.js";
 import { globalTakeStore, readTake, takeStoreFor } from "../takes/take.js";
+import { resolveWorkspaceApiKey } from "../utils/api-key.js";
 import { hasControlChars } from "../utils/input-validation.js";
+import { occupied, staysInside } from "../utils/path-confine.js";
 import { resolveProvider } from "../utils/provider-resolver.js";
 import { artifactFor, detectFileMime, mimeForExtension, validateOutput, type ExpectedOutput } from "./artifacts.js";
 import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, getCapability, listCapabilities } from "./capabilities.js";
@@ -130,38 +133,6 @@ export function checkParameters(operation: string, schema: ParametersSchema, par
 
 // ── file access ────────────────────────────────────────────────────────────
 
-/** True when anything, a dangling symlink included, is at `path`. */
-function occupied(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * `path` with every symlink in its existing part resolved; the missing tail
- * is kept as written. Throws on a dangling symlink, whose target cannot be
- * checked.
- */
-function realPathOf(path: string): string {
-  const missing: string[] = [];
-  let current = path;
-  while (!occupied(current)) {
-    const parent = dirname(current);
-    if (parent === current) break;
-    missing.unshift(basename(current));
-    current = parent;
-  }
-  return resolve(realpathSync(current), ...missing);
-}
-
-function isInside(path: string, root: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
 /**
  * Resolve a file parameter within the caller's bounds. MCP callers stay
  * inside ctx.cwd after symlinks are followed; CLI callers keep the CLI's
@@ -173,13 +144,7 @@ export function resolveFileParam(name: string, value: string, ctx: ExecutionCont
   }
   const path = resolve(ctx.cwd, value);
   if (ctx.via === "mcp") {
-    let inside: boolean;
-    try {
-      inside = isInside(realPathOf(path), realPathOf(ctx.cwd));
-    } catch {
-      inside = false;
-    }
-    if (!inside) {
+    if (!staysInside(path, ctx.cwd)) {
       return { failure: usageError(`Parameter "${name}" points outside the workspace (${ctx.cwd}). Agents may only read and write files inside it.`) };
     }
     return { path };
@@ -255,8 +220,12 @@ function prepareImageGenerate(descriptor: CapabilityDescriptor, params: Params, 
   const sized = size?.match(/^(\d+)x(\d+)$/);
   return {
     run: async () => {
+      // The workspace's own key, and a write that re-checks the bounds and never replaces a file.
+      const apiKey = await resolveWorkspaceApiKey(IMAGE_PROVIDER_ENV[provider], IMAGE_PROVIDER_LABELS[provider] ?? provider, ctx.cwd);
       const result = await executeImageGenerate({
         prompt,
+        apiKey,
+        write: { exclusive: true, ...(ctx.via === "mcp" ? { confineTo: ctx.cwd } : {}) },
         provider,
         output,
         model: asked,

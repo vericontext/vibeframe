@@ -28,12 +28,15 @@ beforeEach(() => {
   stateDir = join(root, "state");
   mkdirSync(cwd);
   vi.spyOn(process, "cwd").mockReturnValue(cwd);
+  // The tools take no state directory: they use the configured one.
+  vi.stubEnv("VIBEFRAME_RUNTIME_DIR", stateDir);
 });
 
 afterEach(async () => {
   await runtime?.stop();
   runtime = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -58,12 +61,12 @@ describe("job tools on a running runtime", () => {
   it("submits a mock image job and inspects, lists, and reads its events", async () => {
     runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
 
-    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams, wait: true, stateDir });
-    expect(submitted.result).toMatchObject({ success: true, replay: false, costUsd: 0, stateDir });
+    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams, wait: true });
+    expect(submitted.result).toMatchObject({ success: true, replay: false, costUsd: 0 });
     const id = (submitted.result.job as ToolJob).id;
     expect((submitted.result.job as ToolJob).state).toBe("completed");
 
-    const inspected = await call("job_inspect", { id, stateDir });
+    const inspected = await call("job_inspect", { id });
     expect(inspected.result).toMatchObject({ success: true, runtimeRunning: true });
     const job = inspected.result.job as ToolJob;
     expect(job.state).toBe("completed");
@@ -82,32 +85,32 @@ describe("job tools on a running runtime", () => {
     expect(inspected.text).not.toContain(bytes.toString("base64").slice(0, 24));
     expect(inspected.text.length).toBeLessThan(8_000);
 
-    const all = await call("job_events", { id, stateDir });
+    const all = await call("job_events", { id });
     const events = all.result.events as Array<{ seq: number; state?: string }>;
     expect(events.map((event) => event.state)).toEqual(["queued", "running", "completed"]);
     const seqs = events.map((event) => event.seq);
     expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1])).toBe(true);
-    const later = await call("job_events", { id, after: seqs[0], stateDir });
+    const later = await call("job_events", { id, after: seqs[0] });
     expect((later.result.events as Array<{ seq: number }>).map((event) => event.seq)).toEqual(seqs.slice(1));
 
-    const listed = await call("job_list", { stateDir });
+    const listed = await call("job_list", {});
     expect(listed.result).toMatchObject({ success: true, runtimeRunning: true });
     expect((listed.result.jobs as ToolJob[]).map((entry) => [entry.id, entry.state])).toEqual([[id, "completed"]]);
     expect((listed.result.jobs as ToolJob[])[0].receipt).toBeUndefined();
     expect((listed.result.counts as Record<string, number>).completed).toBe(1);
 
-    const status = await call("runtime_status", { stateDir });
-    expect(status.result).toMatchObject({ success: true, running: true, pid: process.pid, port: runtime.port, stateDir });
+    const status = await call("runtime_status", {});
+    expect(status.result).toMatchObject({ success: true, running: true, pid: process.pid, port: runtime.port });
     expect((status.result.counts as Record<string, number>).completed).toBe(1);
 
-    const cancelled = await call("job_cancel", { id, stateDir });
+    const cancelled = await call("job_cancel", { id });
     expect(cancelled.result).toMatchObject({ success: false, code: "JOB_ALREADY_TERMINAL" });
   });
 
   it("returns the existing job for a repeated idempotency key", async () => {
     runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
-    const first = await call("job_submit", { operation: "image.generate", params: mockParams, idempotencyKey: "same", stateDir });
-    const second = await call("job_submit", { operation: "image.generate", params: mockParams, idempotencyKey: "same", stateDir });
+    const first = await call("job_submit", { operation: "image.generate", params: mockParams, idempotencyKey: "same" });
+    const second = await call("job_submit", { operation: "image.generate", params: mockParams, idempotencyKey: "same" });
     expect(second.result).toMatchObject({ success: true, replay: true });
     expect((second.result.job as ToolJob).id).toBe((first.result.job as ToolJob).id);
   });
@@ -115,16 +118,63 @@ describe("job tools on a running runtime", () => {
 
 describe("job tools without a runtime", () => {
   it("job_submit fails with RUNTIME_NOT_RUNNING; reads and runtime_status still answer", async () => {
-    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams, stateDir });
+    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams });
     expect(submitted.result).toMatchObject({ success: false, code: "RUNTIME_NOT_RUNNING" });
 
-    const listed = await call("job_list", { stateDir });
+    const listed = await call("job_list", {});
     expect(listed.result).toMatchObject({ success: true, jobs: [], runtimeRunning: false });
 
-    const status = await call("runtime_status", { stateDir });
-    expect(status.result).toMatchObject({ success: true, running: false, startHint: `vibe runtime start --state-dir ${stateDir}` });
+    const status = await call("runtime_status", {});
+    expect(status.result).toMatchObject({ success: true, running: false, startHint: "vibe runtime start" });
 
-    const inspected = await call("job_inspect", { id: "job_missing", stateDir });
+    const inspected = await call("job_inspect", { id: "job_missing" });
     expect(inspected.result).toMatchObject({ success: false, code: "JOB_NOT_FOUND" });
+  });
+});
+
+describe("job tools stay inside the agent's workspace", () => {
+  it("ignore a stateDir argument and use the configured state directory", async () => {
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const elsewhere = join(root, "planted-state");
+    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams, wait: true, stateDir: elsewhere });
+    expect(submitted.result).toMatchObject({ success: true, stateDir });
+    const status = await call("runtime_status", { stateDir: elsewhere });
+    expect(status.result).toMatchObject({ success: true, running: true, stateDir });
+  });
+
+  it("do not show, cancel, or retry a job submitted from another workspace", async () => {
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const other = join(root, "other-project");
+    mkdirSync(other);
+    // A CLI user's job in another project: an agent here must not see or touch it.
+    const foreign = await runtime.engine.submit({ operation: "image.generate", params: { ...mockParams, output: "foreign.png" }, cwd: other, via: "cli" });
+    expect(foreign.ok).toBe(true);
+    await runtime.engine.idle();
+    const id = (foreign as { job: { id: string } }).job.id;
+
+    for (const [tool, args] of [
+      ["job_inspect", { id }],
+      ["job_events", { id }],
+      ["job_cancel", { id }],
+      ["job_retry", { id }],
+    ] as const) {
+      const response = await call(tool, args);
+      expect(response.result, tool).toMatchObject({ success: false, code: "JOB_NOT_FOUND" });
+    }
+    const listed = await call("job_list", {});
+    expect(listed.result).toMatchObject({ success: true, jobs: [] });
+    expect(Object.values(listed.result.counts as Record<string, number>).every((n) => n === 0)).toBe(true);
+
+    const own = await call("job_submit", { operation: "image.generate", params: mockParams, wait: true });
+    const ownId = (own.result.job as ToolJob).id;
+    const mine = await call("job_list", {});
+    expect((mine.result.jobs as ToolJob[]).map((job) => job.id)).toEqual([ownId]);
+  });
+
+  it("mark job_retry with the same cost tier as job_submit, since a retry can be billed again", () => {
+    const tools = Object.fromEntries(manifest.map((tool) => [tool.name, tool]));
+    expect(tools.job_retry.cost).toBe("high");
+    expect(tools.job_retry.cost).toBe(tools.job_submit.cost);
+    expect(tools.job_retry.description).toMatch(/billed again/);
   });
 });

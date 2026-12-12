@@ -10,7 +10,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { ProviderError, createImageGenerator, findModel, type ImageGenerator, type ImageInput } from "@vibeframe/ai-providers";
 import { requireConfiguredApiKey } from "../../utils/api-key.js";
-import { writeImageFile } from "../../utils/image-file.js";
+import { writeImageFile, type WriteImageOptions } from "../../utils/image-file.js";
+import { assertInside } from "../../utils/path-confine.js";
 import { mimeTypeForPath } from "./video-jobs.js";
 
 /** Env var holding each image provider's key. */
@@ -53,10 +54,12 @@ export async function readImageInput(path: string): Promise<ImageInput> {
 }
 
 /** Save image bytes to `output` (relative to cwd), converting to the extension's format. */
-export async function saveImage(output: string, bytes: Uint8Array): Promise<string> {
+export async function saveImage(output: string, bytes: Uint8Array, options: WriteImageOptions = {}): Promise<string> {
   const outputPath = resolve(process.cwd(), output);
+  // Checked before the directory is made too, so no directory appears outside the bounds.
+  if (options.confineTo !== undefined) assertInside(outputPath, options.confineTo);
   await mkdir(dirname(outputPath), { recursive: true });
-  await writeImageFile(outputPath, Buffer.from(bytes));
+  await writeImageFile(outputPath, Buffer.from(bytes), options);
   return outputPath;
 }
 

@@ -19,7 +19,7 @@ import { VIDEO_GENERATOR_PROVIDERS, defaultModel, findModel, listModels, modelLi
 import type { VideoGenerateOptions } from "../commands/ai-video.js";
 import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS, expectedVideoCostUsd } from "../commands/_shared/video-jobs.js";
 import { failureFromError, usageError, type StructuredError } from "../commands/output.js";
-import { ApiKeyError, hasConfiguredApiKey } from "../utils/api-key.js";
+import { resolveWorkspaceApiKey } from "../utils/api-key.js";
 import { videoModelFlagsFor, videoRequestProblem } from "../utils/model-lifecycle.js";
 import { resolveProvider } from "../utils/provider-resolver.js";
 import { mimeForExtension } from "./artifacts.js";
@@ -155,9 +155,16 @@ export async function prepareVideoGenerate(
     if (exists) return { failure: exists };
   }
 
+  // The key is the one the request's own workspace resolves to, never the
+  // caller's or the runtime's; it travels in memory only, never in a job record.
   const envVar = VIDEO_PROVIDER_ENV[provider];
-  if (envVar && !(await hasConfiguredApiKey(envVar, undefined, { cwd: ctx.cwd }))) {
-    return { failure: failureFromError(new ApiKeyError(envVar, VIDEO_PROVIDER_LABELS[provider] ?? provider)) };
+  let apiKey: string | undefined;
+  if (envVar) {
+    try {
+      apiKey = await resolveWorkspaceApiKey(envVar, VIDEO_PROVIDER_LABELS[provider] ?? provider, ctx.cwd);
+    } catch (error) {
+      return { failure: failureFromError(error) };
+    }
   }
 
   const prompt = params.prompt as string;
@@ -188,6 +195,7 @@ export async function prepareVideoGenerate(
         negative,
         wait: false,
         take: { via: ctx.via, command: ctx.via === "mcp" ? "job_submit" : "job submit", cwd: ctx.cwd },
+        ...(apiKey ? { apiKey } : {}),
       },
       ...(output ? { output, outputMimeType } : {}),
       expectedCostUsd: () => expectedVideoCostUsd(provider, request),

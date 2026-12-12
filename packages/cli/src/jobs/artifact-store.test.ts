@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -148,5 +148,40 @@ describe("sweepTemp", () => {
 
   it("is a no-op when nothing was ever staged", async () => {
     expect(await sweepTemp(join(stateDir, "fresh"))).toBe(0);
+  });
+});
+
+describe("bounded downloads", () => {
+  /** A source of `count` chunks of `size` bytes that counts how many were taken. */
+  function counted(count: number, size: number): { source: AsyncIterable<Uint8Array>; pulled: () => number } {
+    let pulled = 0;
+    return {
+      source: (async function* () {
+        for (let i = 0; i < count; i++) {
+          pulled += 1;
+          yield new Uint8Array(size).fill(i);
+        }
+      })(),
+      pulled: () => pulled,
+    };
+  }
+
+  it("stops at the first chunk past the declared size, without reading the rest", async () => {
+    const { source, pulled } = counted(1_000, 8);
+    await expect(putArtifact(stateDir, source, { declaredBytes: 12 })).rejects.toMatchObject({ code: ARTIFACT_INTEGRITY_FAILED, reason: "size-mismatch" });
+    expect(pulled()).toBe(2);
+    expect(readdirSync(artifactTempDir(stateDir))).toEqual([]);
+  });
+
+  it("stops at the cap when the provider declared no size", async () => {
+    const { source, pulled } = counted(1_000, 8);
+    await expect(putArtifact(stateDir, source, { maxBytes: 20 })).rejects.toMatchObject({ reason: "too-large" });
+    expect(pulled()).toBe(3);
+    expect(readdirSync(artifactTempDir(stateDir))).toEqual([]);
+  });
+
+  it("stores an entry readable by its owner only", async () => {
+    const ref = await putArtifact(stateDir, new Uint8Array([1, 2, 3]));
+    expect(statSync(ref.path).mode & 0o077).toBe(0);
   });
 });

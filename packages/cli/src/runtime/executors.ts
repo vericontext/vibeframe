@@ -14,11 +14,26 @@ import { runtimeLiveness } from "../jobs/lock.js";
 import { resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
 import { openJobStore, type Job, type JobEvent, type JobStore, type JobVia } from "../jobs/store.js";
+import { staysInside } from "../utils/path-confine.js";
 import { callRuntime, probeNonce, runtimeStartHint } from "./client.js";
 
 /** Every executor takes the state directory: flag, else `VIBEFRAME_RUNTIME_DIR`, else the default. */
 export interface StateDirOption {
   stateDir?: string;
+}
+
+/**
+ * Limit an executor to the jobs submitted from one workspace. MCP tools set
+ * it to the agent's workspace: a job submitted from anywhere else (another
+ * project, or a CLI elsewhere) is reported as not found and cannot be
+ * cancelled or retried from there.
+ */
+export interface WorkspaceScope {
+  workspace?: string;
+}
+
+function inScope(job: Job, scope: WorkspaceScope): boolean {
+  return scope.workspace === undefined || staysInside(job.request.cwd, scope.workspace);
 }
 
 const DEFAULT_WAIT_POLL_MS = 500;
@@ -116,10 +131,10 @@ export interface JobInspectResult extends JobReadContext {
   job: Job;
 }
 
-export async function executeJobInspect(options: StateDirOption & { id: string }): Promise<JobInspectResult | ExecutorFailure> {
+export async function executeJobInspect(options: StateDirOption & WorkspaceScope & { id: string }): Promise<JobInspectResult | ExecutorFailure> {
   const stateDir = resolveStateDir(options.stateDir);
   const job = readStore(stateDir, (store) => store.getJob(options.id));
-  if (!job) return jobNotFound(options.id, stateDir);
+  if (!job || !inScope(job, options)) return jobNotFound(options.id, stateDir);
   return { success: true, job, ...(await readContext(stateDir, [job])) };
 }
 
@@ -129,15 +144,20 @@ export interface JobListResult extends JobReadContext {
   counts: Record<JobState, number>;
 }
 
-export async function executeJobList(options: StateDirOption & { state?: string } = {}): Promise<JobListResult | ExecutorFailure> {
+export async function executeJobList(options: StateDirOption & WorkspaceScope & { state?: string } = {}): Promise<JobListResult | ExecutorFailure> {
   if (options.state !== undefined && !isJobState(options.state)) {
     return executorFailure(usageError(`Unknown job state "${options.state}". States: ${JOB_STATES.join(", ")}.`));
   }
   const stateDir = resolveStateDir(options.stateDir);
-  const { jobs, counts } = readStore(stateDir, (store) => ({
-    jobs: store.listJobs(options.state ? { state: options.state as JobState } : {}),
-    counts: store.countsByState(),
-  }));
+  const { jobs, counts } = readStore(stateDir, (store) => {
+    if (options.workspace === undefined) {
+      return { jobs: store.listJobs(options.state ? { state: options.state as JobState } : {}), counts: store.countsByState() };
+    }
+    const visible = store.listJobs().filter((job) => inScope(job, options));
+    const scoped = Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
+    for (const job of visible) scoped[job.state] += 1;
+    return { jobs: options.state ? visible.filter((job) => job.state === options.state) : visible, counts: scoped };
+  });
   jobs.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   return { success: true, jobs, counts, ...(await readContext(stateDir, jobs)) };
 }
@@ -149,7 +169,7 @@ export interface JobEventsResult extends JobReadContext {
   events: JobEvent[];
 }
 
-export async function executeJobEvents(options: StateDirOption & { id: string; after?: number }): Promise<JobEventsResult | ExecutorFailure> {
+export async function executeJobEvents(options: StateDirOption & WorkspaceScope & { id: string; after?: number }): Promise<JobEventsResult | ExecutorFailure> {
   if (options.after !== undefined && (!Number.isInteger(options.after) || options.after < 0)) {
     return executorFailure(usageError("--after must be a non-negative integer sequence number."));
   }
@@ -158,7 +178,7 @@ export async function executeJobEvents(options: StateDirOption & { id: string; a
     job: store.getJob(options.id),
     events: store.events(options.id, options.after !== undefined ? { after: options.after } : {}),
   }));
-  if (!job) return jobNotFound(options.id, stateDir);
+  if (!job || !inScope(job, options)) return jobNotFound(options.id, stateDir);
   return { success: true, jobId: job.id, state: job.state, events, ...(await readContext(stateDir, [job])) };
 }
 
@@ -170,15 +190,28 @@ export interface JobMutationResult {
   stateDir: string;
 }
 
-export async function executeJobCancel(options: StateDirOption & { id: string }): Promise<JobMutationResult | ExecutorFailure> {
+/** Refuse a mutation on a job outside the caller's workspace, as if it did not exist. */
+function outOfScope(stateDir: string, id: string, scope: WorkspaceScope): ExecutorFailure | undefined {
+  if (scope.workspace === undefined) return undefined;
+  const job = readStore(stateDir, (store) => store.getJob(id));
+  return job && inScope(job, scope) ? undefined : jobNotFound(id, stateDir);
+}
+
+export async function executeJobCancel(options: StateDirOption & WorkspaceScope & { id: string }): Promise<JobMutationResult | ExecutorFailure> {
   const stateDir = resolveStateDir(options.stateDir);
+  const refused = outOfScope(stateDir, options.id, options);
+  if (refused) return refused;
   const called = await callRuntime(stateDir, "cancel", { id: options.id });
   if (!called.ok) return executorFailure(called.failure);
   return { success: true, job: (called.result as { job: Job }).job, stateDir };
 }
 
-export async function executeJobRetry(options: StateDirOption & { id: string; acknowledgeUnknown?: boolean }): Promise<JobMutationResult | ExecutorFailure> {
+export async function executeJobRetry(
+  options: StateDirOption & WorkspaceScope & { id: string; acknowledgeUnknown?: boolean },
+): Promise<JobMutationResult | ExecutorFailure> {
   const stateDir = resolveStateDir(options.stateDir);
+  const refused = outOfScope(stateDir, options.id, options);
+  if (refused) return refused;
   const called = await callRuntime(stateDir, "retry", { id: options.id, acknowledgeUnknown: options.acknowledgeUnknown === true });
   if (!called.ok) return executorFailure(called.failure);
   return { success: true, job: (called.result as { job: Job }).job, stateDir };
