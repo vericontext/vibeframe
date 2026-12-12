@@ -53,7 +53,7 @@ The API options of `vibe runtime start`:
 | `--api-port <port>` | `0` | The port; `0` picks a free one, which the ready line reports as `apiUrl`. |
 | `--api-token-file <file>` | `<state-dir>/api-token` | Where the bearer token is read from, or written to (owner-only) when missing. |
 | `--api-approval-token-file <file>` | `<state-dir>/api-approval-token` | Where the approval token, the only credential that approves a job over HTTP, is read from, or written to (owner-only) when missing. |
-| `--api-allow-root <dir>` | none | A directory an API caller's files may be read from and written to; repeat it for more. |
+| `--api-allow-root <dir>` | none | A directory an API caller's files may be read from and written to; repeat it for more. It may not hold the state directory or a token file, nor lie inside the state directory. |
 | `--api-no-auth` | off | Serve the API without a token; refused unless `--api-host` is a loopback address. |
 | `--show-api-token` | off | Print the API token in the ready line (`apiToken`); the approval token is never printed. |
 

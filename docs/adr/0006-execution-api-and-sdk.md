@@ -182,6 +182,7 @@ A local path, for this purpose, is anything a client names that is outside the r
 - **Allowed roots.**
   `--api-allow-root <dir>` (repeatable) names directories an HTTP caller may also read from and write to.
   Each must exist when the runtime starts, and is kept by its real path.
+  A root that holds the state directory, lies inside it, or holds either token file is refused at start with `USAGE_ERROR`, before anything binds: through it a caller could import the approval token, the API token or the journal as an artifact and download it.
   A request may name a `cwd` only inside an allowed root.
 - **The artifact store**, for inputs only: a job may read an uploaded or imported artifact by the `path` the upload returned, but never write into the store.
 

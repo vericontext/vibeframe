@@ -1062,7 +1062,7 @@ Run the route tests with `pnpm -F @vibeframe/cli exec vitest run src/api`.
 
 ### Fixes after the M5 gate
 
-The commit security review found three gaps while M5 was built, and the user decided after the gate that approving over HTTP takes a credential of its own.
+The commit security review found three gaps while M5 was built, and the user decided after the gate that approving over HTTP takes a credential of its own; a fourth review then found that an allowed root around the state directory exposed that credential.
 Each row has a test that fails on the gated code and passes now.
 
 | Claim | Tag | Evidence |
@@ -1075,6 +1075,7 @@ Each row has a test that fails on the gated code and passes now.
 | The approve route takes only the approval token: the API token is 403 `APPROVAL_NOT_ALLOWED` with the job left waiting and nothing sent, and the approval token is 401 on every other route. | MOCK-VERIFIED | `api/contract.test.ts`: "approves a job only with the approval token, recorded as approved via http; a job that does not wait is a 409" |
 | With authentication off, nothing approves over HTTP. | MOCK-VERIFIED | `api/contract.test.ts`: "refuses every approval over HTTP when authentication is off, leaving the job waiting with nothing sent" |
 | The approval token is a second owner-only file, reused across restarts, taken from `VIBEFRAME_API_APPROVAL_TOKEN` first, never equal to the API token, and absent with authentication off. | LOCAL-INTEGRATION-VERIFIED | `api/auth.test.ts`: "generates a second owner-only token file, never equal to the API token, and reuses it after a restart", "takes the approval token from VIBEFRAME_API_APPROVAL_TOKEN over the file", "refuses an approval token equal to the API token, releasing the lock", "has no approval token with authentication off" |
+| An allowed root that holds the state directory or a token file, or lies inside the state directory, is refused at start with the lock released, so no caller can import a token file through it. | LOCAL-INTEGRATION-VERIFIED | `api/auth.test.ts`: "refuses an allowed root that holds the state directory or a token file, or lies inside the state directory, releasing the lock" |
 | The SDK sends the approval token from `jobs.approve` only, and a client without it is refused. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "sends the approval token with jobs.approve only, and the API token with everything else", "is refused with APPROVAL_NOT_ALLOWED when jobs.approve sends the API token" |
 
 ### Keyless command sequence

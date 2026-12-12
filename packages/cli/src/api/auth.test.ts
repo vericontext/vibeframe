@@ -257,6 +257,34 @@ describe("the approval token", () => {
     expect(existsSync(lockPath(stateDir))).toBe(false);
   });
 
+  it("refuses an allowed root that holds the state directory or a token file, or lies inside the state directory, releasing the lock", async () => {
+    // Otherwise an API caller could import the approval token file as an artifact and download it.
+    const root = tempRoot();
+    const stateDir = join(root, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    const elsewhere = join(root, "tokens");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    const media = join(root, "media");
+    mkdirSync(media);
+    mkdirSync(join(stateDir, "inside"));
+    for (const api of [
+      { allowedRoots: [root] },
+      { allowedRoots: [stateDir] },
+      { allowedRoots: [media, join(stateDir, "inside")] },
+      { allowedRoots: [elsewhere], approvalTokenFile: join(elsewhere, "approval") },
+      { allowedRoots: [elsewhere], tokenFile: join(elsewhere, "api") },
+    ]) {
+      const started = startRuntime({ stateDir, pollIntervalMs: 60_000, api });
+      await expect(started, JSON.stringify(api)).rejects.toBeInstanceOf(ApiConfigError);
+      await started.catch((error: ApiConfigError) => expect(error.failure.code).toBe("USAGE_ERROR"));
+      expect(existsSync(lockPath(stateDir))).toBe(false);
+    }
+
+    // A root beside the state directory, with no token file in it, is served.
+    const runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000, api: { allowedRoots: [media] } });
+    await runtime.stop();
+  });
+
   it("has no approval token with authentication off", async () => {
     api = await startApiRuntime({ api: { auth: false } });
     expect(api.runtime.api).toMatchObject({ token: null, approvalToken: null, approvalTokenFile: null });

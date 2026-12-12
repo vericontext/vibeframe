@@ -19,6 +19,11 @@
  * must differ. With authentication off there is no approval token, and
  * nothing approves over HTTP.
  *
+ * An allowed root must not overlap the state directory (hold it, or lie
+ * inside it) nor hold either token file: a caller could otherwise import
+ * the approval token, the API token or the journal as an artifact and
+ * download it. Such a root is refused at start, before anything binds.
+ *
  * `checkApiOptions` is the part that needs no disk writes and runs before
  * the lock; `resolveApiConfig` reads or creates the token file after it.
  */
@@ -31,7 +36,7 @@ import { resolve } from "node:path";
 import { httpApiError, usageError, type StructuredError } from "../commands/output.js";
 import { MAX_ARTIFACT_BYTES } from "../jobs/artifact-store.js";
 import { apiApprovalTokenPath, apiTokenPath } from "../jobs/paths.js";
-import { realPathOf } from "../utils/path-confine.js";
+import { isInside, realPathOf } from "../utils/path-confine.js";
 import type { HostResolver, RemoteRequest } from "./ssrf.js";
 
 export const DEFAULT_API_HOST = "127.0.0.1";
@@ -260,5 +265,26 @@ export function resolveApiConfig(stateDir: string, checked: CheckedApiOptions): 
       ),
     );
   }
+  refuseRootsOverRuntimeFiles(checked.allowedRoots, stateDir, [api.file, approval.file]);
   return { ...base, token: api.token, tokenFile: api.file, approvalToken: approval.token, approvalTokenFile: approval.file };
+}
+
+/**
+ * Refuse an allowed root that holds the state directory, lies inside it,
+ * or holds a token file, so no API caller can read the runtime's own files
+ * through it. The roots are already real paths.
+ */
+function refuseRootsOverRuntimeFiles(roots: string[], stateDir: string, tokenFiles: Array<string | null>): void {
+  const state = realPathOf(resolve(stateDir));
+  const files = tokenFiles.filter((file): file is string => file !== null).map((file) => realPathOf(resolve(file)));
+  for (const root of roots) {
+    const exposed = isInside(state, root) || isInside(root, state) ? state : files.find((file) => isInside(file, root));
+    if (exposed === undefined) continue;
+    refuse(
+      usageError(
+        `--api-allow-root ${root} would let an API caller read ${exposed === state ? `the runtime's state directory ${state}` : `the token file ${exposed}`}, and with it the tokens that submit and approve work.`,
+        "Allow a narrower directory that holds only media, beside the state directory rather than around or inside it, or keep the token files elsewhere.",
+      ),
+    );
+  }
 }
