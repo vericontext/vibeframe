@@ -20,14 +20,17 @@
   ],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect"] },
+    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"] },
     "capabilityVersion": { "type": "string", "minLength": 1 },
     "description": { "type": "string", "minLength": 1 },
     "inputMediaTypes": { "type": "array", "items": { "type": "string" } },
     "outputMediaTypes": { "type": "array", "items": { "type": "string" } },
     "parameters": { "$ref": "#/$defs/parameters" },
     "providers": { "type": "array", "items": { "$ref": "#/$defs/provider" } },
-    "executionMode": { "const": "sync" },
+    "executionMode": {
+      "description": "sync runs to its receipt in one call (operation execute); async starts provider work that finishes later and runs only as a durable job (job submit).",
+      "enum": ["sync", "async"]
+    },
     "cost": {
       "type": "object",
       "additionalProperties": false,

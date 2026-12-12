@@ -1,8 +1,8 @@
 /**
  * Capability descriptors: what each operation takes, produces, costs, and
- * where it runs. image.generate's providers and models are read from the
- * image provider registry and the model catalog on every call, so a catalog
- * edit changes the listing without a code change here.
+ * where it runs. image.generate's and video.generate's providers and models
+ * are read from the provider registries and the model catalog on every
+ * call, so a catalog edit changes the listing without a code change here.
  */
 
 import { IMAGE_GENERATOR_PROVIDERS, defaultModel, listModels } from "@vibeframe/ai-providers";
@@ -16,6 +16,7 @@ import {
   type ParametersSchema,
   type ProviderDescriptor,
 } from "./contract.js";
+import { VIDEO_OUTPUT_TYPES, videoParameters, videoProviders } from "./video-generate.js";
 
 /** The provider id of the built-in deterministic image generator. */
 export const MOCK_PROVIDER = "mock";
@@ -181,11 +182,35 @@ function mediaInspect(): CapabilityDescriptor {
   };
 }
 
+function videoGenerate(): CapabilityDescriptor {
+  const providers = videoProviders();
+  return {
+    schemaVersion: CONTRACT_VERSION,
+    operation: "video.generate",
+    capabilityVersion: "1",
+    description:
+      "Generate one video clip from a text prompt with a catalog video provider. Paid and asynchronous: it runs only as a durable job (vibe job submit), which records a take at submit, polls the provider, and keeps the verified clip in the job's artifact store.",
+    inputMediaTypes: [],
+    outputMediaTypes: VIDEO_OUTPUT_TYPES,
+    parameters: params(["prompt"], videoParameters(providers)),
+    providers,
+    executionMode: "async",
+    cost: {
+      kind: "paid",
+      basis:
+        "Catalog list price of the provider's model for the requested length, recorded on the take at submit; replaced by the charge the provider reports, where it reports one.",
+      unit: "video",
+    },
+    location: "remote",
+  };
+}
+
 const BUILDERS: Record<OperationId, () => CapabilityDescriptor> = {
   "image.generate": imageGenerate,
   "media.resize": mediaResize,
   "media.thumbnail": mediaThumbnail,
   "media.inspect": mediaInspect,
+  "video.generate": videoGenerate,
 };
 
 /** Every operation's descriptor, built now from the registry and catalog. */

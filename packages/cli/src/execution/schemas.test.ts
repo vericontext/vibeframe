@@ -63,13 +63,17 @@ describe("the committed schemas", () => {
     expect((schemas.capability.properties as Record<string, { enum?: string[] }>).operation.enum).toEqual([...OPERATION_IDS]);
   });
 
-  it("validate every capability descriptor", () => {
-    for (const descriptor of listCapabilities()) expectValid(validateCapability, descriptor);
+  it("validate every capability descriptor, sync and async", () => {
+    const descriptors = listCapabilities();
+    for (const descriptor of descriptors) expectValid(validateCapability, descriptor);
+    expect(new Set(descriptors.map((d) => d.executionMode))).toEqual(new Set(["sync", "async"]));
+    expect(validateCapability({ ...descriptors[0], executionMode: "batch" })).toBe(false);
   });
 
   it("validate requests", () => {
     expectValid(validateRequest, { operation: "media.inspect", params: { input: "a.png" } });
     expectValid(validateRequest, { schemaVersion: CONTRACT_VERSION, operation: "media.inspect", params: {} });
+    expectValid(validateRequest, { operation: "video.generate", params: { prompt: "a paper boat" } });
     expect(validateRequest({ operation: "media.inspect" })).toBe(false);
     expect(validateRequest({ operation: "media.inspect", params: {}, apiKey: "x" })).toBe(false);
   });
@@ -83,6 +87,10 @@ describe("the committed schemas", () => {
     expect(validateReceipt({ ...mock, cost: { usd: 0, basis: "none" } })).toBe(false);
     expect(validateReceipt({ ...mock, outputs: [{ ...mock.outputs[0], hash: { algorithm: "md5", value: "x" } }] })).toBe(false);
     expect(validateReceipt({ ...mock, apiKey: "sk-secret" })).toBe(false);
+    // A receipt built by a durable job names it.
+    expectValid(validateReceipt, { ...mock, jobId: "job_test" });
+    expect(validateReceipt({ ...mock, jobId: "" })).toBe(false);
+    expectValid(validateReceipt, { ...mock, operation: "video.generate" });
     const withoutId: Record<string, unknown> = { ...mock };
     delete withoutId.executionId;
     expect(validateReceipt(withoutId)).toBe(false);

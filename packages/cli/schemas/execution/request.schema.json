@@ -8,7 +8,11 @@
   "required": ["operation", "params"],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "operation": { "type": "string", "minLength": 1 },
+    "operation": {
+      "description": "An operation id from the capability list, e.g. image.generate. An operation whose executionMode is async (video.generate) is submitted as a durable job; operation execute refuses it.",
+      "type": "string",
+      "minLength": 1
+    },
     "params": { "type": "object" }
   }
 }

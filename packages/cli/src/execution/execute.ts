@@ -20,6 +20,10 @@
  * A paid image.generate goes through executeImageGenerate, which records
  * the take; the receipt links that take and copies its cost, so the cost is
  * recorded once. The mock provider and local operations record no take.
+ *
+ * The checks are prepareOperation; executeOperation runs what it returns.
+ * An async operation (video.generate) passes the same checks but runs only
+ * as a durable job, which builds its receipt with buildReceipt.
  */
 
 import { randomBytes } from "node:crypto";
@@ -54,11 +58,12 @@ import {
 } from "./contract.js";
 import { probeMedia, resizeMedia, thumbnailMedia } from "./local-media.js";
 import { renderMockPng } from "./mock-image.js";
+import { prepareVideoGenerate, type VideoGeneratePlan } from "./video-generate.js";
 
 type Params = Record<string, unknown>;
 
-/** What a handler ran: everything the receipt needs except the output records. */
-interface Outcome {
+/** What a run did: everything the receipt needs except the output records. */
+export interface Outcome {
   provider: string | null;
   model: string | null;
   inputs: Artifact[];
@@ -70,8 +75,19 @@ interface Outcome {
   error?: Receipt["error"];
 }
 
-/** A checked request ready to run, or the reason it was refused. */
-type Prepared = { failure: StructuredError } | { run: () => Promise<Outcome> };
+/** A checked request ready to run, a plan for an async operation's job, or the reason it was refused. */
+type Prepared = { failure: StructuredError } | { run: () => Promise<Outcome> } | { plan: VideoGeneratePlan };
+
+/**
+ * A request checked against its capability descriptor, or the reason it
+ * was refused (nothing ran, nothing was written). A sync operation comes
+ * back ready to run; an async one comes back as the plan its durable job
+ * submits.
+ */
+export type PreparedOperation =
+  | { ok: false; failure: StructuredError }
+  | { ok: true; mode: "sync"; descriptor: CapabilityDescriptor; params: Params; run: () => Promise<Outcome> }
+  | { ok: true; mode: "async"; descriptor: CapabilityDescriptor; params: Params; plan: VideoGeneratePlan };
 
 /** Nothing was billed: local work and the mock provider. The zero is exact, so it is verified. */
 const NO_COST: ReceiptCost = { usd: 0, currency: "USD", basis: "none", verified: true };
@@ -178,7 +194,7 @@ export function resolveFileParam(name: string, value: string, ctx: ExecutionCont
 }
 
 /** Refuse an output that already exists: an operation never replaces a file. */
-function existingOutput(operation: string, raw: string, path: string): StructuredError | undefined {
+export function existingOutput(operation: string, raw: string, path: string): StructuredError | undefined {
   if (!occupied(path)) return undefined;
   return usageError(`${operation} will not overwrite ${raw}: the file already exists.`, "Choose a new output path, or remove the old file first.");
 }
@@ -414,11 +430,26 @@ const HANDLERS: Record<OperationId, (descriptor: CapabilityDescriptor, params: P
   "media.resize": prepareResize,
   "media.thumbnail": prepareThumbnail,
   "media.inspect": prepareInspect,
+  // Called through a closure: video-generate.ts imports this module's path
+  // checks, so its export may not be bound yet while this module loads.
+  "video.generate": (descriptor, params, ctx) => prepareVideoGenerate(descriptor, params, ctx),
 };
 
 // ── receipt ────────────────────────────────────────────────────────────────
 
-async function finish(descriptor: CapabilityDescriptor, params: Params, outcome: Outcome, startedAt: Date, executionId: string): Promise<Receipt> {
+/**
+ * The receipt of a run: its outputs are hashed and technically validated
+ * here, and any failed check fails the receipt. A durable job passes its
+ * id, which the receipt records.
+ */
+export async function buildReceipt(
+  descriptor: CapabilityDescriptor,
+  params: Params,
+  outcome: Outcome,
+  startedAt: Date,
+  executionId: string,
+  options: { jobId?: string } = {},
+): Promise<Receipt> {
   const outputs: Artifact[] = [];
   const checks: ValidationCheck[] = [];
   if (!outcome.error) {
@@ -456,6 +487,7 @@ async function finish(descriptor: CapabilityDescriptor, params: Params, outcome:
     },
     ...(outcome.result ? { result: outcome.result } : {}),
     ...(outcome.takeId ? { takeId: outcome.takeId } : {}),
+    ...(options.jobId ? { jobId: options.jobId } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -480,11 +512,13 @@ export function receiptFailure(receipt: Receipt): StructuredError {
 }
 
 /**
- * Run one request through the contract. `{ ok: false }` means it was
- * refused and nothing ran; `{ ok: true }` carries the receipt of a run,
- * whose status says whether it succeeded.
+ * Check one request against the contract without running it: the contract
+ * version, the operation, the params against the descriptor's schema, and
+ * the operation's own checks (provider, model, paths, inputs, FFmpeg, key).
+ * `{ ok: false }` is the refusal `executeOperation` would return for the
+ * same request; nothing ran and nothing was written.
  */
-export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
+export async function prepareOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<PreparedOperation> {
   if (request.schemaVersion !== undefined && request.schemaVersion !== CONTRACT_VERSION) {
     return { ok: false, failure: usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`) };
   }
@@ -499,6 +533,31 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
 
   const prepared = await HANDLERS[descriptor.operation](descriptor, params, ctx);
   if ("failure" in prepared) return { ok: false, failure: prepared.failure };
+  if ("plan" in prepared) return { ok: true, mode: "async", descriptor, params, plan: prepared.plan };
+  return { ok: true, mode: "sync", descriptor, params, run: prepared.run };
+}
+
+/** The refusal for running an async operation outside a durable job. */
+export function asyncOnly(operation: string): StructuredError {
+  return usageError(
+    `${operation} is asynchronous: the provider finishes it minutes later, so it runs only as a durable job, not through operation execute.`,
+    `Submit it as a job: vibe job submit ${operation} --params '<json>'.`,
+  );
+}
+
+/**
+ * Run one request through the contract. `{ ok: false }` means it was
+ * refused and nothing ran; `{ ok: true }` carries the receipt of a run,
+ * whose status says whether it succeeded. An async operation is refused
+ * before its params are checked: it runs only as a durable job, so the
+ * first thing its caller needs to hear is where to send it.
+ */
+export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
+  if (getCapability(request.operation)?.executionMode === "async") return { ok: false, failure: asyncOnly(request.operation) };
+  const prepared = await prepareOperation(request, ctx);
+  if (!prepared.ok) return { ok: false, failure: prepared.failure };
+  if (prepared.mode === "async") return { ok: false, failure: asyncOnly(prepared.descriptor.operation) };
+  const { descriptor, params } = prepared;
 
   const startedAt = new Date();
   const executionId = newExecutionId(startedAt);
@@ -509,5 +568,5 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
     // A missing key (ApiKeyError) and other refusals before the provider was reached.
     return { ok: false, failure: failureFromError(error, `${descriptor.operation} failed`) };
   }
-  return { ok: true, receipt: await finish(descriptor, params, outcome, startedAt, executionId) };
+  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId) };
 }
