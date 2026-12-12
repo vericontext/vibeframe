@@ -8,11 +8,19 @@
  * read-only, so they answer whether or not a runtime is running, and say
  * so when a job is not finished and nothing will advance it.
  *
+ * With `runtime` set, the job executors (`submit`, `inspect`, `list`,
+ * `events`, `cancel`, `retry`) talk to a runtime by its HTTP API URL
+ * instead, read no state directory or lock file, and answer in the same
+ * shapes, with the runtime's own state directory (from `GET /v1/health`),
+ * `runtimeRunning: true` where a read reports it, and the `runtimeUrl`
+ * they used.
+ *
  * The policy file is read here and written only by `executePolicySet`,
  * which the CLI calls and no MCP tool does: an agent can read the policy
  * and the budget but never set or loosen them.
  */
 
+import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { runtimeLiveness } from "../jobs/lock.js";
@@ -39,11 +47,22 @@ export interface WorkspaceScope {
   workspace?: string;
 }
 
+/**
+ * Talk to a runtime by its HTTP API URL instead of through a state
+ * directory. Relative paths in a job's params then resolve in the
+ * runtime's job workspace, not in the caller's directory.
+ */
+export interface RuntimeTargetOption {
+  runtime?: RuntimeTarget;
+}
+
 function inScope(job: Job, scope: WorkspaceScope): boolean {
   return scope.workspace === undefined || staysInside(job.request.cwd, scope.workspace);
 }
 
 const DEFAULT_WAIT_POLL_MS = 500;
+/** The page size used to walk a remote runtime's job list (the API's maximum). */
+const REMOTE_PAGE_LIMIT = 200;
 
 /** Read the job store without writing it, and close it again. */
 export function readStore<T>(stateDir: string, read: (store: JobStore) => T): T {
@@ -66,12 +85,105 @@ function jobNotFound(id: string, stateDir: string): ExecutorFailure {
   return executorFailure(jobError("JOB_NOT_FOUND", `No job ${id} in ${stateDir}.`, "List jobs with: vibe job list"));
 }
 
+// ── a runtime by URL ─────────────────────────────────────────────────────
+
+/** What a runtime reached by URL says about itself. */
+interface RemoteRuntime {
+  stateDir: string;
+  counts: Record<JobState, number>;
+  runtimeUrl: string;
+}
+
+type Remote<T> = { ok: true; value: T } | { ok: false; failure: ExecutorFailure };
+
+/** The runtime's state directory and job counts, from `GET /v1/health`. */
+async function remoteRuntime(target: RuntimeTarget): Promise<Remote<RemoteRuntime>> {
+  const called = await callApi(target, "GET", "/v1/health");
+  if (!called.ok) return { ok: false, failure: executorFailure(called.failure) };
+  const { stateDir, counts } = called.result as { stateDir?: unknown; counts?: unknown };
+  if (typeof stateDir !== "string" || !counts || typeof counts !== "object") {
+    return {
+      ok: false,
+      failure: executorFailure(jobError("RUNTIME_PROTOCOL_ERROR", `The runtime at ${target.url} answered GET /v1/health without its state directory and job counts.`)),
+    };
+  }
+  return { ok: true, value: { stateDir, counts: counts as Record<JobState, number>, runtimeUrl: target.url } };
+}
+
+const jobPath = (id: string, action = ""): string => `/v1/jobs/${encodeURIComponent(id)}${action}`;
+
+async function remoteJob(target: RuntimeTarget, id: string): Promise<Remote<Job>> {
+  const called = await callApi(target, "GET", jobPath(id));
+  if (!called.ok) return { ok: false, failure: executorFailure(called.failure) };
+  return { ok: true, value: (called.result as { job: Job }).job };
+}
+
+/** Every job the runtime lists (in one state, when given), walking every page. */
+async function remoteJobs(target: RuntimeTarget, state?: string): Promise<Remote<Job[]>> {
+  const jobs: Job[] = [];
+  let cursor: string | undefined;
+  do {
+    const called = await callApi(target, "GET", "/v1/jobs", { query: { limit: REMOTE_PAGE_LIMIT, state, cursor } });
+    if (!called.ok) return { ok: false, failure: executorFailure(called.failure) };
+    const page = called.result as { jobs: Job[]; nextCursor: string | null };
+    jobs.push(...page.jobs);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return { ok: true, value: jobs };
+}
+
+/** POST a job action on the runtime, refusing a job outside the caller's workspace first. */
+async function remoteMutation(
+  target: RuntimeTarget,
+  id: string,
+  action: "/cancel" | "/retry",
+  body: Record<string, unknown>,
+  scope: WorkspaceScope,
+): Promise<JobMutationResult | ExecutorFailure> {
+  const runtime = await remoteRuntime(target);
+  if (!runtime.ok) return runtime.failure;
+  const { stateDir, runtimeUrl } = runtime.value;
+  if (scope.workspace !== undefined) {
+    const found = await remoteJob(target, id);
+    if (!found.ok) return found.failure;
+    if (!inScope(found.value, scope)) return jobNotFound(id, stateDir);
+  }
+  const called = await callApi(target, "POST", jobPath(id, action), { body });
+  if (!called.ok) return executorFailure(called.failure);
+  return { success: true, job: (called.result as { job: Job }).job, stateDir, runtimeUrl };
+}
+
+async function submitRemote(target: RuntimeTarget, options: JobSubmitOptions): Promise<JobSubmitResult | ExecutorFailure> {
+  const runtime = await remoteRuntime(target);
+  if (!runtime.ok) return runtime.failure;
+  const { stateDir, runtimeUrl } = runtime.value;
+  const called = await callApi(target, "POST", "/v1/jobs", {
+    body: { operation: options.operation, params: options.params ?? {} },
+    ...(options.idempotencyKey !== undefined ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
+  });
+  if (!called.ok) return executorFailure(called.failure);
+  const { job, replay } = called.result as { job: Job; replay: boolean };
+  if (!options.wait) return { success: true, job, replay, stateDir, runtimeUrl };
+
+  const pollMs = options.waitPollMs ?? DEFAULT_WAIT_POLL_MS;
+  const deadline = options.waitTimeoutMs !== undefined ? Date.now() + options.waitTimeoutMs : Infinity;
+  let latest = job;
+  for (;;) {
+    const read = await remoteJob(target, job.id);
+    if (!read.ok) return read.failure;
+    latest = read.value;
+    if (isTerminalState(latest.state) || latest.state === "unknown_external_state") return { success: true, job: latest, replay, stateDir, runtimeUrl };
+    if (Date.now() >= deadline) return { success: true, job: latest, replay, stateDir, waitTimedOut: true, runtimeUrl };
+    await new Promise((done) => setTimeout(done, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
+  }
+}
+
 // ── submit ───────────────────────────────────────────────────────────────
 
-export interface JobSubmitOptions extends StateDirOption {
+export interface JobSubmitOptions extends StateDirOption, RuntimeTargetOption {
   operation: string;
   params?: Record<string, unknown>;
-  /** Relative paths in params resolve against this directory. */
+  /** Relative paths in params resolve against this directory (over `runtime`, the runtime's job workspace instead). */
   cwd: string;
   via: JobVia;
   idempotencyKey?: string;
@@ -91,9 +203,12 @@ export interface JobSubmitResult {
   stateDir: string;
   /** Set when `wait` ran out of time before the job finished. */
   waitTimedOut?: boolean;
+  /** The API URL of the runtime, when it was reached by URL. */
+  runtimeUrl?: string;
 }
 
 export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSubmitResult | ExecutorFailure> {
+  if (options.runtime) return submitRemote(options.runtime, options);
   const stateDir = resolveStateDir(options.stateDir);
   const called = await callRuntime(stateDir, "submit", {
     operation: options.operation,
@@ -124,6 +239,13 @@ export interface JobReadContext {
   runtimeRunning: boolean;
   /** Set when a job here is not finished and no runtime is running. */
   note?: string;
+  /** The API URL of the runtime, when it was reached by URL. */
+  runtimeUrl?: string;
+}
+
+/** The read context of a runtime reached by URL: it answered, so it is running. */
+function remoteContext(runtime: RemoteRuntime): JobReadContext {
+  return { stateDir: runtime.stateDir, runtimeRunning: true, runtimeUrl: runtime.runtimeUrl };
 }
 
 /** Whether a runtime holds `stateDir`, and the note for `jobs` when none does. */
@@ -138,7 +260,15 @@ export interface JobInspectResult extends JobReadContext {
   job: Job;
 }
 
-export async function executeJobInspect(options: StateDirOption & WorkspaceScope & { id: string }): Promise<JobInspectResult | ExecutorFailure> {
+export async function executeJobInspect(options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { id: string }): Promise<JobInspectResult | ExecutorFailure> {
+  if (options.runtime) {
+    const runtime = await remoteRuntime(options.runtime);
+    if (!runtime.ok) return runtime.failure;
+    const found = await remoteJob(options.runtime, options.id);
+    if (!found.ok) return found.failure;
+    if (!inScope(found.value, options)) return jobNotFound(options.id, runtime.value.stateDir);
+    return { success: true, job: found.value, ...remoteContext(runtime.value) };
+  }
   const stateDir = resolveStateDir(options.stateDir);
   const job = readStore(stateDir, (store) => store.getJob(options.id));
   if (!job || !inScope(job, options)) return jobNotFound(options.id, stateDir);
@@ -151,10 +281,11 @@ export interface JobListResult extends JobReadContext {
   counts: Record<JobState, number>;
 }
 
-export async function executeJobList(options: StateDirOption & WorkspaceScope & { state?: string } = {}): Promise<JobListResult | ExecutorFailure> {
+export async function executeJobList(options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { state?: string } = {}): Promise<JobListResult | ExecutorFailure> {
   if (options.state !== undefined && !isJobState(options.state)) {
     return executorFailure(usageError(`Unknown job state "${options.state}". States: ${JOB_STATES.join(", ")}.`));
   }
+  if (options.runtime) return listRemote(options.runtime, options);
   const stateDir = resolveStateDir(options.stateDir);
   const { jobs, counts } = readStore(stateDir, (store) => {
     if (options.workspace === undefined) {
@@ -169,6 +300,29 @@ export async function executeJobList(options: StateDirOption & WorkspaceScope & 
   return { success: true, jobs, counts, ...(await readContext(stateDir, jobs)) };
 }
 
+/** The list from a runtime reached by URL: every page, with the runtime's counts (or the caller's workspace's). */
+async function listRemote(target: RuntimeTarget, options: WorkspaceScope & { state?: string }): Promise<JobListResult | ExecutorFailure> {
+  const runtime = await remoteRuntime(target);
+  if (!runtime.ok) return runtime.failure;
+  const zero = () => Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
+  let jobs: Job[];
+  const counts = zero();
+  if (options.workspace === undefined) {
+    const listed = await remoteJobs(target, options.state);
+    if (!listed.ok) return listed.failure;
+    jobs = listed.value;
+    for (const state of JOB_STATES) counts[state] = runtime.value.counts[state] ?? 0;
+  } else {
+    const listed = await remoteJobs(target);
+    if (!listed.ok) return listed.failure;
+    const visible = listed.value.filter((job) => inScope(job, options));
+    for (const job of visible) counts[job.state] += 1;
+    jobs = options.state ? visible.filter((job) => job.state === options.state) : visible;
+  }
+  jobs.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  return { success: true, jobs, counts, ...remoteContext(runtime.value) };
+}
+
 export interface JobEventsResult extends JobReadContext {
   success: true;
   jobId: string;
@@ -176,9 +330,28 @@ export interface JobEventsResult extends JobReadContext {
   events: JobEvent[];
 }
 
-export async function executeJobEvents(options: StateDirOption & WorkspaceScope & { id: string; after?: number }): Promise<JobEventsResult | ExecutorFailure> {
+export async function executeJobEvents(
+  options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { id: string; after?: number },
+): Promise<JobEventsResult | ExecutorFailure> {
   if (options.after !== undefined && (!Number.isInteger(options.after) || options.after < 0)) {
     return executorFailure(usageError("--after must be a non-negative integer sequence number."));
+  }
+  if (options.runtime) {
+    const target = options.runtime;
+    const runtime = await remoteRuntime(target);
+    if (!runtime.ok) return runtime.failure;
+    if (options.workspace !== undefined) {
+      const found = await remoteJob(target, options.id);
+      if (!found.ok) return found.failure;
+      if (!inScope(found.value, options)) return jobNotFound(options.id, runtime.value.stateDir);
+    }
+    const called = await callApi(target, "GET", jobPath(options.id, "/events"), {
+      query: { lastEventId: options.after },
+      headers: { Accept: "application/json" },
+    });
+    if (!called.ok) return executorFailure(called.failure);
+    const { jobId, state, events } = called.result as { jobId: string; state: JobState; events: JobEvent[] };
+    return { success: true, jobId, state, events, ...remoteContext(runtime.value) };
   }
   const stateDir = resolveStateDir(options.stateDir);
   const { job, events } = readStore(stateDir, (store) => ({
@@ -195,6 +368,8 @@ export interface JobMutationResult {
   success: true;
   job: Job;
   stateDir: string;
+  /** The API URL of the runtime, when it was reached by URL. */
+  runtimeUrl?: string;
 }
 
 /** Refuse a mutation on a job outside the caller's workspace, as if it did not exist. */
@@ -204,7 +379,8 @@ function outOfScope(stateDir: string, id: string, scope: WorkspaceScope): Execut
   return job && inScope(job, scope) ? undefined : jobNotFound(id, stateDir);
 }
 
-export async function executeJobCancel(options: StateDirOption & WorkspaceScope & { id: string }): Promise<JobMutationResult | ExecutorFailure> {
+export async function executeJobCancel(options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { id: string }): Promise<JobMutationResult | ExecutorFailure> {
+  if (options.runtime) return remoteMutation(options.runtime, options.id, "/cancel", {}, options);
   const stateDir = resolveStateDir(options.stateDir);
   const refused = outOfScope(stateDir, options.id, options);
   if (refused) return refused;
@@ -214,8 +390,9 @@ export async function executeJobCancel(options: StateDirOption & WorkspaceScope 
 }
 
 export async function executeJobRetry(
-  options: StateDirOption & WorkspaceScope & { id: string; acknowledgeUnknown?: boolean },
+  options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { id: string; acknowledgeUnknown?: boolean },
 ): Promise<JobMutationResult | ExecutorFailure> {
+  if (options.runtime) return remoteMutation(options.runtime, options.id, "/retry", { acknowledgeUnknown: options.acknowledgeUnknown === true }, options);
   const stateDir = resolveStateDir(options.stateDir);
   const refused = outOfScope(stateDir, options.id, options);
   if (refused) return refused;
