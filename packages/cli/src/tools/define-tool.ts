@@ -87,7 +87,7 @@ export interface ToolDefinition<S extends ZodTypeAny = ZodTypeAny> {
   name: string;
   /** Group this tool belongs to ("scene" | "audio" | "edit" | …). Drives skill regen + sync-counts. */
   category: string;
-  /** Cost tier from `.claude/rules/architecture.md` cost table. */
+  /** Cost tier, as described under "Cost Awareness" in `AGENTS.md`. */
   cost: CostTier;
   /** Product-facing command classification. */
   productSurface?: ProductSurface;

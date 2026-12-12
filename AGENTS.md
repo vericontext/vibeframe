@@ -7,36 +7,10 @@ Kling, Gemini Omni) behind dry runs and a hard `--max-cost` ceiling, delegates s
 composition to upstream Hyperframes, and builds the generation, cost, and
 review layer around it.
 
-## Repository Shape
-
-Monorepo: Turborepo + pnpm workspaces. ESM. TypeScript strict mode.
-
-Packages:
-
-- `packages/cli` - CLI and command implementations.
-- `packages/ai-providers` - Provider registry and provider implementations.
-- `packages/mcp-server` - MCP wrapper around the CLI, bundled with esbuild.
-- `apps/web` - Next.js public site.
-
-Architecture:
-
-```text
-CLI (Commander.js) -> Executors (scene projects, one-shot media) -> AI Providers + FFmpeg + Hyperframes
-```
-
-## Commands
-
-```bash
-pnpm install && pnpm build    # Setup
-pnpm test                     # Run all tests
-pnpm lint                     # Lint (0 errors policy)
-pnpm -F @vibeframe/cli test   # Single package
-```
+## CLI Shape
 
 Use `vibe schema --list` and `vibe schema <command>` as the source of truth for
 CLI command availability and parameters.
-
-## CLI Shape
 
 Canonical user-facing workflows:
 
