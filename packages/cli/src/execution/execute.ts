@@ -353,6 +353,17 @@ async function finish(descriptor: CapabilityDescriptor, params: Params, outcome:
 }
 
 /**
+ * The structured error for a run whose receipt failed: a provider failure
+ * keeps its error kind, anything else is a general error. The receipt rides
+ * along in `data.receipt`, so a caller still sees what ran and what it cost.
+ */
+export function receiptFailure(receipt: Receipt): StructuredError {
+  const message = receipt.error?.message ?? `${receipt.operation} failed`;
+  const base = receipt.error?.kind ? providerFailure(message, receipt.error.kind) : generalError(message);
+  return { ...base, data: { receipt } };
+}
+
+/**
  * Run one request through the contract. `{ ok: false }` means it was
  * refused and nothing ran; `{ ok: true }` carries the receipt of a run,
  * whose status says whether it succeeded.

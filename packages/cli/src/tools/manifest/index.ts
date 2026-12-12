@@ -18,6 +18,7 @@ import { projectTools } from "./project.js";
 import { guideTools } from "./walkthrough.js";
 import { statusTools } from "./status.js";
 import { takeTools } from "./take.js";
+import { operationTools } from "./operation.js";
 
 export const manifest: readonly AnyTool[] = [
   ...sceneTools,
@@ -33,6 +34,7 @@ export const manifest: readonly AnyTool[] = [
   ...guideTools,
   ...statusTools,
   ...takeTools,
+  ...operationTools,
 ];
 
 export {
@@ -49,4 +51,5 @@ export {
   guideTools,
   statusTools,
   takeTools,
+  operationTools,
 };

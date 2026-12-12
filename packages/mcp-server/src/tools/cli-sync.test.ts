@@ -54,6 +54,9 @@ const CLI_TREE: Record<string, string[]> = {
   // prune removes media copies, extend/edit continue a video take through
   // its provider session.
   take: ["list", "show", "log", "promote", "prune", "extend", "edit"],
+  // The execution contract: capability discovery and one execute path.
+  capability: ["list"],
+  operation: ["execute"],
 };
 
 // Top-level CLI commands with no manifest equivalent — pure ergonomics
@@ -145,6 +148,8 @@ const CLI_TO_MANIFEST: Record<string, string | null> = {
   "take prune":     "take_prune",
   "take extend":    "take_extend",
   "take edit":      "take_edit",
+  "capability list":   "capability_list",
+  "operation execute": "operation_execute",
 };
 
 describe("CLI ↔ manifest sync", () => {

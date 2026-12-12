@@ -265,6 +265,8 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   // `--cheap` is free; the Gemini review is the paid part.
   "inspect render": { min: 0, max: 0.10, unit: "per video" },
   "generate image": { min: 0.01, max: 0.07, unit: "per image" },
+  // image.generate is paid; the mock provider and the local media operations are free.
+  "operation execute": { min: 0, max: 0.07, unit: "per operation" },
   "generate thumbnail": { min: 0.01, max: 0.05, unit: "per image" },
   // One narration line and one backdrop image.
   "scene add": { min: 0.01, max: 0.10, unit: "per scene" },

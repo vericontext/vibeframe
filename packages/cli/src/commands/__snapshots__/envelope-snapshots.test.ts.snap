@@ -479,6 +479,25 @@ exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = 
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe capability list --describe 1`] = `
+{
+  "cost": "free",
+  "description": "List capability descriptors for every operation, or one",
+  "name": "capability.list",
+  "note": "Execution contract capability discovery.",
+  "parameters": {
+    "properties": {
+      "operation": {
+        "description": "Only this operation, e.g. image.generate",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe completion --describe 1`] = `
 {
   "cost": "free",
@@ -2476,6 +2495,32 @@ exports[`CLI --describe schemas (drift detection) > vibe media info --describe 1
     "type": "object",
   },
   "surface": "advanced",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe operation execute --describe 1`] = `
+{
+  "cost": "high",
+  "description": "Execute an operation with JSON parameters and print its receipt",
+  "name": "operation.execute",
+  "note": "Execution contract entrypoint; returns a versioned receipt.",
+  "parameters": {
+    "properties": {
+      "operation": {
+        "description": "Operation id, e.g. image.generate or media.resize",
+        "type": "string",
+      },
+      "params": {
+        "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+    },
+    "required": [
+      "operation",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
 }
 `;
 
