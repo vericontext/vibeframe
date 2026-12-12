@@ -1,13 +1,13 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2) And Policies And Budgets (M3)"
-description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, and the M3 execution policies and budget accounting actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, policy, budget, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3) And Workflows (M4)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, and the M4 declarative media workflows actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, policy, budget, workflows, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1), Durable Jobs (M2) And Policies And Budgets (M3)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3) And Workflows (M4)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, and in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, and in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -724,3 +724,114 @@ These are out of scope for M3 and are not claimed anywhere above:
 - provider routing, fallback or cost-aware provider selection;
 - automatic retries or outcome contracts;
 - an MCP tool that sets or loosens the policy.
+
+## M4: Declarative media workflows
+
+This section maps every M4 done-when item (AC-1 to AC-18) to the tests that cover it, one tagged claim per item.
+It was written on 2026-12-13 against commit `e5c0944` (`feat: vibe workflow commands, workflow files in vibe run, and workflow MCP tools`).
+The design and its reasons are in [ADR 0005](../adr/0005-declarative-workflows.md); the M4 slice of [the migration plan](../architecture/migration-plan.md) says what moved, what stayed, and how legacy `action:` pipelines map to `operation:` workflows; the user guide is [the workflow page](../workflows.md).
+
+The tags are the ones defined above.
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep` in the file named beside it.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M4: every remote case runs against the fake provider network, and the keyless example runs on the mock providers and local FFmpeg.
+Nothing here is verified against a live provider.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| CLI command | `vibe workflow validate <file> [--input name=value]` | `executeWorkflowValidate()`, no runtime |
+| CLI command | `vibe workflow plan <file>` | `executeWorkflowPlan()`, no runtime |
+| CLI command | `vibe workflow estimate <file>` | `executeWorkflowEstimate()`, no runtime |
+| CLI command | `vibe run <file> [--dry-run] [--resume [--run-id <id>]] [--input name=value]` on a workflow file | `executeWorkflowEstimate()` for `--dry-run`, else `executeWorkflowRun()` through the runtime |
+| CLI command | `vibe workflow inspect <runId>`, `vibe workflow list [--status <s>]` | `executeWorkflowInspect()`, `executeWorkflowList()`, read-only, no runtime needed |
+| CLI command | `vibe workflow approve <runId> [--step <id>] [--wait]` | `executeWorkflowApprove()`, through the runtime, CLI only |
+| CLI command | `vibe workflow reject <runId> [--step <id>] [--reason <text>]` | `executeWorkflowReject()`, through the runtime |
+| MCP tool | `workflow_validate`, `workflow_estimate`, `workflow_inspect` (cost tier `free`) and `workflow_run` (cost tier `very-high`) | the same executors, scoped to the agent's workspace |
+| Contract | `media.transcode`; `video.generate` with `image` and the `mock` provider | `prepareOperation()` and the job engine, as for every operation |
+
+- `vibe workflow plan`, `list`, `approve` and `reject` have no MCP tool, and no MCP tool approves or rejects a workflow.
+- The workflow code is in `packages/cli/src/workflow/`, the run records and group reservations in `packages/cli/src/jobs/store.ts` and `jobs/workflow-runs.ts`, the commands in `packages/cli/src/commands/workflow.ts` and `commands/run.ts`, and the tools in `packages/cli/src/tools/manifest/workflow.ts`.
+- The schemas are `packages/cli/schemas/workflow/workflow.schema.json` and `receipt.schema.json`, and the keyless example is `docs/examples/workflows/mock-image-to-video.yaml`.
+- M4 adds four MCP tools (86 in total) and seven command paths.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/` or `docs/`.
+
+| Item | Claim | Tag | Evidence |
+| --- | --- | --- | --- |
+| AC-1 | The committed example (mock image generate, mock image-to-video, local FFmpeg transcode) completes with no key in the environment and an empty config home; its receipt lists three completed steps, each with its job id, execution id and execution receipt, one artifact whose sha256 matches the file, and a cost of `0.00`; the final file is H.264 that ffprobe reads; and the receipt validates against `receipt.schema.json`. | LOCAL-INTEGRATION-VERIFIED | `commands/workflow-example.ffmpeg.test.ts`: "runs with no keys and returns a receipt with three completed steps, their artifacts and costs" (skipped where FFmpeg is absent) |
+| AC-2 | A cycle, a reference to a missing step, an artifact media-type mismatch, an unsupported version, an unknown operation, an unknown parameter, a duplicate step id and a missing or wrongly typed input are each refused with their own stable `WORKFLOW_*` code naming the step (and parameter, reference or input), by the validate executor and the run executor, before any request, job, journal write or file; from the built CLI, `vibe workflow validate --json` and `vibe run --json` exit non-zero with the same codes. | LOCAL-INTEGRATION-VERIFIED | `commands/workflow-cli.test.ts`: "are refused by validate and run with their code and step, before any request, job, journal write or file", "refuses a cycle, an unknown reference and an artifact type mismatch in validate and run, exiting non-zero"; `workflow/validate.test.ts`: "a dependency cycle with WORKFLOW_CYCLE naming the steps on it", "a reference to a missing step or input, in params, needs or when, with WORKFLOW_UNKNOWN_REFERENCE", "an output of the wrong media kind, or of a step that writes no file, with WORKFLOW_ARTIFACT_TYPE_MISMATCH", "an unsupported version with WORKFLOW_VERSION_UNSUPPORTED", "an unknown operation, a shell or exec step included, with WORKFLOW_UNKNOWN_OPERATION", "an unknown parameter with WORKFLOW_UNKNOWN_PARAMETER naming it", "a duplicate step id with WORKFLOW_DUPLICATE_STEP", "a missing input with WORKFLOW_INPUT_MISSING", "a wrongly typed, undeclared or unreadable input with WORKFLOW_INPUT_INVALID" |
+| AC-3 | Estimate and `vibe run --dry-run` price a paid video step at exactly what `estimateOperation` returns for the same request, sum the total as a decimal string, report an unpriced step as `unknown` (the total then a lower bound), and make no provider request, start no job and write no file, in JSON and text. | MOCK-VERIFIED | `workflow/estimate.network.test.ts`: "prices a paid video step at what estimateOperation gives the same request, with no key and no request", "reports an unpriced step as unknown, not zero, and the total as a lower bound", "sums several paid steps exactly and flags a total over the budget"; `commands/workflow-cli.test.ts`: "dry-runs and estimates a paid workflow at estimateOperation's figures, in JSON and text, with no job and no file" |
+| AC-4 | The plan of a fan-out and fan-in workflow lists each step's dependencies and the groups the steps run in, consistent with the references, in JSON and text from the built CLI. | LOCAL-INTEGRATION-VERIFIED | `commands/workflow-cli.test.ts`: "plans a fan-out and fan-in with each step's dependencies and the run groups"; `workflow/plan.test.ts`: "lists each step's dependencies and groups the steps into levels that can run in parallel", "puts every step after all of its dependencies" |
+| AC-5 | A run whose second paid step fails once ends failed; inspection names the failed step with its error and the completed and not-run steps; resume reruns only the failed step and what follows, the completed paid step gets no further submit, its receipt and cost are unchanged in the final receipt, and the run completes; resuming the completed run sends nothing. | MOCK-VERIFIED | `workflow/resume.network.test.ts`: "reruns only the failed step and what follows, and keeps the completed paid step", "refuses to resume when a completed step's output changed, and sends nothing", "runs a step whose request changed as a new job, with what follows it" |
+| AC-6 | A step left in `unknown_external_state` (the ambiguous submit of `simulateAsyncVideoProvider`) is reported as unknown and never submitted again by its retry policy, a resume, or a resume after a runtime restart; completed steps are reused after a restart from a fresh executor call, and after a real runtime process is killed with SIGKILL the run continues from the journal with one submit per step. | MOCK-VERIFIED | `workflow/unknown-state.network.test.ts`: "is reported as unknown and never submitted again, by its retry policy, a resume, or a resume after a restart"; `workflow/resume.network.test.ts`: "reuses the completed steps after a runtime restart, from a fresh executor call", "continues the run from the journal after a restart, with one submit per step" |
+| AC-7 | Catalog-priced paid steps under a workflow budget: sequentially, the steps that fit complete, the step that would cross the budget and everything after it get no provider request, the run ends `budget_stopped` with `WORKFLOW_BUDGET_EXCEEDED` naming the step and the budget, the receipt records the stop with decimal-string amounts, and no reservation stays open; two parallel steps that fit alone but not together cannot both start; the check is a group reservation in the job store ledger in M3 money, read through the budget snapshot. | MOCK-VERIFIED | `workflow/budget.network.test.ts`: "stops before the step that would cross it, sends nothing for it or after it, and closes every reservation", "lets only one of two parallel steps start when each fits alone but not both"; `runtime/workflow-budget.network.test.ts`: "refuses the step that would cross it, before any request, while the shared limit alone would allow it", "lets concurrent steps take only what fits: two steps that fit alone cannot both take the last of the budget", "closes the run's holds when its jobs settle or release, amounts as decimal strings"; `jobs/workflow-store.test.ts`: "two submits cannot both take the last of a group budget" |
+| AC-8 | An approval step pauses the run with the run and the step `waiting_approval`, no downstream job and no downstream request; after the CLI approval the downstream steps run and the run completes; a rejection ends it `rejected` without running them; a step job the policy holds pauses the run the same way; and no MCP tool approves a workflow. | MOCK-VERIFIED | `workflow/approval.network.test.ts`: "pauses the run with nothing sent downstream until the user approves from the CLI, then completes", "ends the run rejected when rejected, without running the steps after it", "pauses the run the same way, and is sent once the user approves the workflow"; `tools/manifest/workflow.test.ts`: "are validate, estimate, inspect and run, and none of them (nor any tool) approves a workflow" |
+| AC-9 | Traversal, absolute paths and symlinks out of the allowed roots in a file input and in an output parameter are refused before any file is read or written; shell metacharacters in a prompt are literal data and in a file name reach FFmpeg as one literal argument, with no marker file created; `shell`, `exec` and command-field steps are refused at validation; `${ENV}` text stays literal and no secret from the environment reaches a plan, estimate, receipt or error; and the workflow module imports no process API. | LOCAL-INTEGRATION-VERIFIED | `commands/workflow-malicious.test.ts`: "are refused in a file input: traversal, absolute and through a symlink", "are refused in an output parameter: traversal, absolute and through a symlink", "in a prompt are literal data in the job request, and nothing runs", "are refused at validation: shell and exec operations, and a step with a command field", "never come from the workflow module: it imports no process API", "are never read into a workflow, and a secret in the environment reaches no plan, estimate, receipt or error"; `execution/transcode.ffmpeg.test.ts`: "passes a file name with shell metacharacters to FFmpeg as one literal argument" (skipped where FFmpeg is absent) |
+| AC-10 | With three independent steps and a fan-in, at most one step runs at once with parallelism 1 and exactly two overlap with parallelism 2; the fan-in job is created only after the three it reads completed; and every step's job id resolves through the `vibe job inspect` executor with its workflow tag. | MOCK-VERIFIED | `workflow/parallel.network.test.ts`: "runs one step at a time with parallelism 1, and the fan-in step after the three it needs", "overlaps independent steps with parallelism 2, never more than two" |
+| AC-11 | A step whose condition is false (and a step that reads it) is skipped with no job and no cost, inputs and outputs are substituted into the submitted job requests, a retryable failure is retried up to the declared attempts and never past the policy's maximum attempts, and a non-retryable failure is not retried. | MOCK-VERIFIED | `workflow/steps.network.test.ts`: "skips a step whose condition is false (and what reads it) with no job, and substitutes inputs into requests", "retries a failed generation up to the declared attempts, then fails", "retries a rate-limited submit up to the declared attempts", "completes when a retry succeeds", "does not retry a non-retryable refusal", "never goes past the policy's maximum attempts"; `workflow/resolve.test.ts`: "substitutes typed whole values and interpolated text", "compares an input, a step status or a step result with equals, notEquals or in" |
+| AC-12 | The pipeline examples in `docs/recipes.md` and the vibe-pipeline skill load as legacy pipelines and dry-run; from the built CLI a legacy pipeline carrying `version: 1` runs down the legacy path with the same output as without it, keeps its errors and option rules, and a mixed file is `WORKFLOW_MIXED_FORMAT`; the legacy run and pipeline tests have no removed lines since `bf7ec34`. | LOCAL-INTEGRATION-VERIFIED | `commands/run-legacy-compat.test.ts`: "are legacy pipelines that load and dry-run", "keeps legacy pipelines, their errors and option rules, and refuses mixed files"; `tools/manifest/workflow.test.ts`: "points a workflow file at workflow_run with a structured error and runs nothing"; the planner's `legacy run and pipeline tests have no removed lines` check |
+| AC-13 | `media.transcode` is listed as local, free and sync and writes an H.264 `.mov` or `.mp4` with a schema-valid receipt; `video.generate` lists an `image` parameter and a local, free, sync mock that turns a mock image into a clip as a job with a schema-valid receipt and no cost; the capability and receipt schemas describe the additions. | LOCAL-INTEGRATION-VERIFIED | `execution/execute.test.ts`: "lists media.transcode as local, free, and sync, from video to video", "lists an image input on video.generate that every catalog provider takes, and a local, free, sync mock"; `execution/transcode.ffmpeg.test.ts`: "re-encodes to H.264 in an .mov container with even dimensions and AAC audio, with a schema-valid receipt"; `execution/mock-video.ffmpeg.test.ts`: "turns a mock image into a mock clip as a sync job with a schema-valid receipt and no cost"; `execution/schemas.test.ts`: "describe file parameters and a provider's own execution mode, and reject other values" (the FFmpeg files skip where FFmpeg is absent) |
+| AC-14 | The workflow definition and the workflow receipt each have a committed, versioned JSON Schema; the example file and the fixtures validate, a receipt from a real run through the runtime validates, and invalid definitions and receipts are rejected. | MOCK-VERIFIED | `workflow/schemas.test.ts`: "is versioned and matches the code's operations, input types and limits", "accepts the fixture definitions, which the validator accepts too", "rejects an unknown field, a shell step, an unsupported version, a numeric budget and a bad condition"; `workflow/receipt.test.ts`: "accepts a receipt a real run produced, and it is the one stored on the run", "rejects receipts that break it"; `commands/workflow-example.ffmpeg.test.ts`: "validates against the committed workflow schema" |
+| AC-15 | ADR 0005, the M4 slice of the migration plan, this section, the workflow page, recipe 8 and the vibe-pipeline skill match the implementation, name only commands and paths that exist, use one sentence per line and no em dash, and claim no live-provider verification. | UNVERIFIED | No test covers documents; the planner's `no em dash in lines added in M4` and `agent host files are in sync` checks are the tester's to run |
+| AC-16 | `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm gen:reference:check`, `pnpm agent-sync:check` and `bash scripts/sync-counts.sh --check` exit 0, and no lint suppression was added. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+| AC-17 | Every `workflow.*` command path is listed by `vibe schema --list` with a cost tier, its parameters are pinned by its `--describe` snapshot, and `vibe schema run` still returns the existing options beside the new workflow ones. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates for each `vibe workflow` leaf command, whose snapshots (`vibe workflow validate --describe 1` to `vibe workflow reject --describe 1` in `commands/__snapshots__/envelope-snapshots.test.ts.snap`) were added and none changed; `commands/cli-compat.test.ts`: "still lists every baseline command path"; the planner's `workflow commands are in vibe schema --list` check |
+| AC-18 | `workflow_validate`, `workflow_estimate`, `workflow_inspect` and `workflow_run` are manifest tools that share the CLI's executors, work with no runtime where the CLI does, refuse a file outside the workspace, fail with `RUNTIME_NOT_RUNNING` without a runtime, run a mock workflow to the end on a running one, and include no approve tool; the MCP server exposes 86 tools in sync with the CLI. | MOCK-VERIFIED | `tools/manifest/workflow.test.ts`: "validate a workspace file and price it at zero, writing nothing", "validate a definition given as an object, and refuse a cycle with its code and step", "refuse a workflow file outside the workspace", "fail with RUNTIME_NOT_RUNNING when no runtime runs, starting nothing", "run a mock workflow to the end on a running runtime, then inspect it"; `packages/mcp-server/src/index.test.ts`: "should have 86 tools total"; `packages/mcp-server/src/tools/cli-sync.test.ts`: "every CLI subcommand has a CLI_TO_MANIFEST entry (mapped or null)" |
+
+Run one file alone with `pnpm -F @vibeframe/cli exec vitest run <path>`, for example `pnpm -F @vibeframe/cli exec vitest run src/workflow/budget.network.test.ts src/runtime/workflow-budget.network.test.ts` for AC-7.
+
+### Other claims in ADR 0005
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `video.generate` with an `image` on a catalog provider submits image-to-video with the image as the first frame and records it on the take, submits text-to-video without one, and refuses an image outside an agent's workspace or one that is not an image, with no request and no job. | MOCK-VERIFIED | `execution/video-image.network.test.ts`: "submits image-to-video with the image inlined as the first frame, and the take records it", "submits text-to-video when the request has no image", "refuses an image outside an agent's workspace, or one that is not an image, with no request and no job" |
+| A real image-to-video provider accepts, bills and returns what the fake network answers. | UNVERIFIED | Only the fake provider network and the mock provider were exercised; the mock proves the workflow plumbing, not any real provider |
+| Store schema 3 is reached from 2 by an identity migration, and a hand-written version 2 journal opens with its ledger intact and is rewritten at version 3. | UNIT-VERIFIED | `jobs/workflow-store.test.ts`: "is the current version, reached from 2 by an identity migration", "opens a hand-written schema version 2 journal read-only and writable, its ledger intact, and rewrites it at version 3" |
+| A run's budget reserves even without a policy spend limit, a shared-limit refusal is reported with scope `shared`, and a client cannot send a workflow tag or a run budget over the wire submit. | MOCK-VERIFIED | `runtime/workflow-budget.network.test.ts`: "reserves under the run's budget when the policy sets no spend limit, and refuses with no policy at all", "reports a refusal by the shared limit of a run's step with scope shared", "does not take a workflow tag or a run budget from a client" |
+| Resume refuses with `WORKFLOW_OUTPUT_CHANGED` when a completed step's output is gone or changed, and sends nothing. | MOCK-VERIFIED | `workflow/resume.network.test.ts`: "refuses to resume when a completed step's output changed, and sends nothing" |
+| A file input inside the runtime's artifact store is accepted, and other paths outside the working directory are refused. | UNIT-VERIFIED | `workflow/validate.test.ts`: "a file input or a literal file parameter outside the allowed roots with WORKFLOW_PATH_OUTSIDE_ROOT", "but accepts a file input inside the runtime's artifact store" |
+| An agent host that lets an agent run `vibe workflow approve` without asking still clears the gate; the CLI does not authenticate a person. | UNVERIFIED | Known limit, recorded in ADR 0005 |
+
+### Keyless command sequence
+
+This sequence needs no provider key and no network, only FFmpeg, and it can run in any scratch directory.
+`<repo>` is the repository root and `<scratch>` an empty directory; the state directory is placed inside it, so nothing is written to `~/.vibeframe`.
+
+```sh
+mkdir -p <scratch>/work <scratch>/config
+cd <scratch>/work
+export VIBEFRAME_CONFIG_HOME=<scratch>/config VIBE_NO_DOTENV=1 VIBEFRAME_RUNTIME_DIR=<scratch>/state
+EXAMPLE=<repo>/docs/examples/workflows/mock-image-to-video.yaml
+
+node <repo>/packages/cli/dist/index.js workflow validate "$EXAMPLE" --json
+node <repo>/packages/cli/dist/index.js workflow plan "$EXAMPLE" --json
+node <repo>/packages/cli/dist/index.js workflow estimate "$EXAMPLE" --json
+node <repo>/packages/cli/dist/index.js run "$EXAMPLE" --dry-run --json
+ls -A                                   # nothing was written
+node <repo>/packages/cli/dist/index.js runtime start &    # or in a second terminal
+node <repo>/packages/cli/dist/index.js run "$EXAMPLE" --json
+node <repo>/packages/cli/dist/index.js workflow list --json
+node <repo>/packages/cli/dist/index.js workflow inspect <runId> --json
+ffprobe workflow-output/final.mp4
+```
+
+Validate, plan, estimate and the dry run need no runtime, price every step at `"0.00"`, and leave the directory empty.
+The run prints a receipt with three completed steps (`still`, `clip`, `final`), each with its job, its output and sha256, and a cost of `0.00`, and the run's budget of `0.10` untouched.
+Running it a second time in the same directory fails on the first step with `WORKFLOW_STEP_FAILED`, because a step never overwrites an existing output; after the outputs are moved away, `vibe run "$EXAMPLE" --resume --run-id <runId>` completes that run.
+
+### Not built in M4
+
+These are out of scope for M4 and are not claimed anywhere above:
+
+- moving the 31 legacy pipeline actions that have no contract operation, or routing legacy `action:` pipelines through jobs, the policy or the shared budget;
+- deprecating or removing the legacy pipeline format, its flags or the MCP `run` tool;
+- loops, functions, expressions beyond the `when` form, sub-workflows, scheduling or event triggers;
+- any shell, script or plugin step type;
+- choosing one of several candidate outputs at an approval step;
+- an MCP tool that approves or rejects a workflow;
+- an HTTP API, an SDK or event subscriptions for workflows;
+- provider routing, outcome contracts or quality evaluation steps;
+- live paid provider runs.
