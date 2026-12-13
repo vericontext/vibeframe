@@ -10,13 +10,23 @@
  * validation), read back over `GET /v1/jobs/{id}/receipt`. `pre-m6.json`
  * is a receipt without caller context and runtime identity, the shape of
  * every receipt before M6, as the synchronous execution path still writes
- * it. `newer-major.json` is `completed.json` with `schemaVersion` "2".
- * The runtime's temp root is replaced with `/runtime-root` so the files
- * carry no machine path. To regenerate them, run this file with
- * `VIBE_UPDATE_RECEIPT_FIXTURES=1`.
+ * it. `m7-routing.json` is the receipt of a routed job (a routing member,
+ * no provider named, the three image providers keyed on the fake provider
+ * network): the cheapest candidate is rate-limited, so the job falls back
+ * to the next one and the receipt carries the whole routing decision with
+ * its fallback step. `newer-major.json` is `completed.json` with
+ * `schemaVersion` "2". The runtime's temp root is replaced with
+ * `/runtime-root` so the files carry no machine path. To regenerate them,
+ * run this file with `VIBE_UPDATE_RECEIPT_FIXTURES=1`.
  *
- * - Every current fixture validates with Ajv 2020 (strict) against the
- *   committed schema; the newer major fails on `schemaVersion` alone.
+ * `pre-m7.json` is frozen, never regenerated: the completed receipt as the
+ * implementation wrote it before routing (committed at the end of M6, with
+ * no `routing` member), so a receipt a client stored then must keep
+ * validating.
+ *
+ * - Every current fixture, and the frozen pre-routing one, validates with
+ *   Ajv 2020 (strict) against the committed schema; the newer major fails
+ *   on `schemaVersion` alone.
  * - The example client's `check-receipt` refuses the newer major with both
  *   versions named and accepts the current ones.
  * - A receipt produced now has the same members as the committed fixture
@@ -31,7 +41,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { startApiRuntime, type ApiRuntime } from "../testing/api-runtime.js";
-import { createFakeProviderNetwork, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
+import { createFakeProviderNetwork, jsonResponse, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
 import type { Receipt } from "./contract.js";
 import { executeOperation } from "./execute.js";
 
@@ -41,7 +51,12 @@ const SCHEMA = resolve(here, "..", "..", "schemas", "execution", "receipt.schema
 const CLIENT = resolve(here, "..", "..", "..", "..", "examples", "eikonexus-integration", "client.mjs");
 const UPDATE = process.env.VIBE_UPDATE_RECEIPT_FIXTURES === "1";
 
-const CURRENT = ["completed.json", "failed.json", "pre-m6.json"] as const;
+/** Fixtures this file regenerates, by the kind of receipt they hold. */
+const PRODUCED = ["completed", "failed", "pre-m6", "m7-routing"] as const;
+type Produced = (typeof PRODUCED)[number];
+/** Receipts written before routing, kept as they were committed. */
+const FROZEN = ["pre-m7.json"] as const;
+const CURRENT = [...PRODUCED.map((kind) => `${kind}.json`), ...FROZEN];
 const NEWER_MAJOR = "newer-major.json";
 const ROOT_PLACEHOLDER = "/runtime-root";
 
@@ -50,6 +65,14 @@ const validateReceipt = new Ajv2020({ strict: true, allErrors: true }).compile(J
 const CALLERS = {
   completed: { application: "eikonexus-integration-example", correlationId: "corr-fixture-completed", externalProjectRef: "example-project/storyboard-1" },
   failed: { application: "eikonexus-integration-example", correlationId: "corr-fixture-failed", externalProjectRef: "example-project/storyboard-2" },
+  routed: { application: "eikonexus-integration-example", correlationId: "corr-fixture-m7-routing", externalProjectRef: "example-project/storyboard-3" },
+};
+
+/** The image providers' hosts and image routes on the fake provider network, to rate-limit the routed job's first choice. */
+const IMAGE_ROUTES: Record<string, { host: string; path: RegExp }> = {
+  openai: { host: "api.openai.com", path: /^\/v1\/images\/(generations|edits)$/ },
+  gemini: { host: "generativelanguage.googleapis.com", path: /^\/v1beta\/models\/[^/]+:generateContent$/ },
+  grok: { host: "api.x.ai", path: /^\/v1\/images\/(generations|edits)$/ },
 };
 
 let api: ApiRuntime | undefined;
@@ -83,9 +106,18 @@ function membersOf(value: unknown, prefix = ""): string[] {
   return [...paths].sort();
 }
 
-/** Run the runtime and return a completed and a failed job receipt (with caller context) and a receipt without the M6 members. */
-async function produceReceipts(): Promise<Record<"completed" | "failed" | "pre-m6", Receipt>> {
-  Object.assign(process.env, { OPENAI_API_KEY: "test-openai-receipt-compat", VIBE_TAKES: "off" });
+/**
+ * Run the runtime and return a completed and a failed job receipt (with
+ * caller context), a receipt without the M6 members, and the receipt of a
+ * routed job that fell back once.
+ */
+async function produceReceipts(): Promise<Record<Produced, Receipt>> {
+  Object.assign(process.env, {
+    OPENAI_API_KEY: "test-openai-receipt-compat",
+    GOOGLE_API_KEY: "test-google-receipt-compat",
+    XAI_API_KEY: "test-xai-receipt-compat",
+    VIBE_TAKES: "off",
+  });
   net = createFakeProviderNetwork();
   net.install();
   api = await startApiRuntime({ prefix: "vibe-receipt-compat-" });
@@ -106,6 +138,13 @@ async function produceReceipts(): Promise<Record<"completed" | "failed" | "pre-m
     params: { provider: "openai", prompt: "a kite", size: "1024x1024", output: "kite.png" },
     caller: CALLERS.failed,
   });
+  // The routed job: cheapest, no provider named. Its first choice is rate-limited, so it falls back to the next candidate.
+  const routed = { operation: "image.generate", params: { prompt: "a lighthouse", output: "lighthouse.png" }, routing: { policy: "cheapest" } };
+  const decided = await api.request("POST", "/v1/operations/validate", { body: routed });
+  const first = (decided.json as { validated?: { provider: string } } | undefined)?.validated?.provider;
+  if (decided.status !== 200 || first === undefined || !IMAGE_ROUTES[first]) throw new Error(`validate ${decided.status}: ${decided.text}`);
+  net.on("POST", IMAGE_ROUTES[first].host, IMAGE_ROUTES[first].path, () => jsonResponse({ error: "Rate limit exceeded: too many requests." }, 429, { "retry-after": "0" }));
+  const routedId = await submit({ ...routed, caller: CALLERS.routed });
   await api.runtime.engine.idle();
   const receiptOf = async (id: string) => {
     const response = await api!.request("GET", `/v1/jobs/${id}/receipt`);
@@ -122,10 +161,15 @@ async function produceReceipts(): Promise<Record<"completed" | "failed" | "pre-m
   if (!sync.ok) throw new Error(`${sync.failure.code}: ${sync.failure.error}`);
 
   const normalize = (receipt: Receipt) => JSON.parse(JSON.stringify(receipt).split(api!.root).join(ROOT_PLACEHOLDER)) as Receipt;
-  return { completed: normalize(await receiptOf(completedId)), failed: normalize(await receiptOf(failedId)), "pre-m6": normalize(sync.receipt) };
+  return {
+    completed: normalize(await receiptOf(completedId)),
+    failed: normalize(await receiptOf(failedId)),
+    "pre-m6": normalize(sync.receipt),
+    "m7-routing": normalize(await receiptOf(routedId)),
+  };
 }
 
-function writeFixtures(produced: Record<"completed" | "failed" | "pre-m6", Receipt>): void {
+function writeFixtures(produced: Record<Produced, Receipt>): void {
   mkdirSync(FIXTURES, { recursive: true });
   const write = (name: string, value: unknown) => writeFileSync(join(FIXTURES, name), `${JSON.stringify(value, null, 2)}\n`);
   for (const [kind, receipt] of Object.entries(produced)) write(`${kind}.json`, receipt);
@@ -142,26 +186,47 @@ describe("receipt fixtures", () => {
     if (UPDATE) writeFixtures(produced);
     expect(produced.completed.caller).toEqual(CALLERS.completed);
     expect(produced.failed.caller).toEqual(CALLERS.failed);
-    for (const kind of ["completed", "failed", "pre-m6"] as const) {
+    expect(produced["m7-routing"].caller).toEqual(CALLERS.routed);
+    expect(produced["m7-routing"].routing?.fallback).toEqual([expect.objectContaining({ attempt: 1, kind: "rate-limit", outcome: "taken" })]);
+    for (const kind of PRODUCED) {
       expect(membersOf(produced[kind]), kind).toEqual(membersOf(fixture(`${kind}.json`)));
     }
   }, 60_000);
 
-  it("are all committed: a completed and a failed receipt with caller and runtime, one without them, and a newer major", () => {
+  it("are all committed: a completed and a failed receipt with caller and runtime, one without them, a routed one, one from before routing, and a newer major", () => {
     expect(readdirSync(FIXTURES).sort()).toEqual([...CURRENT, NEWER_MAJOR].sort());
     const completed = fixture("completed.json");
     const failed = fixture("failed.json");
     const preM6 = fixture("pre-m6.json");
+    const routed = fixture("m7-routing.json");
+    const preM7 = fixture("pre-m7.json");
     expect(completed.status).toBe("completed");
     expect(failed.status).toBe("failed");
-    for (const receipt of [completed, failed]) {
+    for (const receipt of [completed, failed, routed]) {
       expect(receipt.caller?.correlationId).toMatch(/^corr-fixture-/);
       expect(receipt.runtime?.id).toMatch(/^rt_[0-9a-f]{32}$/);
       expect(receipt.jobId).toMatch(/^job_/);
     }
     expect(completed.runtime).toEqual(failed.runtime);
+    expect(routed.runtime).toEqual(completed.runtime);
     expect("caller" in preM6).toBe(false);
     expect("runtime" in preM6).toBe(false);
+
+    // The routed receipt: a constraint-only request, every candidate with its reason, and one fallback step.
+    expect(routed.status).toBe("completed");
+    const routing = routed.routing;
+    if (!routing) throw new Error("m7-routing.json has no routing decision");
+    expect(routing).toMatchObject({ version: "1", operation: "image.generate", policy: "cheapest", requested: { provider: null, model: null } });
+    expect(routing.winner?.provider).toBe(routed.provider);
+    expect(routing.fallback).toEqual([expect.objectContaining({ attempt: 1, to: routed.provider, kind: "rate-limit", outcome: "taken" })]);
+    const tried = routing.fallback?.[0].from;
+    expect(routing.candidates.find((candidate) => candidate.provider === tried)?.reason.code).toBe("failed_attempt");
+    expect(routing.candidates.every((candidate) => typeof candidate.reason.code === "string" && typeof candidate.eligible === "boolean")).toBe(true);
+
+    // The receipt from before routing has none of it, and keeps the M6 members.
+    expect("routing" in preM7).toBe(false);
+    expect(preM7.caller?.correlationId).toBe(CALLERS.completed.correlationId);
+    expect(preM7.runtime?.id).toMatch(/^rt_[0-9a-f]{32}$/);
   });
 
   it("the current fixtures validate against the committed receipt schema (Ajv 2020, strict)", () => {

@@ -36,6 +36,12 @@
  * `--caller-application`, `--caller-correlation-id` and
  * `--caller-project-ref`, and `list --correlation-id` finds the jobs
  * submitted with a correlation id, locally and over HTTP alike.
+ *
+ * `submit` takes the routing flags of `vibe operation` (`--routing`,
+ * `--routing-policy`, `--prefer`, `--execution`, `--max-cost-usd`): the
+ * job keeps the routing member, records the decision as `routing`, and may
+ * fall back to the next eligible provider after a retryable failure when
+ * the budget and the approval policy allow it.
  */
 
 import { Command } from "commander";
@@ -43,6 +49,7 @@ import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
+import { addRoutingOptions, exitWithRefusal, routingFromFlags, routingLines, type RoutingFlags } from "./_shared/routing-options.js";
 import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
 import type { RuntimeTarget } from "../api/client.js";
 import { RUNTIME_PROFILE_ENV, resolveRuntimeProfile } from "../config/runtime-profiles.js";
@@ -160,7 +167,8 @@ async function run<T extends { success: true }>(label: string, fn: () => Promise
   } catch (error) {
     exitWithError(failureFromError(error, `${label} failed`, { fallback: "general" }));
   }
-  if (!result.success) exitWithError(result.failure);
+  // A refusal routing explains (NO_ELIGIBLE_PROVIDER, PROVIDER_NOT_ELIGIBLE) prints each candidate's reason first.
+  if (!result.success) exitWithRefusal(result.failure);
   return result;
 }
 
@@ -206,6 +214,8 @@ function printJob(job: Job): void {
     const approved = job.policy.approvedBy ? `, approved by ${job.policy.approvedBy.via} at ${job.policy.approvedBy.at}` : "";
     console.log(`  policy ${job.policy.outcome}${rules}${approved}`);
   }
+  // A job submitted with a routing member shows how its provider was chosen.
+  if (job.request.routing !== undefined && job.routing) for (const line of routingLines(job.routing)) console.log(chalk.dim(line));
   if (job.state === "waiting_approval") {
     console.log(chalk.magenta(`  Waiting for approval: vibe job approve ${job.id}, or vibe job reject ${job.id} --reason '<why>'`));
   }
@@ -219,7 +229,7 @@ function printNote(note: string | undefined): void {
   if (note) console.log(chalk.yellow(`\n${note}`));
 }
 
-interface SubmitOptions extends RuntimeUrlOptions {
+interface SubmitOptions extends RuntimeUrlOptions, RoutingFlags {
   params?: unknown;
   idempotencyKey?: string;
   wait?: boolean;
@@ -246,6 +256,13 @@ cost on the job and its take when it runs. Under an execution policy
 and a job over the approval threshold waits in waiting_approval until it
 is approved or rejected.
 
+With no provider in --params, the routing flags choose one: --routing-policy
+cheapest or --prefer a,b, --execution for where it may run, --max-cost-usd
+for the most one run may cost. The job records the decision; after a
+retryable provider failure it may move to the next eligible provider when
+the remaining budget covers its estimate. A provider named in --params is
+never replaced.
+
 A runtime on another machine is reached with --runtime-url, or by a named
 profile (--runtime-profile <name> or $VIBEFRAME_RUNTIME_PROFILE) defined in
 the user config as runtimes.<name>: url, and tokenEnv or tokenFile (an
@@ -256,6 +273,7 @@ Examples:
   $ VIBEFRAME_RUNTIME_TOKEN=... vibe job submit image.generate --runtime-url http://127.0.0.1:4711 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --wait --json
   $ vibe job submit image.generate --runtime-profile studio --caller-application my-app --caller-correlation-id req-42 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
   $ vibe job list --runtime-profile studio --correlation-id req-42 --json
+  $ vibe job submit image.generate --params '{"prompt":"test","output":"gen.png"}' --routing-policy cheapest --max-cost-usd 0.10 --json
   $ vibe job inspect job_abc123 --json
   $ vibe job list --state waiting_external --json
   $ vibe job events job_abc123 --after 4 --json
@@ -266,7 +284,7 @@ Examples:
   $ vibe job reject job_abc123 --reason "too expensive for a draft"
 `);
 
-jobCommand
+const submitCommand = jobCommand
   .command("submit")
   .description("Submit an operation as a durable job to the running runtime")
   .argument("<operation>", "Operation id, e.g. image.generate or video.generate")
@@ -279,43 +297,45 @@ jobCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_SUBMIT_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
-  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
-  .action(async (operation: string, options: SubmitOptions) => {
-    const startedAt = Date.now();
-    const params = parseParams(options.params);
-    const target = await targetOptions(options);
-    const caller: CallerContext = {
-      ...(options.callerApplication !== undefined ? { application: options.callerApplication } : {}),
-      ...(options.callerCorrelationId !== undefined ? { correlationId: options.callerCorrelationId } : {}),
-      ...(options.callerProjectRef !== undefined ? { externalProjectRef: options.callerProjectRef } : {}),
-    };
-    const result = await run("job submit", () =>
-      executeJobSubmit({
-        operation,
-        params,
-        cwd: process.cwd(),
-        via: "cli",
-        ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
-        ...(Object.keys(caller).length > 0 ? { caller } : {}),
-        ...(options.wait ? { wait: true } : {}),
-        ...target,
-      }),
-    );
-    const { job, replay, stateDir, waitTimedOut, runtimeUrl } = result;
-    if (isJsonMode()) {
-      // Submitting charges nothing: the runtime runs the job and records its cost on the job.
-      outputSuccess({
-        command: "job submit",
-        startedAt,
-        costUsd: 0,
-        data: { job, replay, stateDir, ...(waitTimedOut ? { waitTimedOut } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
-      });
-      return;
-    }
-    if (replay) console.log(chalk.dim("The idempotency key already names this job; nothing new was submitted."));
-    printJob(job);
-    if (!options.wait) console.log(chalk.dim(`  Follow it with: vibe job inspect ${job.id}${targetHint(options, result)}`));
-  });
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP);
+addRoutingOptions(submitCommand).action(async (operation: string, options: SubmitOptions) => {
+  const startedAt = Date.now();
+  const params = parseParams(options.params);
+  const routing = routingFromFlags(options);
+  const target = await targetOptions(options);
+  const caller: CallerContext = {
+    ...(options.callerApplication !== undefined ? { application: options.callerApplication } : {}),
+    ...(options.callerCorrelationId !== undefined ? { correlationId: options.callerCorrelationId } : {}),
+    ...(options.callerProjectRef !== undefined ? { externalProjectRef: options.callerProjectRef } : {}),
+  };
+  const result = await run("job submit", () =>
+    executeJobSubmit({
+      operation,
+      params,
+      cwd: process.cwd(),
+      via: "cli",
+      ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
+      ...(Object.keys(caller).length > 0 ? { caller } : {}),
+      ...(routing !== undefined ? { routing } : {}),
+      ...(options.wait ? { wait: true } : {}),
+      ...target,
+    }),
+  );
+  const { job, replay, stateDir, waitTimedOut, runtimeUrl } = result;
+  if (isJsonMode()) {
+    // Submitting charges nothing: the runtime runs the job and records its cost on the job.
+    outputSuccess({
+      command: "job submit",
+      startedAt,
+      costUsd: 0,
+      data: { job, replay, stateDir, ...(waitTimedOut ? { waitTimedOut } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+    });
+    return;
+  }
+  if (replay) console.log(chalk.dim("The idempotency key already names this job; nothing new was submitted."));
+  printJob(job);
+  if (!options.wait) console.log(chalk.dim(`  Follow it with: vibe job inspect ${job.id}${targetHint(options, result)}`));
+});
 
 jobCommand
   .command("inspect")

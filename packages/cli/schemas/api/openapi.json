@@ -527,7 +527,7 @@
         },
         "responses": {
           "200": {
-            "description": "The request would be accepted.",
+            "description": "The request would be accepted, with its routing decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -542,7 +542,7 @@
                       "const": "1"
                     },
                     "validated": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/ValidatedOperation"
                     }
                   }
                 }
@@ -550,7 +550,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed or its parameters are invalid.",
+            "description": "The request is malformed, or its parameters or routing member are invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -581,6 +581,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason.",
             "content": {
               "application/json": {
                 "schema": {
@@ -638,7 +648,7 @@
         },
         "responses": {
           "200": {
-            "description": "The estimate.",
+            "description": "The estimate, the policy's verdict and the routing decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -653,7 +663,7 @@
                       "const": "1"
                     },
                     "estimate": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/OperationEstimate"
                     }
                   }
                 }
@@ -661,7 +671,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed.",
+            "description": "The request is malformed, or its routing member is.",
             "content": {
               "application/json": {
                 "schema": {
@@ -692,6 +702,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason.",
             "content": {
               "application/json": {
                 "schema": {
@@ -746,7 +766,7 @@
           }
         ],
         "requestBody": {
-          "description": "The operation, its params, and optionally an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
+          "description": "The operation, its params, and optionally a routing member, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
           "required": true,
           "content": {
             "application/json": {
@@ -795,6 +815,10 @@
                         "maxLength": 256
                       }
                     }
+                  },
+                  "routing": {
+                    "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
+                    "$ref": "../execution/request.schema.json#/$defs/routing"
                   },
                   "cwd": {
                     "type": "string",
@@ -912,6 +936,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); no job was created.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2888,6 +2922,10 @@
                   "mcp",
                   "http"
                 ]
+              },
+              "routing": {
+                "description": "The routing member the job was submitted with; absent when it had none.",
+                "$ref": "../execution/request.schema.json#/$defs/routing"
               }
             }
           },
@@ -2989,6 +3027,10 @@
                 "maxLength": 256
               }
             }
+          },
+          "routing": {
+            "description": "How the job's provider was chosen: every candidate with its eligibility, reason and estimate, the winner and the rule, and any fallback steps after a retryable failure. Equal to what POST /v1/operations/validate returns for the same request until a fallback; copied to the receipt. Absent on jobs written before routing.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
           },
           "receipt": {
             "oneOf": [
@@ -3106,9 +3148,138 @@
           "params": {
             "type": "object"
           },
+          "routing": {
+            "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
+            "$ref": "../execution/request.schema.json#/$defs/routing"
+          },
           "cwd": {
             "type": "string",
             "description": "An absolute directory inside one of the runtime's allowed roots. Default: a runtime-owned workspace."
+          }
+        }
+      },
+      "ValidatedOperation": {
+        "type": "object",
+        "description": "What a request would run on, as every check a submission runs found it.",
+        "required": [
+          "operation",
+          "provider",
+          "model",
+          "location",
+          "executionMode",
+          "decision",
+          "estimate",
+          "routing"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "estimate": {
+            "type": "object",
+            "description": "The catalog estimate: status, decimal-string usd (absent when unknown), basis and source."
+          },
+          "decision": {
+            "type": "object",
+            "description": "The policy's decision: outcome and the rules that decided it."
+          },
+          "routing": {
+            "description": "How the provider was chosen; the same request gets the same decision from the CLI, MCP, a job and its receipt.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
+          }
+        }
+      },
+      "OperationEstimate": {
+        "type": "object",
+        "description": "What a request would cost, from the model catalog, and what the policy would decide on it.",
+        "required": [
+          "operation",
+          "provider",
+          "model",
+          "location",
+          "executionMode",
+          "estimate",
+          "decision",
+          "refusal",
+          "routing"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "estimate": {
+            "type": "object",
+            "description": "The catalog estimate: status, decimal-string usd (absent when unknown), basis and source."
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The policy's decision; null when the policy would refuse the request."
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The structured error the policy would give; null when it would not refuse."
+          },
+          "routing": {
+            "description": "How the provider was chosen; equal to what validate returns for the same request.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
           }
         }
       },

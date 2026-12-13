@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1",
-  "executionId": "exec_mxl9gxrw_2308eaf4",
+  "executionId": "exec_mxl9uu31_60749bae",
   "operation": "image.generate",
   "status": "completed",
   "request": {
@@ -16,7 +16,7 @@
   "outputs": [
     {
       "role": "output",
-      "path": "/runtime-root/state/workspaces/7920f6974baaf53eeb74851a33bdbc9e/card.png",
+      "path": "/runtime-root/state/workspaces/c2968f63fa9206b18ec980b163fb905d/card.png",
       "hash": {
         "algorithm": "sha256",
         "value": "6a57ef91fc9974d038d8b896774cc6ad348a17dc7c68d862c15bc61e94328fdd"
@@ -29,9 +29,9 @@
     }
   ],
   "timing": {
-    "startedAt": "2026-12-13T03:05:23.708Z",
-    "finishedAt": "2026-12-13T03:05:23.711Z",
-    "durationMs": 3
+    "startedAt": "2026-12-13T03:16:12.109Z",
+    "finishedAt": "2026-12-13T03:16:12.122Z",
+    "durationMs": 13
   },
   "cost": {
     "usd": 0,
@@ -65,14 +65,14 @@
       "status": "not-performed"
     }
   },
-  "jobId": "job_mxl9gxrn_9213a88b",
+  "jobId": "job_mxl9uu2s_6b89b90f",
   "caller": {
     "application": "eikonexus-integration-example",
     "correlationId": "corr-fixture-completed",
     "externalProjectRef": "example-project/storyboard-1"
   },
   "runtime": {
-    "id": "rt_da162e573e7760991acf33c7658a5ba0"
+    "id": "rt_25e4efda5965376f8d28e78e01e41cdc"
   },
   "routing": {
     "version": "1",
