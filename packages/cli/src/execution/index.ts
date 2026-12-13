@@ -25,6 +25,7 @@ export {
 } from "./execute.js";
 export { estimateFor } from "./estimate.js";
 export {
+  FALLBACK_REFUSALS,
   PLACEMENTS,
   ROUTING_DECISION_VERSION,
   ROUTING_POLICIES,
@@ -34,6 +35,7 @@ export {
   type Placement,
   type RoutingCandidate,
   type RoutingDecision,
+  type RoutingFallbackStep,
   type RoutingPolicy,
   type RoutingReason,
   type RoutingReasonCode,

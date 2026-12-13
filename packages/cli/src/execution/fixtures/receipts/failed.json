@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1",
-  "executionId": "exec_mxl6j4l3_60f4dcd7",
+  "executionId": "exec_mxl9gxsc_f3d8327c",
   "operation": "image.generate",
   "status": "failed",
   "request": {
@@ -15,7 +15,7 @@
   "outputs": [
     {
       "role": "output",
-      "path": "/runtime-root/state/workspaces/061ec8da4764966645c91256b61cc155/kite.png",
+      "path": "/runtime-root/state/workspaces/a09518b1defc207a40d47707f0e82b08/kite.png",
       "hash": {
         "algorithm": "sha256",
         "value": "497790947d4666760ce38f3c00e852c71fdb66cae849bae8e9ede352719e1581"
@@ -28,9 +28,9 @@
     }
   ],
   "timing": {
-    "startedAt": "2026-12-13T01:43:06.999Z",
-    "finishedAt": "2026-12-13T01:43:07.008Z",
-    "durationMs": 9
+    "startedAt": "2026-12-13T03:05:23.724Z",
+    "finishedAt": "2026-12-13T03:05:23.727Z",
+    "durationMs": 3
   },
   "cost": {
     "usd": 0.211,
@@ -64,14 +64,85 @@
       "status": "not-performed"
     }
   },
-  "jobId": "job_mxl6j4kv_c1d78b91",
+  "jobId": "job_mxl9gxs4_4b541bd8",
   "caller": {
     "application": "eikonexus-integration-example",
     "correlationId": "corr-fixture-failed",
     "externalProjectRef": "example-project/storyboard-2"
   },
   "runtime": {
-    "id": "rt_551cf6b3eae95e3848dbab44b1cb244c"
+    "id": "rt_da162e573e7760991acf33c7658a5ba0"
+  },
+  "routing": {
+    "version": "1",
+    "operation": "image.generate",
+    "requested": {
+      "provider": "openai",
+      "model": null
+    },
+    "policy": "explicit",
+    "placement": {
+      "requested": null,
+      "policyLocalOnly": false,
+      "effective": "any"
+    },
+    "candidates": [
+      {
+        "provider": "openai",
+        "model": "gpt-image-2.5-sunburst",
+        "location": "remote",
+        "estimate": {
+          "status": "estimated",
+          "usd": "0.211",
+          "basis": "catalog",
+          "source": "catalog:openai/gpt-image-2.5-sunburst"
+        },
+        "eligible": true,
+        "reason": {
+          "code": "eligible",
+          "message": "Can run the request."
+        }
+      },
+      {
+        "provider": "gemini",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named openai."
+        }
+      },
+      {
+        "provider": "grok",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named openai."
+        }
+      },
+      {
+        "provider": "mock",
+        "model": null,
+        "location": "local",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named openai."
+        }
+      }
+    ],
+    "winner": {
+      "provider": "openai",
+      "model": "gpt-image-2.5-sunburst",
+      "location": "remote"
+    },
+    "rule": "explicit: the request named openai"
   },
   "error": {
     "code": "VALIDATION_FAILED",

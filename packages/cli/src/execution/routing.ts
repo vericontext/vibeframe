@@ -118,6 +118,37 @@ export interface RoutingDecision {
   rule: string;
   /** Set under prefer_local / prefer_cloud: true when the preferred side had no eligible candidate and the other side's was used. */
   placementFallback?: boolean;
+  /** Set on a durable job: each retryable failure and whether the job moved to the next candidate, in order. */
+  fallback?: RoutingFallbackStep[];
+}
+
+/** Why a job did not move to the next candidate after a retryable failure. */
+export const FALLBACK_REFUSALS = ["budget", "no_candidate", "outcome_unknown"] as const;
+export type FallbackRefusal = (typeof FALLBACK_REFUSALS)[number];
+
+/**
+ * One retryable failure of a routed job's attempt and what followed: the
+ * job moved to the next eligible candidate (`taken`), or it did not
+ * (`refused`): the remaining budget does not cover the candidate's
+ * estimate (`budget`), no candidate is left (`no_candidate`), or the
+ * provider may have run and billed the attempt (`outcome_unknown`), so no
+ * second paid request is made on the job's own.
+ */
+export interface RoutingFallbackStep {
+  /** The attempt that failed. */
+  attempt: number;
+  /** The provider the attempt failed on. */
+  from: string;
+  /** The candidate the job moved to, or would have; null when there is none. */
+  to: string | null;
+  /** The ProviderError kind of the failure. */
+  kind: string;
+  outcome: "taken" | "refused";
+  reason?: FallbackRefusal;
+  /** The candidate's estimate, decimal-string USD, when it was priced. */
+  estimateUsd?: string;
+  /** For `budget`: what was left of the budget the candidate's estimate did not fit in, decimal-string USD. */
+  remainingUsd?: string;
 }
 
 /**

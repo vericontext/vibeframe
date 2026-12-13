@@ -496,7 +496,7 @@ describe("schema 4", () => {
   const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
 
   it("is reached from 3 by an identity migration that names the http origin and the correlation id", () => {
-    expect(STORE_SCHEMA_VERSION).toBe(5);
+    expect(STORE_SCHEMA_VERSION).toBe(6);
     const step = MIGRATIONS.find((m) => m.from === 3);
     expect(step).toBeDefined();
     expect(step!.describe).toMatch(/http/);
@@ -505,7 +505,7 @@ describe("schema 4", () => {
     expect(step!.up(ops)).toEqual(ops);
   });
 
-  it("migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged", () => {
+  it("migrates a hand-written schema version 3 journal to the current version on open, its jobs unchanged", () => {
     const at = "2026-12-05T00:00:00.000Z";
     const req = request();
     const m4Job = {
@@ -545,7 +545,7 @@ describe("schema 4", () => {
     expect(header().schemaVersion).toBe(3);
 
     const s = store();
-    expect(header()).toEqual({ type: "header", schemaVersion: 5 });
+    expect(header()).toEqual({ type: "header", schemaVersion: STORE_SCHEMA_VERSION });
     expect(s.getJob("job_m4")).toEqual(m4Job);
     expect(s.getJob("job_m4")!.correlationId).toBeUndefined();
     expect(s.findByIdempotencyKey("m4-key")?.id).toBe("job_m4");
@@ -559,7 +559,7 @@ describe("schema 5", () => {
   const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
 
   it("is reached from 4 by an identity migration that names the caller context", () => {
-    expect(STORE_SCHEMA_VERSION).toBe(5);
+    expect(STORE_SCHEMA_VERSION).toBe(6);
     const step = MIGRATIONS.find((m) => m.from === 4);
     expect(step).toBeDefined();
     expect(step!.describe).toMatch(/caller/);
@@ -567,7 +567,7 @@ describe("schema 5", () => {
     expect(step!.up(ops)).toEqual(ops);
   });
 
-  it("opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to version 5", () => {
+  it("opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to the current version", () => {
     const at = "2026-12-10T00:00:00.000Z";
     const req: JobRequest = { ...request(), via: "http" };
     const m5Job = {
@@ -611,7 +611,7 @@ describe("schema 5", () => {
     expect(header().schemaVersion).toBe(4);
 
     const s = store();
-    expect(header()).toEqual({ type: "header", schemaVersion: 5 });
+    expect(header()).toEqual({ type: "header", schemaVersion: STORE_SCHEMA_VERSION });
     expect(s.getJob("job_m5")).toEqual(m5Job);
     expect(s.getJob("job_m5")!.caller).toBeUndefined();
     expect(s.listJobs({ correlationId: "order-7" }).map((job) => job.id)).toEqual(["job_m5"]);
@@ -619,6 +619,110 @@ describe("schema 5", () => {
     expect(s.events("job_m5")).toEqual([created]);
     s.close();
     expect(store({ readOnly: true }).getJob("job_m5")).toEqual(m5Job);
+  });
+});
+
+describe("schema 6", () => {
+  const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
+
+  it("is reached from 5 by an identity migration that names routing and the release-and-reserve step", () => {
+    expect(STORE_SCHEMA_VERSION).toBe(6);
+    const step = MIGRATIONS.find((m) => m.from === 5);
+    expect(step).toBeDefined();
+    expect(step!.describe).toMatch(/routing/);
+    expect(step!.describe).toMatch(/releases/);
+    const ops = [{ op: "budget" as const, kind: "reserve" as const, jobId: "job_x", usd: "0.10" }];
+    expect(step!.up(ops)).toEqual(ops);
+  });
+
+  it("opens a hand-written schema version 5 journal with its jobs unchanged and no routing, and migrates it to version 6", () => {
+    const at = "2026-12-11T00:00:00.000Z";
+    const req: JobRequest = { ...request(), via: "http" };
+    const m6Job = {
+      id: "job_m6",
+      operation: req.operation,
+      request: req,
+      requestHash: hashJobRequest(req),
+      provider: "mock",
+      model: null,
+      state: "completed",
+      history: [
+        { from: null, to: "queued", at, reason: "submitted", attempt: 1 },
+        { from: "queued", to: "running", at, reason: "started", attempt: 1 },
+        { from: "running", to: "completed", at, reason: "the operation completed", attempt: 1 },
+      ],
+      attempts: 1,
+      external: null,
+      takeId: null,
+      artifacts: [],
+      error: null,
+      cancelError: null,
+      idempotencyKey: "m6-key",
+      cost: null,
+      receipt: null,
+      policy: { outcome: "allowed", rules: [] },
+      correlationId: "order-9",
+      caller: { application: "Studio app", correlationId: "order-9" },
+      createdAt: at,
+      updatedAt: at,
+    };
+    const created = { seq: 1, jobId: "job_m6", at, type: "created", state: "queued", data: { operation: req.operation, attempt: 1 } };
+    const ops = [
+      { op: "put", job: m6Job },
+      { op: "event", event: created },
+    ];
+    const tx = { seq: 1, at, ops, crc: crc32(Buffer.from(JSON.stringify(ops), "utf-8")) };
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${JSON.stringify({ type: "header", schemaVersion: 5 })}\n${JSON.stringify(tx)}\n`, { mode: 0o600 });
+
+    const ro = store({ readOnly: true });
+    expect(ro.getJob("job_m6")).toEqual(m6Job);
+    expect(header().schemaVersion).toBe(5);
+
+    const s = store();
+    expect(header()).toEqual({ type: "header", schemaVersion: 6 });
+    expect(s.getJob("job_m6")).toEqual(m6Job);
+    expect(s.getJob("job_m6")!.routing).toBeUndefined();
+    expect(s.getJob("job_m6")!.request.routing).toBeUndefined();
+    // A request without routing hashes as it did before routing existed.
+    expect(hashJobRequest(req)).toBe(m6Job.requestHash);
+    expect(s.findByIdempotencyKey("m6-key")?.id).toBe("job_m6");
+    expect(s.events("job_m6")).toEqual([created]);
+    s.close();
+    expect(store({ readOnly: true }).getJob("job_m6")).toEqual(m6Job);
+  });
+
+  it("hashes a routing member only when the request has one, and keeps a job's routing decision through reopen", () => {
+    const plain = request();
+    const routed: JobRequest = { ...plain, params: { prompt: "a red kite", output: "kite.png" }, routing: { policy: "cheapest" } };
+    const unrouted: JobRequest = { ...routed, routing: undefined };
+    expect(hashJobRequest(routed)).not.toBe(hashJobRequest(unrouted));
+    expect(hashJobRequest({ ...routed, routing: { policy: "cheapest" } })).toBe(hashJobRequest(routed));
+    expect(hashJobRequest({ ...routed, routing: { policy: "cheapest", execution: "cloud_only" } })).not.toBe(hashJobRequest(routed));
+
+    const decision = {
+      version: "1" as const,
+      operation: "image.generate" as const,
+      requested: { provider: null, model: null },
+      policy: "cheapest" as const,
+      placement: { requested: null, policyLocalOnly: false, effective: "any" as const },
+      candidates: [],
+      winner: null,
+      rule: "cheapest: the lowest catalog estimate among eligible candidates",
+    };
+    const s = store();
+    const job = s.createJob({ request: routed, routing: decision });
+    expect(job.request.routing).toEqual({ policy: "cheapest" });
+    expect(job.routing).toEqual(decision);
+    s.transition(job.id, "running");
+    const step = { attempt: 1, from: "openai", to: "gemini", kind: "rate-limit", outcome: "taken" as const, estimateUsd: "0.04" };
+    const moved = s.transition(job.id, "queued", { routing: { ...decision, fallback: [step] }, provider: "gemini" }, "fallback");
+    expect(moved.attempts).toBe(2);
+    expect(moved.history.at(-1)).toMatchObject({ from: "running", to: "queued", reason: "fallback", attempt: 2 });
+    s.close();
+    const reopened = store();
+    expect(reopened.getJob(job.id)!.routing).toEqual({ ...decision, fallback: [step] });
+    expect(reopened.getJob(job.id)!.requestHash).toBe(hashJobRequest(routed));
   });
 });
 

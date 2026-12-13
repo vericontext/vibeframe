@@ -278,6 +278,46 @@ describe("reservations on transitions", () => {
     expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
   });
 
+  it("releases a failed attempt's hold and reserves the fallback candidate's in one commit, counting the released hold as gone", () => {
+    const s = store();
+    const job = s.createJob({ request: request(), reserve: { usd: "0.40", limit: "1.00" } });
+    s.createJob({ request: request("other"), reserve: { usd: "0.30", limit: "1.00" } });
+    s.transition(job.id, "running");
+    // 0.70 fits only because the job's own 0.40 is released in the same commit (1.00 - 0.30 = 0.70).
+    const lines = readFileSync(journal(), "utf-8").split("\n").filter(Boolean).length;
+    const moved = s.transition(job.id, "queued", { provider: "runway" }, "fallback", {
+      releaseAndReserve: { usd: "0.70", limit: "1.00" },
+    });
+    expect(readFileSync(journal(), "utf-8").split("\n").filter(Boolean)).toHaveLength(lines + 1);
+    expect(moved).toMatchObject({ state: "queued", attempts: 2, reservation: { usd: "0.70", state: "reserved" } });
+    const events = s.events(job.id).slice(-3);
+    expect(events.map((e) => e.type)).toEqual(["transition", "released", "reserved"]);
+    expect(events[1].data).toMatchObject({ usd: "0.40" });
+    expect(events[2].data).toEqual({ usd: "0.70", limit: "1.00" });
+    expect(s.budget("1.00")).toEqual({ limit: "1.00", reserved: "1.00", settled: "0.00", remaining: "0.00" });
+
+    s.close();
+    expect(store().budget("1.00")).toEqual({ limit: "1.00", reserved: "1.00", settled: "0.00", remaining: "0.00" });
+  });
+
+  it("leaves the job and its open hold untouched when the fallback candidate's reservation does not fit", () => {
+    const s = store();
+    const job = s.createJob({ request: request(), reserve: { usd: "0.40", limit: "1.00" } });
+    s.createJob({ request: request("other"), reserve: { usd: "0.30", limit: "1.00" } });
+    s.transition(job.id, "running");
+    const before = JSON.stringify(s.getJob(job.id));
+    const bytes = readFileSync(journal());
+
+    const error = thrown(() =>
+      s.transition(job.id, "queued", {}, "fallback", { releaseAndReserve: { usd: "0.71", limit: "1.00" } })
+    );
+    expect(error.code).toBe("BUDGET_EXCEEDED");
+    expect(error.data).toEqual({ estimate: "0.71", remaining: "0.70", limit: "1.00" });
+    expect(readFileSync(journal()).equals(bytes)).toBe(true);
+    expect(JSON.stringify(s.getJob(job.id))).toBe(before);
+    expect(s.budget("1.00")).toMatchObject({ reserved: "0.70", remaining: "0.30" });
+  });
+
   it("holds a waiting_approval job's reservation and releases it on reject", () => {
     const s = store();
     const job = s.createJob({

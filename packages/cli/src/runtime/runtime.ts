@@ -28,6 +28,7 @@ import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/confi
 import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
 import { callerContextProblem, type CallerContext } from "../execution/contract.js";
+import { parseRouting } from "../execution/routing.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { ensureRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
@@ -125,6 +126,9 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
         const caller = params.caller;
         const callerProblem = caller !== undefined ? callerContextProblem(caller) : undefined;
         if (callerProblem) return bad(callerProblem.message);
+        // A malformed routing member is the caller's usage error, refused before the engine sees it.
+        const routing = params.routing === undefined ? undefined : parseRouting(params.routing);
+        if (routing && "failure" in routing) return { ok: false, error: routing.failure };
         const result = await engine.submit({
           operation,
           params: body as Record<string, unknown>,
@@ -132,6 +136,7 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
           via,
           ...(key ? { idempotencyKey: key as string } : {}),
           ...(caller !== undefined ? { caller: { ...(caller as CallerContext) } } : {}),
+          ...(routing ? { routing: routing.routing } : {}),
         });
         return result.ok ? { ok: true, result: { job: result.job, replay: result.replay } } : { ok: false, error: result.failure };
       }

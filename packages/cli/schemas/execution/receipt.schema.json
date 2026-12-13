@@ -224,6 +224,28 @@
         "placementFallback": {
           "description": "Under prefer_local or prefer_cloud: true when the preferred side had no eligible candidate and the other side's was used.",
           "type": "boolean"
+        },
+        "fallback": {
+          "description": "Set on a durable job: each retryable provider failure of a routed attempt and whether the job moved to the next eligible candidate (taken) or not (refused, with the reason), in order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attempt", "from", "to", "kind", "outcome"],
+            "properties": {
+              "attempt": { "type": "integer", "minimum": 1 },
+              "from": { "type": "string", "minLength": 1 },
+              "to": { "$ref": "#/$defs/nullableId" },
+              "kind": { "type": "string", "minLength": 1 },
+              "outcome": { "enum": ["taken", "refused"] },
+              "reason": {
+                "description": "Why the job did not move: budget (the remaining budget does not cover the candidate's estimate), no_candidate (none is eligible), outcome_unknown (the provider may have run and billed the attempt).",
+                "enum": ["budget", "no_candidate", "outcome_unknown"]
+              },
+              "estimateUsd": { "$ref": "#/$defs/usd" },
+              "remainingUsd": { "$ref": "#/$defs/usd" }
+            }
+          }
         }
       }
     },
