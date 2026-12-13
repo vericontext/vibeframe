@@ -1,0 +1,503 @@
+{
+  "schemaVersion": "1",
+  "executionId": "exec_mxldnuf6_72adc390",
+  "operation": "video.generate",
+  "status": "completed",
+  "request": {
+    "provider": "mock",
+    "prompt": "a paper boat drifts",
+    "image": "frame.png",
+    "output": "boat.mp4",
+    "duration": 2
+  },
+  "provider": "mock",
+  "model": null,
+  "inputs": [
+    {
+      "role": "input",
+      "path": "/runtime-root/work/frame.png",
+      "hash": {
+        "algorithm": "sha256",
+        "value": "5dee33b915d93e3e0b346924301ddb667f6e54c980d28136564d5369a6bb5709"
+      },
+      "bytes": 577,
+      "mediaType": "image",
+      "mimeType": "image/png",
+      "width": 64,
+      "height": 36
+    }
+  ],
+  "outputs": [
+    {
+      "role": "output",
+      "path": "/runtime-root/work/boat.mp4",
+      "hash": {
+        "algorithm": "sha256",
+        "value": "97c6377c4cd9e47485ef2529e52a13cb8c8d9153a66376aeb6bf1658865957f6"
+      },
+      "bytes": 2904,
+      "mediaType": "video",
+      "mimeType": "video/mp4",
+      "width": 64,
+      "height": 36
+    }
+  ],
+  "timing": {
+    "startedAt": "2026-12-13T05:02:44.418Z",
+    "finishedAt": "2026-12-13T05:02:44.497Z",
+    "durationMs": 79
+  },
+  "cost": {
+    "usd": 0,
+    "currency": "USD",
+    "basis": "none",
+    "verified": true
+  },
+  "validation": {
+    "technical": {
+      "status": "passed",
+      "checks": [
+        {
+          "name": "exists",
+          "status": "passed"
+        },
+        {
+          "name": "mime",
+          "status": "passed",
+          "expected": "video/mp4",
+          "actual": "video/mp4"
+        },
+        {
+          "name": "dimensions",
+          "status": "passed",
+          "expected": "64x36",
+          "actual": "64x36"
+        }
+      ]
+    },
+    "semantic": {
+      "status": "performed"
+    }
+  },
+  "accounting": {
+    "policy": {
+      "outcome": "allowed",
+      "rules": []
+    },
+    "reservation": null,
+    "cost": {
+      "status": "confirmed",
+      "usd": "0.00",
+      "basis": "none"
+    }
+  },
+  "routing": {
+    "version": "1",
+    "operation": "video.generate",
+    "requested": {
+      "provider": "mock",
+      "model": null
+    },
+    "policy": "explicit",
+    "placement": {
+      "requested": null,
+      "policyLocalOnly": false,
+      "effective": "any"
+    },
+    "candidates": [
+      {
+        "provider": "seedance",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "grok",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "kling",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "runway",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "omni",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "mock",
+        "model": null,
+        "location": "local",
+        "estimate": {
+          "status": "estimated",
+          "usd": "0.00",
+          "basis": "none",
+          "source": "mock:mock"
+        },
+        "eligible": true,
+        "reason": {
+          "code": "eligible",
+          "message": "Can run the request."
+        }
+      }
+    ],
+    "winner": {
+      "provider": "mock",
+      "model": null,
+      "location": "local"
+    },
+    "rule": "explicit: the request named mock"
+  },
+  "outcome": {
+    "contract": {
+      "requirements": {
+        "format": "video/mp4",
+        "resolution": {
+          "width": 64,
+          "height": 36
+        },
+        "aspectRatio": "16:9",
+        "durationSeconds": {
+          "min": 1,
+          "max": 3
+        },
+        "audio": "absent",
+        "artifactCount": 1
+      },
+      "attempts": {
+        "max": 1
+      },
+      "maxSpendUsd": "0.00",
+      "semantic": {
+        "evaluator": "mock"
+      }
+    },
+    "verdicts": {
+      "execution": {
+        "status": "passed",
+        "checks": [
+          {
+            "name": "run",
+            "status": "passed",
+            "expected": "the run succeeds",
+            "actual": "succeeded"
+          }
+        ]
+      },
+      "integrity": {
+        "status": "passed",
+        "checks": [
+          {
+            "name": "exists",
+            "status": "passed",
+            "expected": "the output file exists",
+            "actual": "present"
+          },
+          {
+            "name": "non_empty",
+            "status": "passed",
+            "expected": "more than 0 bytes",
+            "actual": "2904 bytes"
+          },
+          {
+            "name": "signature",
+            "status": "passed",
+            "expected": "a known media signature",
+            "actual": "video/mp4"
+          },
+          {
+            "name": "probe",
+            "status": "passed",
+            "expected": "ffprobe reads the container and at least one stream",
+            "actual": "1 stream(s): video"
+          },
+          {
+            "name": "decode",
+            "status": "passed",
+            "expected": "every stream decodes",
+            "actual": "decoded"
+          }
+        ]
+      },
+      "technical": {
+        "status": "passed",
+        "checks": [
+          {
+            "name": "exists",
+            "status": "passed",
+            "expected": "the output file exists",
+            "actual": "present"
+          },
+          {
+            "name": "mime",
+            "status": "passed",
+            "expected": "video/mp4",
+            "actual": "video/mp4"
+          },
+          {
+            "name": "dimensions",
+            "status": "passed",
+            "expected": "64x36",
+            "actual": "64x36"
+          }
+        ]
+      },
+      "compliance": {
+        "status": "passed",
+        "checks": [
+          {
+            "name": "format",
+            "status": "passed",
+            "expected": "video/mp4",
+            "actual": "video/mp4 (ffprobe: mov,mp4,m4a,3gp,3g2,mj2)"
+          },
+          {
+            "name": "resolution",
+            "status": "passed",
+            "expected": "64x36",
+            "actual": "64x36"
+          },
+          {
+            "name": "aspect_ratio",
+            "status": "passed",
+            "expected": "16:9 (within 1%)",
+            "actual": "16:9 (64x36)"
+          },
+          {
+            "name": "duration",
+            "status": "passed",
+            "expected": "1 to 3 s, inclusive, with 0.1 s tolerance",
+            "actual": "2.000 s"
+          },
+          {
+            "name": "audio",
+            "status": "passed",
+            "expected": "no audio stream",
+            "actual": "no audio stream"
+          },
+          {
+            "name": "artifact_count",
+            "status": "passed",
+            "expected": "1",
+            "actual": "1"
+          }
+        ]
+      }
+    },
+    "semantic": {
+      "status": "passed",
+      "evaluator": {
+        "id": "mock",
+        "version": "1"
+      },
+      "probabilistic": true,
+      "score": 1,
+      "issues": [],
+      "limitations": [
+        "A deterministic stand-in: it does not look at the pixels or the sound.",
+        "It checks only that the artifact is the kind of media the operation makes (it records whether the request has a prompt); its score says nothing about whether the content matches the prompt."
+      ],
+      "evidence": [
+        "artifact sha256 97c6377c4cd9e47485ef2529e52a13cb8c8d9153a66376aeb6bf1658865957f6",
+        "media type video (video/mp4)",
+        "prompt 19 characters"
+      ]
+    },
+    "attempts": [
+      {
+        "attempt": 1,
+        "provider": "mock",
+        "model": null,
+        "outputs": [
+          {
+            "role": "output",
+            "path": "/runtime-root/work/boat.mp4",
+            "hash": {
+              "algorithm": "sha256",
+              "value": "97c6377c4cd9e47485ef2529e52a13cb8c8d9153a66376aeb6bf1658865957f6"
+            },
+            "bytes": 2904,
+            "mediaType": "video",
+            "mimeType": "video/mp4",
+            "width": 64,
+            "height": 36
+          }
+        ],
+        "cost": {
+          "status": "confirmed",
+          "usd": "0.00",
+          "basis": "none"
+        },
+        "verdicts": {
+          "execution": {
+            "status": "passed",
+            "checks": [
+              {
+                "name": "run",
+                "status": "passed",
+                "expected": "the run succeeds",
+                "actual": "succeeded"
+              }
+            ]
+          },
+          "integrity": {
+            "status": "passed",
+            "checks": [
+              {
+                "name": "exists",
+                "status": "passed",
+                "expected": "the output file exists",
+                "actual": "present"
+              },
+              {
+                "name": "non_empty",
+                "status": "passed",
+                "expected": "more than 0 bytes",
+                "actual": "2904 bytes"
+              },
+              {
+                "name": "signature",
+                "status": "passed",
+                "expected": "a known media signature",
+                "actual": "video/mp4"
+              },
+              {
+                "name": "probe",
+                "status": "passed",
+                "expected": "ffprobe reads the container and at least one stream",
+                "actual": "1 stream(s): video"
+              },
+              {
+                "name": "decode",
+                "status": "passed",
+                "expected": "every stream decodes",
+                "actual": "decoded"
+              }
+            ]
+          },
+          "technical": {
+            "status": "passed",
+            "checks": [
+              {
+                "name": "exists",
+                "status": "passed",
+                "expected": "the output file exists",
+                "actual": "present"
+              },
+              {
+                "name": "mime",
+                "status": "passed",
+                "expected": "video/mp4",
+                "actual": "video/mp4"
+              },
+              {
+                "name": "dimensions",
+                "status": "passed",
+                "expected": "64x36",
+                "actual": "64x36"
+              }
+            ]
+          },
+          "compliance": {
+            "status": "passed",
+            "checks": [
+              {
+                "name": "format",
+                "status": "passed",
+                "expected": "video/mp4",
+                "actual": "video/mp4 (ffprobe: mov,mp4,m4a,3gp,3g2,mj2)"
+              },
+              {
+                "name": "resolution",
+                "status": "passed",
+                "expected": "64x36",
+                "actual": "64x36"
+              },
+              {
+                "name": "aspect_ratio",
+                "status": "passed",
+                "expected": "16:9 (within 1%)",
+                "actual": "16:9 (64x36)"
+              },
+              {
+                "name": "duration",
+                "status": "passed",
+                "expected": "1 to 3 s, inclusive, with 0.1 s tolerance",
+                "actual": "2.000 s"
+              },
+              {
+                "name": "audio",
+                "status": "passed",
+                "expected": "no audio stream",
+                "actual": "no audio stream"
+              },
+              {
+                "name": "artifact_count",
+                "status": "passed",
+                "expected": "1",
+                "actual": "1"
+              }
+            ]
+          }
+        },
+        "semantic": {
+          "status": "passed",
+          "evaluator": {
+            "id": "mock",
+            "version": "1"
+          },
+          "probabilistic": true,
+          "score": 1,
+          "issues": [],
+          "limitations": [
+            "A deterministic stand-in: it does not look at the pixels or the sound.",
+            "It checks only that the artifact is the kind of media the operation makes (it records whether the request has a prompt); its score says nothing about whether the content matches the prompt."
+          ],
+          "evidence": [
+            "artifact sha256 97c6377c4cd9e47485ef2529e52a13cb8c8d9153a66376aeb6bf1658865957f6",
+            "media type video (video/mp4)",
+            "prompt 19 characters"
+          ]
+        }
+      }
+    ],
+    "submissions": 1,
+    "stopReason": "outcome_met"
+  }
+}

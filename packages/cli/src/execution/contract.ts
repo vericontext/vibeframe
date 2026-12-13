@@ -12,6 +12,7 @@
 
 import type { StructuredError } from "../commands/output.js";
 import type { CostStatus, PolicyDecision, Reservation } from "../policy/accounting.js";
+import type { OutcomeContract, ReceiptOutcome } from "./outcome.js";
 import type { RoutingDecision, RoutingRequest } from "./routing.js";
 
 export const CONTRACT_VERSION = "1";
@@ -104,6 +105,13 @@ export interface ExecutionRequest {
    * provider named in the params is honoured or refused, never replaced.
    */
   routing?: RoutingRequest;
+  /**
+   * What the artifact must be (requirements measured with ffprobe), how
+   * many attempts a durable job may make to meet it, and the most they may
+   * cost together (see outcome.ts). Without it a request runs and is
+   * receipted as before.
+   */
+  outcome?: OutcomeContract;
 }
 
 export interface ExecutionContext {
@@ -203,7 +211,12 @@ export interface Receipt {
   schemaVersion: typeof CONTRACT_VERSION;
   executionId: string;
   operation: OperationId;
-  status: "completed" | "failed";
+  /**
+   * `partial` only under an outcome contract: the run delivered whole
+   * artifacts, but they do not meet a requirement (or there are fewer than
+   * asked for).
+   */
+  status: "completed" | "partial" | "failed";
   /** The parameters as asked. */
   request: Record<string, unknown>;
   provider: string | null;
@@ -214,7 +227,8 @@ export interface Receipt {
   cost: ReceiptCost;
   validation: {
     technical: { status: "passed" | "failed" | "skipped"; checks: ValidationCheck[] };
-    semantic: { status: "not-performed" };
+    /** `performed` only when an outcome contract's semantic evaluator ran; its result is in `outcome.semantic`. */
+    semantic: { status: "not-performed" | "performed" };
   };
   /** Operation data that is not a file, e.g. the probe of media.inspect. */
   result?: Record<string, unknown>;
@@ -230,6 +244,8 @@ export interface Receipt {
   accounting?: ReceiptAccounting;
   /** How the provider was chosen: every candidate with its reason, the winner and the rule. Absent on receipts from before routing. */
   routing?: RoutingDecision;
+  /** The outcome contract, the four verdicts, the semantic record and every attempt's evidence. Absent on a request without a contract. */
+  outcome?: ReceiptOutcome;
   error?: { code: string; message: string; kind?: string };
 }
 

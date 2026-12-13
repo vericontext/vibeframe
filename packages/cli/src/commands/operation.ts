@@ -7,7 +7,8 @@
  * parameter, provider, or model, or a policy refusal, is a structured error
  * and nothing is written. A run prints its receipt: what ran, the input and
  * output artifacts by sha256, the cost with its basis, and technical
- * validation. A failed run exits non-zero with the receipt in the error's
+ * validation. A failed run, or a partial one (its output misses its
+ * outcome contract), exits non-zero with the receipt in the error's
  * data.receipt.
  *
  * `validate` and `estimate` call the contract's own entry points: they make
@@ -158,7 +159,7 @@ addRoutingOptions(
   }
   if (!result.ok) exitWithRefusal(result.failure);
   const { receipt } = result;
-  if (receipt.status === "failed") exitWithError(receiptFailure(receipt));
+  if (receipt.status !== "completed") exitWithError(receiptFailure(receipt));
   if (isJsonMode()) {
     outputSuccess({
       command: "operation execute",

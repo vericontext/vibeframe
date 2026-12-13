@@ -95,7 +95,7 @@ export const operationExecuteTool = defineTool({
     const result = await executeOperation(requestOf(args), { cwd: ctx.workingDirectory, via: "mcp" });
     if (!result.ok) return { success: false, error: result.failure.error, failure: result.failure };
     const { receipt } = result;
-    if (receipt.status === "failed") {
+    if (receipt.status !== "completed") {
       const failure = receiptFailure(receipt);
       return { success: false, error: failure.error, failure };
     }
