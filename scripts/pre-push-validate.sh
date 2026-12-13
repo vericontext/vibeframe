@@ -71,11 +71,11 @@ if [ -n "$HARDCODED" ]; then
   ERRORS+=("Hardcoded version fallback in web app: $HARDCODED")
 fi
 
-# 4. MODELS.md SSOT — no stale model IDs in canonical or generated skills.
+# 4. Model catalog SSOT - no stale model IDs in canonical or generated skills.
 STALE=$(grep -rn "claude-opus-4-5\|claude-sonnet-4-20\|claude-3-5-haiku\|kling-v1-5" \
   "$PROJECT_DIR/.agents/skills/" "$PROJECT_DIR/.claude/skills/" 2>/dev/null || true)
 if [ -n "$STALE" ]; then
-  ERRORS+=("Stale model IDs in agent skills. Update to match MODELS.md: $STALE")
+  ERRORS+=("Stale model IDs in agent skills. Update to match docs/models.md: $STALE")
 fi
 
 # 5. SSOT count sync — tool/provider counts in docs must match source.
@@ -127,8 +127,8 @@ gated_check "docs/cli-reference.md is stale" \
   "pnpm -F @vibeframe/cli build && pnpm gen:reference" \
   pnpm gen:reference:check
 
-# 12. MODELS.md catalog section sync.
-gated_check "MODELS.md catalog section is stale" \
+# 12. docs/models.md catalog section sync.
+gated_check "docs/models.md catalog section is stale" \
   "pnpm gen:models" \
   pnpm gen:models:check
 
