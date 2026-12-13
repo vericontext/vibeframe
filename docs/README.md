@@ -45,6 +45,10 @@ vibe host setup claude-desktop ~/dev/videos --write
 - [Projects](projects.md) - project files, profiles, and backend metadata.
 - [Composition engine boundary](hyperframes.md) - how VibeFrame relates to
   Remotion and Hyperframes.
+- [Migrating to the execution layer](migration/execution-engine.md) - what the
+  experimental execution layer means for existing CLI users.
+- [Media workflows](workflows.md) and [HTTP execution API and SDK](execution-api.md) -
+  the experimental workflow format, runtime API and SDK.
 
 Historical plans, audit notes, and one-off launch drafts are not kept here
 because they age quickly and confuse new contributors.
