@@ -3,7 +3,9 @@
  * take paths (only `fetch` is faked).
  *
  * The contract: a clip is requested at the project's aspect, and its stills
- * at a matching size. A clip animated from a keyframe is tied to that
+ * at a matching size. A keyframe is the clip's first frame, so a provider
+ * that takes an aspect ratio is asked for the clip's ratio; a keyframe made
+ * before that is kept. A clip animated from a keyframe is tied to that
  * keyframe's bytes, not just its prompt: putting a different keyframe in the
  * slot (a promoted take, a regenerated still) regenerates the clip instead
  * of reusing the old one from the slot or the content cache. A clip built
@@ -17,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FAKE_PNG, createFakeProviderNetwork, jsonResponse, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
 import { __setFfmpegToolsForTests } from "../commands/_shared/ffmpeg-gate.js";
-import { videoCacheDescriptor } from "../commands/_shared/build-cache.js";
+import { imageRatioForSize, keyframeCacheDescriptor, videoCacheDescriptor } from "../commands/_shared/build-cache.js";
 import { readAssetMetadata, writeAssetMetadata } from "../commands/_shared/build-asset-metadata.js";
 import { projectConfigJson } from "../commands/_shared/project-config.js";
 import { executeSceneBuild } from "../commands/_shared/scene-build.js";
@@ -31,18 +33,19 @@ let net: FakeProviderNetwork;
 let images = 0;
 const savedEnv = { ...process.env };
 
-function project(aspect: "16:9" | "9:16"): void {
+function project(aspect: "16:9" | "9:16", image = "openai"): void {
   writeFileSync(join(projectDir, "vibe.config.json"), projectConfigJson({ name: "inputs", aspect }));
   writeFileSync(
     join(projectDir, "STORYBOARD.md"),
-    "---\nproject: inputs\nproviders:\n  video: grok\n---\n\n## Beat pond - Pond\n\n```yaml\nduration: 5\nkeyframe: A paper boat on a still pond\nvideo: The boat drifts\n```\n"
+    `---\nproject: inputs\nproviders:\n  video: grok\n  image: ${image}\n---\n` +
+    "\n## Beat pond - Pond\n\n```yaml\nduration: 5\nkeyframe: A paper boat on a still pond\nvideo: The boat drifts\n```\n"
   );
 }
 
 beforeEach(() => {
   __setFfmpegToolsForTests(true);
   for (const key of ["FAL_API_KEY", "KLING_API_KEY", "GOOGLE_API_KEY", "RUNWAY_API_SECRET", "ELEVENLABS_API_KEY"]) delete process.env[key];
-  Object.assign(process.env, { XAI_API_KEY: "test-xai", OPENAI_API_KEY: "test-openai" });
+  Object.assign(process.env, { XAI_API_KEY: "test-xai", OPENAI_API_KEY: "test-openai", GOOGLE_API_KEY: "test-google" });
   delete process.env.VIBE_TAKES;
   projectDir = mkdtempSync(join(tmpdir(), "vibe-video-inputs-"));
   mkdirSync(join(projectDir, "compositions"), { recursive: true });
@@ -82,6 +85,51 @@ describe("a clip is made at the project's aspect", () => {
     expect(clipRequests().map((r) => (r.body as { aspect_ratio?: string }).aspect_ratio)).toEqual(["16:9"]);
     const still = net.requests.find((r) => r.host === "api.openai.com");
     expect((still?.body as { size?: string }).size).toBe("1536x1024");
+  });
+});
+
+describe("a keyframe is made at its clip's ratio", () => {
+  const geminiRatios = () =>
+    net.requests
+      .filter((r) => r.host === "generativelanguage.googleapis.com")
+      .map((r) => (r.body as { generationConfig?: { imageConfig?: { aspectRatio?: string } } }).generationConfig?.imageConfig?.aspectRatio);
+
+  it("a 16:9 project asks Gemini for a 16:9 keyframe, not the 3:2 of the OpenAI size", async () => {
+    project("16:9", "gemini");
+    const report = await build();
+    expect(report.success).toBe(true);
+    expect(geminiRatios()).toEqual(["16:9"]);
+    expect(clipRequests().map((r) => (r.body as { aspect_ratio?: string }).aspect_ratio)).toEqual(["16:9"]);
+  });
+
+  it("a 9:16 project asks Gemini for a 9:16 keyframe", async () => {
+    project("9:16", "gemini");
+    await build();
+    expect(geminiRatios()).toEqual(["9:16"]);
+  });
+
+  it("keeps a keyframe made at the size's ratio, and its clip, unpaid", async () => {
+    project("16:9", "gemini");
+    await build();
+    // What an earlier build wrote: the keyframe keyed by the 3:2 ratio of 1536x1024.
+    const metadata = readAssetMetadata(projectDir, "keyframe", "pond")!;
+    const legacy = keyframeCacheDescriptor({
+      beatId: "pond",
+      cue: "A paper boat on a still pond",
+      provider: "gemini",
+      quality: "hd",
+      size: "1536x1024",
+      ratio: imageRatioForSize("1536x1024"),
+      characters: [],
+    });
+    await writeAssetMetadata({ ...metadata, projectDir, kind: "keyframe", beatId: "pond", cacheKey: legacy.key, canonicalPath: metadata.canonicalPath });
+
+    const plan = await createBuildPlan({ projectDir, stage: "assets" });
+    expect(plan.beats[0].assets.keyframe).toMatchObject({ willGenerate: false });
+    expect(plan.beats[0].assets.video).toMatchObject({ willGenerate: false });
+    const report = await build();
+    expect(report.beats[0]).toMatchObject({ keyframeStatus: "cached", videoStatus: "cached" });
+    expect([geminiRatios().length, clipRequests().length]).toEqual([1, 1]);
   });
 });
 

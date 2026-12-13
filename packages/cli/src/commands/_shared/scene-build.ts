@@ -84,7 +84,7 @@ import {
 import {
   backdropCacheDescriptor,
   characterCacheDescriptor,
-  keyframeCacheDescriptor,
+  keyframeCacheKeys,
   type BuildAssetKind,
   imageRatioForSize,
   musicCacheDescriptor,
@@ -2369,9 +2369,10 @@ async function ensureKeyframe(
   const rel = `assets/keyframe-${beat.id}.png`;
   const abs = join(ctx.projectDir, rel);
   const size = ctx.imageSize ?? "1536x1024";
-  const ratio = imageRatioForSize(size);
+  // A keyframe is its clip's first frame, so it is made at the clip's ratio.
+  const ratio = ctx.videoRatio;
   const metadataOptions = { quality: ctx.imageQuality, size, ratio };
-  const cache = keyframeCacheDescriptor({
+  const { descriptor: cache, legacyKey } = keyframeCacheKeys({
     beatId: beat.id,
     cue: keyframeCue,
     provider: ctx.imageProvider,
@@ -2394,6 +2395,7 @@ async function ensureKeyframe(
         provider: ctx.imageProvider,
         options: metadataOptions,
         cacheKey: cache.key,
+        legacyCacheKey: legacyKey,
       })
     ) {
       return { status: "cached", rel };
