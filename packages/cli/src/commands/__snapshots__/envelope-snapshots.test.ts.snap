@@ -2511,12 +2511,16 @@ exports[`CLI --describe schemas (drift detection) > vibe job cancel --describe 1
         "description": "Job id",
         "type": "string",
       },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile",
         "type": "string",
       },
       "stateDir": {
@@ -2549,12 +2553,16 @@ exports[`CLI --describe schemas (drift detection) > vibe job events --describe 1
         "description": "Job id",
         "type": "string",
       },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile",
         "type": "string",
       },
       "stateDir": {
@@ -2583,12 +2591,16 @@ exports[`CLI --describe schemas (drift detection) > vibe job inspect --describe 
         "description": "Job id",
         "type": "string",
       },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile",
         "type": "string",
       },
       "stateDir": {
@@ -2608,17 +2620,25 @@ exports[`CLI --describe schemas (drift detection) > vibe job inspect --describe 
 exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`] = `
 {
   "cost": "free",
-  "description": "List durable jobs, optionally only those in one state",
+  "description": "List durable jobs, optionally only those in one state or with one correlation id",
   "name": "job.list",
   "note": "Durable job listing; no runtime needed.",
   "parameters": {
     "properties": {
+      "correlationId": {
+        "description": "Only jobs submitted with this correlation id (the top-level one, else the caller context's), compared exactly",
+        "type": "string",
+      },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile",
         "type": "string",
       },
       "state": {
@@ -2682,12 +2702,16 @@ exports[`CLI --describe schemas (drift detection) > vibe job retry --describe 1`
         "description": "Job id",
         "type": "string",
       },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile",
         "type": "string",
       },
       "stateDir": {
@@ -2712,6 +2736,18 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
   "note": "Durable job intake; the local runtime runs the job.",
   "parameters": {
     "properties": {
+      "callerApplication": {
+        "description": "Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt",
+        "type": "string",
+      },
+      "callerCorrelationId": {
+        "description": "Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it",
+        "type": "string",
+      },
+      "callerProjectRef": {
+        "description": "Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted",
+        "type": "string",
+      },
       "idempotencyKey": {
         "description": "Same key and request returns the existing job; same key with a different request is refused",
         "type": "string",
@@ -2724,12 +2760,16 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "description": "Operation parameters as a JSON object",
         "type": "string",
       },
+      "runtimeProfile": {
+        "description": "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token",
+        "type": "string",
+      },
       "runtimeToken": {
-        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile",
         "type": "string",
       },
       "runtimeUrl": {
-        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir. A relative output in --params then resolves in the runtime's job workspace, not this directory",
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile. A relative output in --params then resolves in the runtime's job workspace, not this directory",
         "type": "string",
       },
       "stateDir": {

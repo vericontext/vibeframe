@@ -1833,8 +1833,9 @@ Cost tier: `free`
 
 - `id` _(string)_ **required** - Job id
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 #### `vibe job events`
 
@@ -1850,8 +1851,9 @@ Cost tier: `free`
 - `id` _(string)_ **required** - Job id
 - `after` _(string)_ - Only events with a sequence number greater than this
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 #### `vibe job inspect`
 
@@ -1866,12 +1868,13 @@ Cost tier: `free`
 
 - `id` _(string)_ **required** - Job id
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 #### `vibe job list`
 
-List durable jobs, optionally only those in one state
+List durable jobs, optionally only those in one state or with one correlation id
 
 Product surface: `agent`
 Note: Durable job listing; no runtime needed.
@@ -1881,9 +1884,11 @@ Cost tier: `free`
 **Parameters:**
 
 - `state` _(string)_ - Only jobs in this state, e.g. queued, waiting_external, completed
+- `correlationId` _(string)_ - Only jobs submitted with this correlation id (the top-level one, else the caller context's), compared exactly
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 #### `vibe job reject`
 
@@ -1914,8 +1919,9 @@ Cost tier: `high`
 - `id` _(string)_ **required** - Job id
 - `acknowledgeUnknown` _(boolean)_ - Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 #### `vibe job submit`
 
@@ -1932,9 +1938,13 @@ Cost tier: `high`
 - `params` _(string)_ - Operation parameters as a JSON object
 - `idempotencyKey` _(string)_ - Same key and request returns the existing job; same key with a different request is refused
 - `wait` _(boolean)_ - Wait until the job is finished (or its outcome is unknown) and print its final state
+- `callerApplication` _(string)_ - Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt
+- `callerCorrelationId` _(string)_ - Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it
+- `callerProjectRef` _(string)_ - Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
-- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir. A relative output in --params then resolves in the runtime's job workspace, not this directory
-- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile. A relative output in --params then resolves in the runtime's job workspace, not this directory
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
+- `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
 
 ### `runtime`
 

@@ -27,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/config.js";
 import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
+import { CALLER_FIELDS, MAX_CALLER_FIELD_LENGTH, type CallerContext } from "../execution/contract.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { ensureRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
@@ -103,6 +104,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/** A caller context as the execution API accepts it: known fields, each a non-empty bounded string. */
+function isCallerContext(value: unknown): value is CallerContext {
+  return (
+    isObject(value) &&
+    Object.entries(value).every(
+      ([name, member]) =>
+        (CALLER_FIELDS as readonly string[]).includes(name) && typeof member === "string" && member.length > 0 && member.length <= MAX_CALLER_FIELD_LENGTH,
+    )
+  );
+}
+
 /** The runtime's request handler: checks each method's params and hands them to the engine or the workflow orchestrator. */
 function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOrchestrator, nonce: string) {
   return async (method: RuntimeMethod, params: Record<string, unknown>): Promise<HandlerResult> => {
@@ -121,7 +133,16 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
         if (!via || !VIAS.includes(via)) return bad('submit needs via "cli" or "mcp".');
         if (!body || typeof body !== "object" || Array.isArray(body)) return bad("submit params must be a JSON object.");
         if (key !== undefined && (typeof key !== "string" || key.length === 0)) return bad("idempotencyKey must be a non-empty string.");
-        const result = await engine.submit({ operation, params: body as Record<string, unknown>, cwd, via, ...(key ? { idempotencyKey: key as string } : {}) });
+        const caller = params.caller;
+        if (caller !== undefined && !isCallerContext(caller)) return bad(`caller must be an object of ${CALLER_FIELDS.join(", ")}, each a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.`);
+        const result = await engine.submit({
+          operation,
+          params: body as Record<string, unknown>,
+          cwd,
+          via,
+          ...(key ? { idempotencyKey: key as string } : {}),
+          ...(caller !== undefined ? { caller: { ...caller } } : {}),
+        });
         return result.ok ? { ok: true, result: { job: result.job, replay: result.replay } } : { ok: false, error: result.failure };
       }
       case "cancel": {

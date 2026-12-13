@@ -15,6 +15,10 @@
  * `runtimeRunning: true` where a read reports it, and the `runtimeUrl`
  * they used.
  *
+ * `submit` takes the caller's opaque context (`caller`) and `list` filters
+ * by correlation id; over a URL both go to the API, locally to the same
+ * engine and store inputs, so the two paths store and find the same jobs.
+ *
  * The policy file is read here and written only by `executePolicySet`,
  * which the CLI calls and no MCP tool does: an agent can read the policy
  * and the budget but never set or loosen them.
@@ -23,6 +27,7 @@
 import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
+import { CALLER_FIELDS, MAX_CALLER_FIELD_LENGTH, type CallerContext } from "../execution/contract.js";
 import { runtimeLiveness } from "../jobs/lock.js";
 import { policyPath, readRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
@@ -118,12 +123,12 @@ async function remoteJob(target: RuntimeTarget, id: string): Promise<Remote<Job>
   return { ok: true, value: (called.result as { job: Job }).job };
 }
 
-/** Every job the runtime lists (in one state, when given), walking every page. */
-async function remoteJobs(target: RuntimeTarget, state?: string): Promise<Remote<Job[]>> {
+/** Every job the runtime lists (in one state, with one correlation id, when given), walking every page. */
+async function remoteJobs(target: RuntimeTarget, state?: string, correlationId?: string): Promise<Remote<Job[]>> {
   const jobs: Job[] = [];
   let cursor: string | undefined;
   do {
-    const called = await callApi(target, "GET", "/v1/jobs", { query: { limit: REMOTE_PAGE_LIMIT, state, cursor } });
+    const called = await callApi(target, "GET", "/v1/jobs", { query: { limit: REMOTE_PAGE_LIMIT, state, correlationId, cursor } });
     if (!called.ok) return { ok: false, failure: executorFailure(called.failure) };
     const page = called.result as { jobs: Job[]; nextCursor: string | null };
     jobs.push(...page.jobs);
@@ -158,7 +163,7 @@ async function submitRemote(target: RuntimeTarget, options: JobSubmitOptions): P
   if (!runtime.ok) return runtime.failure;
   const { stateDir, runtimeUrl } = runtime.value;
   const called = await callApi(target, "POST", "/v1/jobs", {
-    body: { operation: options.operation, params: options.params ?? {} },
+    body: { operation: options.operation, params: options.params ?? {}, ...(options.caller !== undefined ? { caller: options.caller } : {}) },
     ...(options.idempotencyKey !== undefined ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
   });
   if (!called.ok) return executorFailure(called.failure);
@@ -187,6 +192,11 @@ export interface JobSubmitOptions extends StateDirOption, RuntimeTargetOption {
   cwd: string;
   via: JobVia;
   idempotencyKey?: string;
+  /**
+   * The caller's opaque context, stored on the job verbatim and copied to
+   * its events and receipt; its correlationId is what `list` filters by.
+   */
+  caller?: CallerContext;
   /** Wait until the job reaches a terminal state (reading the store, not holding the runtime). */
   wait?: boolean;
   /** How long `wait` waits. Default: no limit. */
@@ -207,7 +217,23 @@ export interface JobSubmitResult {
   runtimeUrl?: string;
 }
 
+/** A usage error for a caller context the runtime would refuse, so both paths refuse it the same way. */
+function callerFailure(caller: CallerContext | undefined): ExecutorFailure | undefined {
+  if (caller === undefined) return undefined;
+  for (const [name, value] of Object.entries(caller)) {
+    if (!(CALLER_FIELDS as readonly string[]).includes(name)) {
+      return executorFailure(usageError(`caller has an unknown field "${name}".`, `Its fields are ${CALLER_FIELDS.join(", ")}.`));
+    }
+    if (typeof value !== "string" || value.length === 0 || value.length > MAX_CALLER_FIELD_LENGTH) {
+      return executorFailure(usageError(`caller.${name} must be a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.`));
+    }
+  }
+  return undefined;
+}
+
 export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSubmitResult | ExecutorFailure> {
+  const refused = callerFailure(options.caller);
+  if (refused) return refused;
   if (options.runtime) return submitRemote(options.runtime, options);
   const stateDir = resolveStateDir(options.stateDir);
   const called = await callRuntime(stateDir, "submit", {
@@ -216,6 +242,7 @@ export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSu
     cwd: options.cwd,
     via: options.via,
     ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
+    ...(options.caller !== undefined ? { caller: options.caller } : {}),
   });
   if (!called.ok) return executorFailure(called.failure);
   const { job, replay } = called.result as { job: Job; replay: boolean };
@@ -281,34 +308,52 @@ export interface JobListResult extends JobReadContext {
   counts: Record<JobState, number>;
 }
 
-export async function executeJobList(options: StateDirOption & WorkspaceScope & RuntimeTargetOption & { state?: string } = {}): Promise<JobListResult | ExecutorFailure> {
+/** Which jobs `list` returns: one state, one correlation id (the job's effective one, compared as a plain string), or both. */
+export interface JobListFilter {
+  state?: string;
+  correlationId?: string;
+}
+
+/** Whether a job passes a list filter. */
+function passes(job: Job, filter: JobListFilter): boolean {
+  return (!filter.state || job.state === filter.state) && (filter.correlationId === undefined || job.correlationId === filter.correlationId);
+}
+
+export async function executeJobList(options: StateDirOption & WorkspaceScope & RuntimeTargetOption & JobListFilter = {}): Promise<JobListResult | ExecutorFailure> {
   if (options.state !== undefined && !isJobState(options.state)) {
     return executorFailure(usageError(`Unknown job state "${options.state}". States: ${JOB_STATES.join(", ")}.`));
+  }
+  if (options.correlationId !== undefined && options.correlationId.length === 0) {
+    return executorFailure(usageError("The correlation id to list by must not be empty."));
   }
   if (options.runtime) return listRemote(options.runtime, options);
   const stateDir = resolveStateDir(options.stateDir);
   const { jobs, counts } = readStore(stateDir, (store) => {
     if (options.workspace === undefined) {
-      return { jobs: store.listJobs(options.state ? { state: options.state as JobState } : {}), counts: store.countsByState() };
+      const filter = {
+        ...(options.state ? { state: options.state as JobState } : {}),
+        ...(options.correlationId !== undefined ? { correlationId: options.correlationId } : {}),
+      };
+      return { jobs: store.listJobs(filter), counts: store.countsByState() };
     }
     const visible = store.listJobs().filter((job) => inScope(job, options));
     const scoped = Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
     for (const job of visible) scoped[job.state] += 1;
-    return { jobs: options.state ? visible.filter((job) => job.state === options.state) : visible, counts: scoped };
+    return { jobs: visible.filter((job) => passes(job, options)), counts: scoped };
   });
   jobs.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   return { success: true, jobs, counts, ...(await readContext(stateDir, jobs)) };
 }
 
 /** The list from a runtime reached by URL: every page, with the runtime's counts (or the caller's workspace's). */
-async function listRemote(target: RuntimeTarget, options: WorkspaceScope & { state?: string }): Promise<JobListResult | ExecutorFailure> {
+async function listRemote(target: RuntimeTarget, options: WorkspaceScope & JobListFilter): Promise<JobListResult | ExecutorFailure> {
   const runtime = await remoteRuntime(target);
   if (!runtime.ok) return runtime.failure;
   const zero = () => Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>;
   let jobs: Job[];
   const counts = zero();
   if (options.workspace === undefined) {
-    const listed = await remoteJobs(target, options.state);
+    const listed = await remoteJobs(target, options.state, options.correlationId);
     if (!listed.ok) return listed.failure;
     jobs = listed.value;
     for (const state of JOB_STATES) counts[state] = runtime.value.counts[state] ?? 0;
@@ -317,7 +362,7 @@ async function listRemote(target: RuntimeTarget, options: WorkspaceScope & { sta
     if (!listed.ok) return listed.failure;
     const visible = listed.value.filter((job) => inScope(job, options));
     for (const job of visible) counts[job.state] += 1;
-    jobs = options.state ? visible.filter((job) => job.state === options.state) : visible;
+    jobs = visible.filter((job) => passes(job, options));
   }
   jobs.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   return { success: true, jobs, counts, ...remoteContext(runtime.value) };
