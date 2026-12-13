@@ -95,9 +95,9 @@ The format is in [docs/take-graph.md](docs/take-graph.md).
 Most clips in a longer film get thrown away, so make them at a cheap tier first.
 
 ```bash
-vibe build film --dry-run                                   # 24 clips at the draft tier: $2.40
+vibe build film --dry-run                                   # 24 clips at the draft tier: $2.64
 vibe take sheet --project film                              # every take on one contact sheet
-vibe build film --tier final --beat b3,b7..b9 --max-cost 3  # four clips at the final tier: $2.80
+vibe build film --tier final --beat b3,b7..b9 --max-cost 3  # four clips at the final tier: $2.84
 ```
 
 The two tiers are set in `vibe.config.json`; see [docs/projects.md](docs/projects.md#draft-and-final-clips).

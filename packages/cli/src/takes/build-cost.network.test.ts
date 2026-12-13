@@ -68,7 +68,8 @@ describe("the build plan prices a clip as generate video --dry-run does", () => 
   it("Grok: 5 s of 720p at the model's per-second rate, not the $5 tier bound", async () => {
     writeFileSync(join(projectDir, "STORYBOARD.md"), storyboard("A paper boat drifts"));
     const plan = await createBuildPlan({ projectDir, stage: "assets" });
-    expect(plan.estimatedCostUsd).toBeCloseTo(5 * 0.14, 6);
+    // $0.14/s for the 5.0417 s xAI returns, rounded up to the cent: what xAI bills.
+    expect(plan.estimatedCostUsd).toBeCloseTo(0.71, 6);
   });
 
   it("Runway, which gives no estimate, keeps the tier bound", async () => {

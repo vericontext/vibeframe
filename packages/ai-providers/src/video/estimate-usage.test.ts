@@ -18,14 +18,25 @@ const ask = (rest: Partial<VideoRequest> = {}): VideoRequest => ({ prompt: "a pa
 describe("Grok estimateUsage", () => {
   const grok = new GrokProvider();
 
-  it("prices a generation at its model and resolution", () => {
-    expect(price(grok.estimateUsage(ask({ model: "grok-imagine-video-1.5-lite", durationSec: 3 })))).toBeCloseTo(0.09, 6);
-    expect(price(grok.estimateUsage(ask({ model: "grok-imagine-video-1.5-lite", durationSec: 3, resolution: "480p" })))).toBeCloseTo(0.06, 6);
+  // What xAI billed (cost_in_usd_ticks) for real generations. A clip comes back
+  // one frame longer than asked (5 s -> 5.0417 s), and the charge lands on whole
+  // cents, so pricing the asked seconds fell a cent short on 5 s clips.
+  const billed = [
+    { model: "grok-imagine-video-1.5-lite", resolution: "720p", seconds: 3, usd: 0.09 }, // probe, 2026-10-17
+    { model: "grok-imagine-video-1.5-lite", resolution: "480p", seconds: 5, usd: 0.11 }, // 13 clips, 2026-11-29 and 2026-12-13
+    { model: "grok-imagine-video-1.5", resolution: "720p", seconds: 5, usd: 0.71 }, // 12 clips, 2026-11-29 and 2026-12-13
+    { model: "grok-imagine-video-1.5", resolution: "1080p", seconds: 1, usd: 0.25 }, // probe, 2026-12-13
+  ];
+
+  it.each(billed)("never estimates below what xAI billed: $model $resolution $seconds s", ({ model, resolution, seconds, usd }) => {
+    const estimate = price(grok.estimateUsage(ask({ model, resolution, durationSec: seconds })))!;
+    expect(estimate).toBeGreaterThanOrEqual(usd);
+    expect(estimate - usd).toBeLessThanOrEqual(0.02 + 1e-9);
   });
 
-  it("prices 1080p at what xAI billed for it", () => {
-    // xAI billed $0.25 for 1 s of grok-imagine-video-1.5 at 1080p (probe, 2026-12-13).
-    expect(price(grok.estimateUsage(ask({ durationSec: 4, resolution: "1080p" })))).toBeCloseTo(1, 6);
+  it("estimates whole cents, as the reservation it becomes", () => {
+    const estimate = price(grok.estimateUsage(ask({ model: "lite", resolution: "480p", durationSec: 5 })))!;
+    expect(estimate).toBe(0.11);
   });
 
   it("prices an extension by the seconds added and an edit by the longest output, on the continuation model", () => {

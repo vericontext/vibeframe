@@ -69,7 +69,7 @@ describe("the cost cap comes from --max-cost or the project config", () => {
     setConfigCap(0.5);
     const report = await executeSceneBuild({ projectDir, stage: "assets" });
     expect(report).toMatchObject({ success: false, code: "COST_CAP_EXCEEDED" });
-    expect(report.error).toBe("Estimated cost $0.70 exceeds build.maxCostUsd (vibe.config.json) $0.50.");
+    expect(report.error).toBe("Estimated cost $0.71 exceeds build.maxCostUsd (vibe.config.json) $0.50.");
     expect(submissions()).toBe(0);
   });
 
@@ -89,17 +89,17 @@ describe("a running build stops at the cap", () => {
     // to the plan's own estimate.
     writeFileSync(join(projectDir, "STORYBOARD.md"), storyboard(5));
     const plan = await createBuildPlan({ projectDir, stage: "assets" });
-    expect(plan.estimatedCostUsd).toBeCloseTo(5 * 0.7, 6);
-    expect(GROK_USD).toBeGreaterThan(0.7);
+    expect(plan.estimatedCostUsd).toBeCloseTo(5 * 0.71, 6);
+    expect(GROK_USD).toBeGreaterThan(0.71);
 
     const report = await executeSceneBuild({ projectDir, stage: "assets", maxCostUsd: plan.estimatedCostUsd });
 
     expect(report).toMatchObject({ success: false, code: "COST_CAP_EXCEEDED" });
-    expect(report.error).toMatch(/^Stopped at the \$3\.50 cost cap: 1 paid call not made \(first: video for beat "b\d"/);
+    expect(report.error).toMatch(/^Stopped at the \$3\.55 cost cap: 1 paid call not made \(first: video for beat "b\d"/);
     expect(submissions()).toBe(4);
     const refused = report.beats.filter((beat) => beat.videoStatus === "failed");
     expect(refused).toHaveLength(1);
-    expect(refused[0].videoError).toMatch(/Not generated: video would take this build past \$3\.50 cost cap/);
+    expect(refused[0].videoError).toMatch(/Not generated: video would take this build past \$3\.55 cost cap/);
     // What was spent is what the four takes recorded, and it stays under the cap.
     const spent = (await listTakes(projectTakeStore(projectDir))).reduce((sum, take) => sum + take.cost.usd, 0);
     expect(spent).toBeCloseTo(4 * GROK_USD, 6);

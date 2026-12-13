@@ -54,7 +54,7 @@ describe("--beat names several beats", () => {
   it("plans, builds, and pays for just those beats, keeping the full report", async () => {
     const plan = await createBuildPlan({ projectDir, stage: "assets", beat: "b1,b3..b4" });
     expect(plan.beats.map((beat) => beat.id)).toEqual(["b1", "b3", "b4"]);
-    expect(plan.estimatedCostUsd).toBeCloseTo(3 * 0.7, 6);
+    expect(plan.estimatedCostUsd).toBeCloseTo(3 * 0.71, 6);
 
     const report = await executeSceneBuild({ projectDir, stage: "assets", beatId: "b1,b3..b4" });
     expect(report.success).toBe(true);
