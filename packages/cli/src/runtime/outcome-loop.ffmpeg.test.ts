@@ -224,6 +224,34 @@ describe.skipIf(!ffmpegToolsAvailable())("the bounded improvement loop", () => {
     expect(engine.budget()).toMatchObject({ reserved: "0.00" });
   });
 
+  it("AC-6: a user retry after budget_exhausted is refused against what remains of outcome.maxSpendUsd, with nothing sent or reserved", async () => {
+    const per = await grokEstimate();
+    setPolicy({ maxSpendUsd: "100.00" });
+    const sim = simulate({ video: clip.short, reportUsage: false });
+    const maxSpendUsd = formatUsd(per + per / 2n);
+    const id = await submit({ ...UNMET, attempts: { max: 3 }, maxSpendUsd });
+    const stopped = await drive(id);
+    expect(receiptOf(stopped).outcome?.stopReason).toBe("budget_exhausted");
+
+    const retried = await engine.retry(id);
+    expect(retried.ok ? "accepted" : retried.failure.code).toBe("JOB_NOT_RETRYABLE");
+    if (retried.ok) return;
+    expect(retried.failure.data).toMatchObject({ estimateUsd: formatUsd(per), remainingUsd: formatUsd(sub(parseUsd(maxSpendUsd), per)) });
+    expect(typeof retried.failure.data?.estimateUsd).toBe("string");
+    expect(typeof retried.failure.data?.remainingUsd).toBe("string");
+    await engine.tick();
+    await engine.idle();
+
+    // Nothing was written or sent: the job is as the loop left it.
+    expect(sim.counts.grok.submits).toBe(1);
+    const job = store.getJob(id)!;
+    expect(job.state).toBe("failed");
+    expect(job.attempts).toBe(1);
+    expect(job.history).toEqual(stopped.history);
+    expect(attemptSpend(receiptOf(job))).toBe(per);
+    expect(store.budget("100.00")).toMatchObject({ reserved: "0.00", settled: formatUsd(per) });
+  });
+
   it("AC-6: a first attempt whose estimate is above outcome.maxSpendUsd is refused before any submit", async () => {
     const per = await grokEstimate();
     const sim = simulate({ video: clip.short });

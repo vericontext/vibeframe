@@ -2140,6 +2140,24 @@ class Engine implements JobEngine {
     // Under an outcome contract it may replace the output the job delivered, as its dispatch will see it.
     const prepared = await this.prepareAttempt(job, job.attempts + 1, []);
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
+    // The contract's spend limit covers every attempt of the execution: a retry joins the attempts made so far.
+    const overSpend = contract !== undefined ? contractSpendRefusal(contract, prepared.estimate, job.outcome?.attempts ?? []) : undefined;
+    if (overSpend) {
+      return {
+        ok: false,
+        failure: jobError(
+          "JOB_NOT_RETRYABLE",
+          `Job ${jobId}: ${overSpend.message} Nothing was sent.`,
+          "Submit a new job to try again, with a contract whose outcome.maxSpendUsd covers another attempt.",
+          {
+            jobId,
+            maxSpendUsd: contract?.maxSpendUsd,
+            ...(overSpend.estimateUsd !== undefined ? { estimateUsd: overSpend.estimateUsd } : {}),
+            ...(overSpend.remainingUsd !== undefined ? { remainingUsd: overSpend.remainingUsd } : {}),
+          },
+        ),
+      };
+    }
     // The earlier bytes stay in the artifact store before the next attempt may replace the file.
     if (contract !== undefined) await this.keepArtifacts(job.artifacts);
     const current = this.require(jobId);
