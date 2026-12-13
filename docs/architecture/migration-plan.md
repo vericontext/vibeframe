@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5 and M6 sections, which record what those milestones built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5, M6 and M7 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -293,6 +293,50 @@ The real Eikonexus application has not been integrated, and no remote host was u
 
 M6 turns the HTTP API of M5 into something an outside application can build on: it can tie work to its own records, find it again, verify what came back and where it ran, and reach a runtime on another host.
 Capability-aware routing, outcome contracts, improvement loops, resource-aware concurrency and local execution adapters remain for later milestones, and they reach integrations through the same job, event and receipt shapes.
+
+## The M7 slice
+
+M7 adds deterministic, explainable routing and placement to the execution contract, a budget- and approval-gated fallback inside durable jobs, a local concurrency limit with a report of the machine's local resources, and one local image adapter.
+This section was added at commit `7090475` and describes what was built; the decisions and their reasons are in [ADR 0008](../adr/0008-routing-and-placement.md), and the API guide is [the execution API page](../execution-api.md#route-by-constraints).
+
+### What moved in M7
+
+- **Routing is one step of the shared path.**
+  `assess()` in `execution/execute.ts` checks every candidate provider the capability descriptor lists with the checks it already ran for one (target resolution against the descriptor and the catalog, the workspace key, the FFmpeg gate, a local endpoint's answer, `estimateFor`, `evaluatePolicy`), and the pure `decideRouting()` in `execution/routing.ts` picks the winner.
+  Validate, estimate, execute and every job step go through it, so the CLI, MCP, HTTP and the job engine get one decision.
+- **Requests take an optional routing member.**
+  `routing: {policy?, prefer?, execution?, maxCostUsd?}` states a selection policy (`cheapest`, or `preference` with an order), a placement (`local_only`, `cloud_only`, `prefer_local`, `prefer_cloud`, `any`) and a maximum cost.
+  `request.schema.json` declares it, and the contract version stays `"1"`.
+  `vibe operation validate|estimate|execute` and `vibe job submit` take `--routing`, `--routing-policy`, `--prefer`, `--execution` and `--max-cost-usd`; the `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` MCP tools, `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs` take `routing`.
+- **Every answer carries the routing decision.**
+  Validate and estimate return `routing` (every candidate with its eligibility, reason code and estimate, the winner and the rule), jobs store it as `job.routing`, and receipts carry it as an optional member of `receipt.schema.json` (still `"1"`).
+  A request no candidate can serve is refused with `NO_ELIGIBLE_PROVIDER`, and a named provider its own routing constraints exclude with `PROVIDER_NOT_ELIGIBLE`, both HTTP 422 with the decision in `data.routing`.
+- **Durable jobs fall back under the budget and the approval policy.**
+  A routed job whose attempt fails with `rate-limit` (the retryable kinds minus the ones that may have been billed) moves along a new gated `fallback` edge to the next eligible candidate, releasing its hold and reserving the candidate's estimate in one commit; too little budget fails it with `BUDGET_EXCEEDED`, and a candidate over the approval threshold waits in `waiting_approval`.
+- **The job store is at schema 6**, an identity migration from 5 that adds the optional request member `routing`, the job fields `routing` and `error.data`, and the `releaseAndReserve` budget step.
+- **The runtime bounds local work and reports its machine.**
+  `vibe runtime start --local-concurrency <n>` (default derived from CPUs and memory) keeps excess local jobs queued while remote jobs still start; `GET /v1/runtime/capabilities`, `vibe runtime status --json` and the `runtime_status` MCP tool report FFmpeg and ffprobe, CPU count, memory, free disk, configured local endpoints with their reachability, and the effective limit.
+- **One local generation adapter.**
+  `createLocalImageGenerator()` in `packages/ai-providers/src/local-image/` serves image.generate as provider `local` from an OpenAI-compatible model server on a loopback URL (`VIBEFRAME_LOCAL_IMAGE_ENDPOINT` or `localEndpoints.image` in the user config), behind the `ImageGenerator` contract and its contract suite.
+- **The SDK** types the routing member, the decision on validate, estimate, jobs and receipts, and the runtime capabilities, sends `routing` on submit, and reads the capabilities with `runtimeCapabilities()`.
+
+### What stays in M7
+
+- A request that names its provider, and a request without a routing member, run where they ran before and get the same refusals with the same codes; the decision is only added (`policy: "explicit"` or `"default"`).
+  The request hash of a job without a routing member is unchanged, and so are its events.
+- The default provider order, the resolver and the provider registries are unchanged, and the mock provider is still used only when a request names it.
+- Every route, command, flag, MCP tool and JSON envelope of M1 to M6 keeps its behavior; M7 adds one route (`GET /v1/runtime/capabilities`), options on existing commands and a member on existing tool arguments, and no MCP tool.
+- The legacy `vibe generate` and `vibe build` paths keep their provider flags and do not route, and `vibe generate image` cannot reach the local adapter.
+- Prices come from the model catalog through `estimateFor`, policy decisions from `evaluatePolicy`, and money comparisons from `policy/money.ts`; no provider list, model id or price table was added.
+- The local adapter is not in `IMAGE_GENERATOR_PROVIDERS`, the model catalog, `MODELS.md` or the provider counts, records no take and costs nothing.
+- The receipt and take versions stay `"1"`, and the take graph stays the only spend record.
+- Synchronous `vibe operation execute` does not fall back, and a job never falls back on a kind that may have been billed.
+
+### Relation to the later direction
+
+M7 makes the provider choice a stated, checkable part of the contract instead of a caller's guess, and gives the runtime the local-resource facts and limits it needs to run local work next to remote work.
+It is a deterministic baseline: it ranks by catalog price, a stated order and placement, never by quality, latency or history.
+Outcome contracts and evaluation loops, secure remote runtime work, and adaptive routing that learns from execution history remain for later milestones, and they can build on the same decision, its reason codes and the fallback steps recorded on jobs and receipts.
 
 ## What stays
 

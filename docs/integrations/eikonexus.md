@@ -154,11 +154,12 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$REQ" "$URL/v
 ```
 
 ```json
-{"schemaVersion":"1","estimate":{"operation":"video.generate","provider":"mock","model":null,"location":"local","executionMode":"sync","estimate":{"status":"estimated","usd":"0.00","basis":"none","source":"mock:mock"},"decision":{"outcome":"allowed","rules":[]},"refusal":null}}
+{"schemaVersion":"1","estimate":{"operation":"video.generate","provider":"mock","model":null,"location":"local","executionMode":"sync","estimate":{"status":"estimated","usd":"0.00","basis":"none","source":"mock:mock"},"decision":{"outcome":"allowed","rules":[]},"refusal":null,"routing":{"version":"1","operation":"video.generate","requested":{"provider":"mock","model":null},"policy":"explicit","placement":{"requested":null,"policyLocalOnly":false,"effective":"any"},"candidates":[{"provider":"seedance","model":null,"location":"remote","estimate":null,"eligible":false,"reason":{"code":"not_requested","message":"The request named mock."}},{"provider":"grok","model":null,"location":"remote","estimate":null,"eligible":false,"reason":{"code":"not_requested","message":"The request named mock."}},{"provider":"kling","model":null,"location":"remote","estimate":null,"eligible":false,"reason":{"code":"not_requested","message":"The request named mock."}},{"provider":"runway","model":null,"location":"remote","estimate":null,"eligible":false,"reason":{"code":"not_requested","message":"The request named mock."}},{"provider":"omni","model":null,"location":"remote","estimate":null,"eligible":false,"reason":{"code":"not_requested","message":"The request named mock."}},{"provider":"mock","model":null,"location":"local","estimate":{"status":"estimated","usd":"0.00","basis":"none","source":"mock:mock"},"eligible":true,"reason":{"code":"eligible","message":"Can run the request."}}],"winner":{"provider":"mock","model":null,"location":"local"},"rule":"explicit: the request named mock"}}}
 ```
 
 `decision.outcome` is what the policy would do with the request: `allowed`, or `approval_required` (see [Approval](#approval-and-cancel)); a request the policy refuses comes back with `refusal` set.
 `POST /v1/operations/validate` checks the same request without pricing it.
+`routing` says how the provider was chosen: a request that names its provider, as here, runs on it or is refused, and a request that names none may state constraints instead (cheapest, a preference order, local or cloud placement, a maximum cost), as [the execution API page](../execution-api.md#route-by-constraints) describes; the job and its receipt carry the same decision.
 Neither creates a job or writes a file, and caller context does not change either answer.
 
 ## Submit a job with caller context
@@ -168,7 +169,7 @@ BODY=$(echo "$REQ" | jq -c '. + {caller:{application:"eikonexus",correlationId:"
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -H "Idempotency-Key: shot-0042-take-1" -d "$BODY" "$URL/v1/jobs"
 ```
 
-The answer is 201 with the job; this is the start of it, and the rest is the request, history and cost fields of [the execution API page](../execution-api.md):
+The answer is 201 with the job; this is the start of it, and the rest is the request, history, cost and routing fields of [the execution API page](../execution-api.md):
 
 ```json
 {"schemaVersion":"1","job":{"id":"job_mxl6pktq_8a556909","operation":"video.generate","request":{"operation":"video.generate","params":{"provider":"mock","prompt":"the boat drifts to the left","image":"<state>/artifacts/sha256/75/75897099ae0208a08f8ac8d1c976aa28a5f722b72373f48b5ce43ea4e462f57a","duration":2,"output":"shot.mp4"},"cwd":"<state>/workspaces/ce681ad5bdb2ac3c69b3460c3b30703d","via":"http"},"provider":"mock","model":null,"state":"queued", ...,"idempotencyKey":"shot-0042-take-1", ...,"correlationId":"shot-0042","caller":{"application":"eikonexus","correlationId":"shot-0042","externalProjectRef":"projects/harbor film/scene 3"}},"replay":false}
