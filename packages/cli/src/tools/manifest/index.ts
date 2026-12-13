@@ -20,6 +20,7 @@ import { statusTools } from "./status.js";
 import { takeTools } from "./take.js";
 import { operationTools } from "./operation.js";
 import { jobTools } from "./job.js";
+import { policyTools } from "./policy.js";
 
 export const manifest: readonly AnyTool[] = [
   ...sceneTools,
@@ -37,6 +38,7 @@ export const manifest: readonly AnyTool[] = [
   ...takeTools,
   ...operationTools,
   ...jobTools,
+  ...policyTools,
 ];
 
 export {
@@ -55,4 +57,5 @@ export {
   takeTools,
   operationTools,
   jobTools,
+  policyTools,
 };

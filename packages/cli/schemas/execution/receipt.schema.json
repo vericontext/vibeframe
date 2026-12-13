@@ -77,6 +77,61 @@
     "result": { "type": "object" },
     "takeId": { "type": "string", "pattern": "^take_[0-9a-z]+_[0-9a-f]{8}$" },
     "jobId": { "description": "The durable job that ran this execution, when it ran as one.", "type": "string", "minLength": 1 },
+    "accounting": {
+      "description": "What the execution policy decided, what the shared budget held, and where the cost ended up. Amounts are decimal strings of USD; the float cost above is unchanged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "reservation", "cost"],
+      "properties": {
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "rules"],
+          "properties": {
+            "outcome": { "enum": ["allowed", "approval_required"] },
+            "rules": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "approvedBy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["via", "at"],
+              "properties": {
+                "via": { "enum": ["cli", "mcp"] },
+                "at": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
+        "reservation": {
+          "description": "The amount held against the shared budget and how it ended; null when nothing was reserved.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["usd", "state"],
+              "properties": {
+                "usd": { "$ref": "#/$defs/usd" },
+                "state": { "enum": ["reserved", "committed", "confirmed", "released"] }
+              }
+            }
+          ]
+        },
+        "cost": {
+          "description": "The final cost status. usd is present unless the status is unknown.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "basis"],
+          "properties": {
+            "status": { "enum": ["estimated", "reserved", "committed", "confirmed", "unknown"] },
+            "usd": { "$ref": "#/$defs/usd" },
+            "basis": { "enum": ["none", "reported", "metered", "estimate", "upper-bound"] }
+          },
+          "if": { "properties": { "status": { "const": "unknown" } } },
+          "then": { "properties": { "usd": false } },
+          "else": { "properties": { "usd": { "$ref": "#/$defs/usd" } }, "required": ["usd"] }
+        }
+      }
+    },
     "error": {
       "type": "object",
       "additionalProperties": false,
@@ -89,6 +144,11 @@
     }
   },
   "$defs": {
+    "usd": {
+      "description": "A non-negative amount of USD as a plain decimal string with at most six decimals, such as \"0.04\".",
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+    },
     "artifact": {
       "type": "object",
       "additionalProperties": false,

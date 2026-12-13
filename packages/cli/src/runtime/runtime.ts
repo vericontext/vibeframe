@@ -92,6 +92,17 @@ function handlerFor(engine: JobEngine, store: JobStore, nonce: string) {
         const result = await engine.retry(id, { acknowledgeUnknown: params.acknowledgeUnknown === true });
         return result.ok ? { ok: true, result: { job: result.job } } : { ok: false, error: result.failure };
       }
+      case "approve":
+      case "reject": {
+        const id = str(params, "id");
+        const via = str(params, "via") as JobVia | undefined;
+        const reason = params.reason;
+        if (!id) return bad(`${method} needs a job id.`);
+        if (!via || !VIAS.includes(via)) return bad(`${method} needs via "cli" or "mcp".`);
+        if (reason !== undefined && typeof reason !== "string") return bad("reason must be a string.");
+        const result = method === "approve" ? await engine.approve(id, via) : await engine.reject(id, via, reason as string | undefined);
+        return result.ok ? { ok: true, result: { job: result.job } } : { ok: false, error: result.failure };
+      }
     }
   };
 }

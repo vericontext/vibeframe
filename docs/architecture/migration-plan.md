@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2 section, which records what M2 built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2 and M3 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -97,6 +97,50 @@ This section was added at commit `e397805` and describes what was built; the dec
 
 The later direction below is unchanged.
 M2 delivers the durable jobs named in its second item, building beside the job records `vibe status job` reads rather than on them; moving the existing asynchronous commands onto durable jobs is still a separate decision.
+
+## The M3 slice
+
+M3 adds execution policies and budget accounting on top of the contract and the durable jobs.
+This section was added at commit `9f68cbc` and describes what was built; the decisions and their reasons are in [ADR 0004](../adr/0004-policies-and-budget-accounting.md).
+
+### What moved in M3
+
+- **One execution policy per state directory.**
+  `<stateDir>/policy.json` names the allowed operations, providers and models, local-only, how unpriced work is handled, an approval threshold, the most attempts and the longest duration per job, and a shared spend limit.
+  `vibe policy set` writes it and `vibe policy show` and the MCP tool `policy_show` read it; no MCP tool writes it.
+  With no file nothing is restricted.
+- **The policy is enforced in the contract.**
+  `prepareOperation()` in `packages/cli/src/execution/execute.ts` resolves the provider and model, prices the request, and calls `evaluatePolicy()` from `packages/cli/src/policy/policy.ts` before any key is resolved or any path is checked.
+  `vibe operation execute`, `vibe job submit`, their MCP tools, a direct `executeOperation()` call, and the runtime at dispatch and retry all get the same structured refusal (`POLICY_DENIED` with `data.rule`) before any provider request.
+- **The contract can validate and estimate.**
+  `validateOperation()` and `estimateOperation()` run the same steps without running anything, behind `vibe operation validate|estimate` and `operation_validate`, `operation_estimate`.
+  Estimates come from the model catalog only (`packages/cli/src/execution/estimate.ts`); an unpriced request is `unknown`, with no amount and no tier bound in its place.
+- **Decimal money.**
+  `packages/cli/src/policy/money.ts` holds every policy and budget figure as `bigint` micro-dollars and serializes it as a decimal string; estimator floats cross into it once, rounded half-up at six decimals.
+- **A budget ledger in the job store.**
+  The store commits each reservation, settlement and release in the same transaction as the job it belongs to, and checks that a reservation fits under the limit synchronously before it writes, so concurrent jobs cannot reserve more than the limit.
+  `STORE_SCHEMA_VERSION` is 2, and a version 1 journal opens through the `from: 1` migration.
+  `vibe budget show` and `budget_show` report limit, reserved, settled and remaining.
+- **Jobs reserve, settle and wait for approval.**
+  The engine reserves a priced paid job's estimate when it is accepted or retried, and closes the reservation on the state that ends the attempt: settled when the provider may have billed, released when it did not, and held in `unknown_external_state`.
+  A request over the approval threshold waits in the new `waiting_approval` state until the user runs `vibe job approve|reject`, or an agent rejects it with `job_reject` (only the user approves).
+  The runtime enforces the policy's maximum attempts at retry and its maximum duration on each tick.
+- **Receipts carry accounting.**
+  A receipt gains an optional `accounting` object (the policy decision, the reservation as a decimal string with its final state, and the cost status and basis), described in `receipt.schema.json` under contract version 1.
+
+### What stays in M3
+
+- `vibe generate *`, `vibe edit *`, `vibe build`, `vibe run`, `vibe take extend|edit` and `vibe remix` are not gated by the policy and do not reserve against the shared budget.
+  They keep their `--max-cost` ceiling and `BuildBudget`, unchanged.
+- The take graph is still the only record of what was billed; the budget ledger records reservations and settlements of durable jobs only, and the take ledger is unchanged.
+- Existing estimators keep their behavior and their float `costUsd` fields; `estimateImageCostUsd` still falls back to the tier bound for existing commands.
+- With no `policy.json`, `vibe operation execute` and the durable jobs behave as in M2, and mock and local operations need no runtime.
+- Under a spend limit, paid remote work through sync `vibe operation execute` is refused toward `vibe job submit` (rule `budget_requires_job`), because only the runtime writes the ledger.
+
+### Relation to the later direction
+
+M3 delivers the budget reservations named in the third item of the later direction, using the catalog through the descriptors' providers and models rather than a separate cost table.
+It covers the contract and durable jobs only; bringing the legacy paid commands under the policy and the shared budget is a separate decision, made when they move behind the contract.
 
 ## What stays
 

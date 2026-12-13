@@ -10,14 +10,20 @@ export {
   asyncOnly,
   buildReceipt,
   checkParameters,
+  estimateOperation,
   executeOperation,
   newExecutionId,
   prepareOperation,
+  receiptAccounting,
   receiptFailure,
   unknownOperation,
+  validateOperation,
+  type OperationEstimate,
   type Outcome as OperationOutcome,
   type PreparedOperation,
+  type ValidatedOperation,
 } from "./execute.js";
+export { estimateFor } from "./estimate.js";
 export { VIDEO_OUTPUT_TYPES, prepareVideoGenerate, type VideoGeneratePlan } from "./video-generate.js";
 export { artifactFor, detectMime, headerDimensions, validateOutput, type ExpectedOutput } from "./artifacts.js";
 export { canonicalMockRequest, crc32, renderMockPng, type MockImageRequest } from "./mock-image.js";

@@ -96,6 +96,16 @@ describe("tool manifest invariants", () => {
     }
   });
 
+  it("has no tool that writes the execution policy or the budget", () => {
+    const names = manifest.map((t) => t.name);
+    expect(names.filter((n) => n.startsWith("policy_set") || n.startsWith("budget_set"))).toEqual([]);
+    expect(names.filter((n) => /^(policy|budget)_/.test(n) && !n.endsWith("_show"))).toEqual([]);
+    for (const n of ["policy_show", "budget_show"]) {
+      const tool = manifest.find((t) => t.name === n);
+      expect(tool?.annotations.readOnly, n).toBe(true);
+    }
+  });
+
   it("MCP generate_video schema stays aligned with the CLI provider surface", () => {
     const [tool] = manifestToMcpTools(manifest).filter((entry) => entry.name === "generate_video");
     expect(tool).toBeDefined();

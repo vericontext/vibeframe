@@ -348,6 +348,25 @@ exports[`CLI --describe schemas (drift detection) > vibe audio transcribe --desc
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe budget show --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show the shared budget: limit, reserved, settled, and remaining as decimal USD",
+  "name": "budget.show",
+  "note": "The shared budget: limit, reserved, settled, remaining.",
+  "parameters": {
+    "properties": {
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe build --describe 1`] = `
 {
   "cost": "very-high",
@@ -2454,6 +2473,32 @@ exports[`CLI --describe schemas (drift detection) > vibe inspect render --descri
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe job approve --describe 1`] = `
+{
+  "cost": "high",
+  "description": "Approve a job waiting for approval; the runtime then runs it (a paid operation is billed)",
+  "name": "job.approve",
+  "note": "Approve a job waiting for approval through the runtime.",
+  "parameters": {
+    "properties": {
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe job cancel --describe 1`] = `
 {
   "cost": "free",
@@ -2553,6 +2598,36 @@ exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`]
         "type": "string",
       },
     },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job reject --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Reject a job waiting for approval; it ends cancelled, nothing is sent, and its reservation is released",
+  "name": "job.reject",
+  "note": "Reject a job waiting for approval through the runtime.",
+  "parameters": {
+    "properties": {
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "reason": {
+        "description": "Why the job is rejected; recorded in the job's error",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
     "type": "object",
   },
   "surface": "agent",
@@ -2671,12 +2746,64 @@ exports[`CLI --describe schemas (drift detection) > vibe media info --describe 1
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe operation estimate --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Estimate what a request would cost from the model catalog, and what the execution policy would decide, without running it",
+  "name": "operation.estimate",
+  "note": "Catalog cost estimate and policy verdict without running anything.",
+  "parameters": {
+    "properties": {
+      "operation": {
+        "description": "Operation id, e.g. image.generate or video.generate",
+        "type": "string",
+      },
+      "params": {
+        "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+    },
+    "required": [
+      "operation",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe operation execute --describe 1`] = `
 {
   "cost": "high",
   "description": "Execute an operation with JSON parameters and print its receipt",
   "name": "operation.execute",
   "note": "Execution contract entrypoint; returns a versioned receipt.",
+  "parameters": {
+    "properties": {
+      "operation": {
+        "description": "Operation id, e.g. image.generate or media.resize",
+        "type": "string",
+      },
+      "params": {
+        "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+    },
+    "required": [
+      "operation",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe operation validate --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Check a request against the contract and the execution policy without running it; a refusal is the one execute would give",
+  "name": "operation.validate",
+  "note": "Execution contract and policy check without running anything.",
   "parameters": {
     "properties": {
       "operation": {
@@ -2795,6 +2922,89 @@ exports[`CLI --describe schemas (drift detection) > vibe plan --describe 1`] = `
     "type": "object",
   },
   "surface": "public",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe policy set --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Replace the execution policy of the runtime state directory (from rule flags and/or a JSON file)",
+  "name": "policy.set",
+  "note": "Replace the execution policy; CLI only, no MCP tool writes it.",
+  "parameters": {
+    "properties": {
+      "allowModels": {
+        "description": "Comma-separated catalog model ids that may run",
+        "type": "string",
+      },
+      "allowOperations": {
+        "description": "Comma-separated operations that may run, e.g. media.resize,image.generate",
+        "type": "string",
+      },
+      "allowProviders": {
+        "description": "Comma-separated providers that may run, e.g. mock,openai",
+        "type": "string",
+      },
+      "approvalThreshold": {
+        "description": "Requests estimated above this amount wait for approval, e.g. 1.00",
+        "type": "number",
+      },
+      "file": {
+        "description": "A JSON file holding the policy document; rule flags are laid over it",
+        "type": "string",
+      },
+      "localOnly": {
+        "description": "Only local operations and the mock provider may run",
+        "type": "boolean",
+      },
+      "maxAttempts": {
+        "description": "The most attempts one job may make, the first included",
+        "type": "number",
+      },
+      "maxDuration": {
+        "description": "The longest one job may run, in seconds",
+        "type": "number",
+      },
+      "maxSpend": {
+        "description": "The shared spend limit of the state directory, e.g. 10.00",
+        "type": "number",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+      "unknownCost": {
+        "description": "Unpriced work: allow, approve, or deny (default deny under --max-spend, else allow)",
+        "enum": [
+          "allow",
+          "approve",
+          "deny",
+        ],
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe policy show --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show the execution policy of the runtime state directory",
+  "name": "policy.show",
+  "note": "The execution policy of the runtime state directory.",
+  "parameters": {
+    "properties": {
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
 }
 `;
 

@@ -1,7 +1,7 @@
 /**
  * @module manifest/job
  * @description Durable jobs as MCP tools: submit, inspect, list, cancel,
- *   retry, read the event log, and check the runtime. Each calls the same
+ *   retry, approve, reject, read the event log, and check the runtime. Each calls the same
  *   executor as its `vibe job` / `vibe runtime status` command. Results carry
  *   artifact references (path, sha256, bytes, MIME) and job metadata, never
  *   media bytes. There is no tool for `vibe runtime start`: the runtime is a
@@ -24,18 +24,19 @@ import {
   executeJobEvents,
   executeJobInspect,
   executeJobList,
+  executeJobReject,
   executeJobRetry,
   executeJobSubmit,
   executeRuntimeStatus,
 } from "../../runtime/executors.js";
 
 
-function failed(result: ExecutorFailure): ToolExecuteResult {
+export function failed(result: ExecutorFailure): ToolExecuteResult {
   return { success: false, error: result.failure.error, failure: result.failure };
 }
 
 /** Run an executor; an exception (an unreadable store) is a structured failure, not a crash. */
-async function settle<T>(label: string, fn: () => Promise<T | ExecutorFailure>): Promise<T | ExecutorFailure> {
+export async function settle<T>(label: string, fn: () => T | ExecutorFailure | Promise<T | ExecutorFailure>): Promise<T | ExecutorFailure> {
   try {
     return await fn();
   } catch (error) {
@@ -57,6 +58,9 @@ function compactJob(job: Job): Record<string, unknown> {
     error: job.error,
     cancelError: job.cancelError,
     cost: job.cost,
+    estimate: job.estimate ?? null,
+    reservation: job.reservation ?? null,
+    policy: job.policy ?? null,
     takeId: job.takeId,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -133,7 +137,7 @@ export const jobListTool = defineTool({
   title: "List Durable Jobs",
   annotations: { readOnly: true, openWorld: false },
   description:
-    "List durable jobs (oldest first) with their state, attempts, external id, artifacts, error, and cost, plus counts per state; optionally only jobs in one state (queued, running, submitting, waiting_external, cancel_requested, collecting, unknown_external_state, completed, failed, cancelled). Works with or without a runtime.",
+    "List durable jobs (oldest first) with their state, attempts, external id, artifacts, error, cost, estimate, budget reservation, and policy decision, plus counts per state; optionally only jobs in one state (waiting_approval, queued, running, submitting, waiting_external, cancel_requested, collecting, unknown_external_state, completed, failed, cancelled). Works with or without a runtime.",
   schema: z.object({
     state: z.string().optional().describe("Only jobs in this state, e.g. waiting_external."),
   }),
@@ -184,6 +188,27 @@ export const jobRetryTool = defineTool({
   async execute(args, ctx) {
     const result = await settle("job_retry", () =>
       executeJobRetry({ id: args.id, workspace: ctx.workingDirectory, acknowledgeUnknown: args.acknowledgeUnknown === true }),
+    );
+    if (!result.success) return failed(result);
+    return { success: true, data: { job: compactJob(result.job), stateDir: result.stateDir }, humanLines: [jobLine(result.job)] };
+  },
+});
+
+export const jobRejectTool = defineTool({
+  name: "job_reject",
+  category: "job",
+  cost: "free",
+  title: "Reject Durable Job",
+  annotations: { readOnly: false, destructive: false, openWorld: false },
+  description:
+    "Reject a durable job waiting in waiting_approval (there is no MCP approve: only the user approves, with `vibe job approve <id>` at the CLI, so ask them to run it when a job should go ahead): it ends cancelled with a JOB_REJECTED error carrying the reason, nothing is sent to the provider, and its budget reservation is released. A job that is not waiting for approval is refused with JOB_NOT_WAITING_APPROVAL. Only jobs submitted from this workspace can be rejected.",
+  schema: z.object({
+    id: z.string().describe("Job id."),
+    reason: z.string().optional().describe("Why the job is rejected; recorded in the job's error."),
+  }),
+  async execute(args, ctx) {
+    const result = await settle("job_reject", () =>
+      executeJobReject({ id: args.id, via: "mcp", workspace: ctx.workingDirectory, ...(args.reason !== undefined ? { reason: args.reason } : {}) }),
     );
     if (!result.success) return failed(result);
     return { success: true, data: { job: compactJob(result.job), stateDir: result.stateDir }, humanLines: [jobLine(result.job)] };
@@ -244,6 +269,7 @@ export const jobTools: readonly AnyTool[] = [
   jobListTool as unknown as AnyTool,
   jobCancelTool as unknown as AnyTool,
   jobRetryTool as unknown as AnyTool,
+  jobRejectTool as unknown as AnyTool,
   jobEventsTool as unknown as AnyTool,
   runtimeStatusTool as unknown as AnyTool,
 ];

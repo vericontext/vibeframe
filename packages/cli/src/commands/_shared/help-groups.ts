@@ -61,7 +61,7 @@ export const COMMAND_GROUPS: ReadonlyArray<{
   },
   {
     title: "Spend & provenance",
-    commands: ["take"],
+    commands: ["take", "policy", "budget"],
   },
   {
     title: "Agents & setup",

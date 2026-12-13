@@ -184,6 +184,7 @@ const JOB_ERROR_EXIT = {
   JOB_ALREADY_TERMINAL: ExitCode.USAGE,
   JOB_NOT_RETRYABLE: ExitCode.USAGE,
   RETRY_NEEDS_ACKNOWLEDGEMENT: ExitCode.USAGE,
+  JOB_NOT_WAITING_APPROVAL: ExitCode.USAGE,
   CANCEL_NOT_CONFIRMED: ExitCode.GENERAL,
   RUNTIME_NOT_RUNNING: ExitCode.GENERAL,
   RUNTIME_ALREADY_RUNNING: ExitCode.GENERAL,
@@ -204,6 +205,38 @@ export function jobError(code: JobErrorCode, msg: string, suggestion?: string, d
     exitCode: JOB_ERROR_EXIT[code],
     suggestion,
     retryable: code === "RUNTIME_NOT_RUNNING",
+    ...(data ? { data } : {}),
+  };
+}
+
+// ── Execution policy and shared budget ───────────────────────────────────
+
+/**
+ * The refusals of the execution policy and the shared budget, each with a
+ * fixed exit code. None is retryable as is: the request, the policy or the
+ * budget has to change first (or, for `APPROVAL_REQUIRED`, someone has to
+ * approve the job). `APPROVAL_NOT_ALLOWED` refuses an approval that did not
+ * come from the user at the CLI.
+ */
+const POLICY_ERROR_EXIT = {
+  POLICY_DENIED: ExitCode.GENERAL,
+  BUDGET_EXCEEDED: ExitCode.GENERAL,
+  APPROVAL_REQUIRED: ExitCode.GENERAL,
+  APPROVAL_NOT_ALLOWED: ExitCode.USAGE,
+  POLICY_INVALID: ExitCode.USAGE,
+} as const;
+
+export type PolicyErrorCode = keyof typeof POLICY_ERROR_EXIT;
+
+/** A structured policy or budget refusal. `data.rule` names the rule for `POLICY_DENIED`. */
+export function policyError(code: PolicyErrorCode, msg: string, suggestion?: string, data?: Record<string, unknown>): StructuredError {
+  return {
+    success: false,
+    error: msg,
+    code,
+    exitCode: POLICY_ERROR_EXIT[code],
+    suggestion,
+    retryable: false,
     ...(data ? { data } : {}),
   };
 }
@@ -334,6 +367,8 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   // Submitting charges nothing; the job then runs one operation, at most a video generation.
   "job submit": { min: 0, max: 5.00, unit: "per job" },
   "job retry": { min: 0, max: 5.00, unit: "per job" },
+  // Approving queues a job that was waiting for approval; it then runs its one operation.
+  "job approve": { min: 0, max: 5.00, unit: "per job" },
   "edit image": { min: 0.05, max: 0.50, unit: "per edit" },
   // Transcription + translation + one TTS call per line.
   "audio dub": { min: 0.05, max: 1.00, unit: "per file" },

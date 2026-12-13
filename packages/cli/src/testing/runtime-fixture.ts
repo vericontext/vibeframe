@@ -16,16 +16,21 @@
  * - `--gate-file <file>` (`VIBE_FIXTURE_GATE_FILE`): simulated video jobs
  *   keep running until this file exists.
  * - `--poll-interval <ms>` (`VIBE_FIXTURE_POLL_INTERVAL_MS`, default 50).
+ * - `--policy-file <file>` (`VIBE_FIXTURE_POLICY_FILE`): copy this execution
+ *   policy into the state directory (through `writePolicy`, so an invalid
+ *   one stops the fixture) before the runtime starts. A `policy.json`
+ *   already in the state directory is used as it is.
  *
  * It installs the fake provider network with `simulateAsyncVideoProvider`
- * in this process (only this process's `fetch` is faked), sets a fake
- * Runway key in its own environment, starts the runtime, and prints one
+ * in this process (only this process's `fetch` is faked), sets fake Runway
+ * and xAI keys in its own environment, starts the runtime, and prints one
  * JSON ready line on stdout. SIGINT or SIGTERM stops it gracefully.
  */
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { writePolicy } from "../policy/policy.js";
 import { startRuntime } from "../runtime/runtime.js";
 import { createFakeProviderNetwork, simulateAsyncVideoProvider } from "./fake-provider-network.js";
 
@@ -35,6 +40,7 @@ const { values } = parseArgs({
     "request-log": { type: "string" },
     "gate-file": { type: "string" },
     "poll-interval": { type: "string" },
+    "policy-file": { type: "string" },
   },
 });
 
@@ -42,6 +48,7 @@ const stateDir = values["state-dir"] ?? process.env.VIBEFRAME_RUNTIME_DIR;
 const requestLog = values["request-log"] ?? process.env.VIBE_FIXTURE_REQUEST_LOG;
 const gateFile = values["gate-file"] ?? process.env.VIBE_FIXTURE_GATE_FILE;
 const pollIntervalMs = Number(values["poll-interval"] ?? process.env.VIBE_FIXTURE_POLL_INTERVAL_MS ?? 50);
+const policyFile = values["policy-file"] ?? process.env.VIBE_FIXTURE_POLICY_FILE;
 
 if (!stateDir) {
   process.stderr.write("runtime-fixture: --state-dir is required\n");
@@ -49,6 +56,15 @@ if (!stateDir) {
 }
 
 process.env.RUNWAY_API_SECRET = "fixture-runway-key";
+process.env.XAI_API_KEY = "fixture-xai-key";
+
+if (policyFile) {
+  const written = writePolicy(stateDir, JSON.parse(readFileSync(policyFile, "utf-8")) as unknown);
+  if (!written.ok) {
+    process.stderr.write(`runtime-fixture: ${written.failure.error}\n`);
+    process.exit(2);
+  }
+}
 
 const net = createFakeProviderNetwork();
 net.install();

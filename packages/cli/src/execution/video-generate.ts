@@ -105,18 +105,23 @@ export interface VideoGeneratePlan {
 
 type Params = Record<string, unknown>;
 
+/** The provider and catalog model a video.generate request runs on, and the provider flags that select the model. */
+export interface VideoTarget {
+  provider: string;
+  /** Catalog id of the model. */
+  model: string;
+  flags: ReturnType<typeof videoModelFlagsFor>;
+}
+
 /**
- * Check a video.generate request (its parameters already match the
- * descriptor's schema) and plan the job, or say why it is refused: an
- * unlisted provider or model, a model the request cannot select or that is
- * retired, a length or resolution the model does not offer, an output path
- * out of bounds, of the wrong type, or already taken, or no API key.
+ * Resolve the provider and model of a video.generate request (its
+ * parameters already match the descriptor's schema) and check them against
+ * the catalog, or say why they are refused: an unlisted provider or model,
+ * a model the request cannot select or that is retired, a length or
+ * resolution the model does not offer. Resolves no API key and touches no
+ * file, so a policy can decide on the result before either happens.
  */
-export async function prepareVideoGenerate(
-  descriptor: { providers: ProviderDescriptor[] },
-  params: Params,
-  ctx: ExecutionContext,
-): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
+export function resolveVideoTarget(descriptor: { providers: ProviderDescriptor[] }, params: Params): { failure: StructuredError } | { target: VideoTarget } {
   const provider = (params.provider as string | undefined) ?? resolveProvider("video")?.name ?? VIDEO_GENERATOR_PROVIDERS[0];
   const entry = descriptor.providers.find((p) => p.id === provider);
   if (!entry) {
@@ -135,10 +140,52 @@ export async function prepareVideoGenerate(
   const lifecycle = modelLifecycle(spec);
   if (lifecycle.state === "retired") return { failure: usageError(lifecycle.message) };
 
-  const duration = params.duration as number | undefined;
-  const resolution = params.resolution as string | undefined;
-  const problem = videoRequestProblem(spec, { duration, resolution });
+  const problem = videoRequestProblem(spec, { duration: params.duration as number | undefined, resolution: params.resolution as string | undefined });
   if (problem) return { failure: usageError(problem) };
+  return { target: { provider, model: spec.id, flags } };
+}
+
+/** The provider request a video.generate request makes on `model`, with the defaults executeVideoGenerate applies. */
+export function videoRequestFor(model: string, params: Params): VideoRequest {
+  return {
+    prompt: params.prompt as string,
+    model,
+    durationSec: (params.duration as number | undefined) ?? DEFAULT_DURATION_SEC,
+    aspectRatio: (params.ratio as VideoRequest["aspectRatio"] | undefined) ?? DEFAULT_RATIO,
+    resolution: params.resolution as string | undefined,
+    seed: params.seed as number | undefined,
+    negativePrompt: params.negative as string | undefined,
+  };
+}
+
+/**
+ * Check a video.generate request (its parameters already match the
+ * descriptor's schema) and plan the job, or say why it is refused: an
+ * unlisted provider or model, a model the request cannot select or that is
+ * retired, a length or resolution the model does not offer, an output path
+ * out of bounds, of the wrong type, or already taken, or no API key.
+ */
+export async function prepareVideoGenerate(
+  descriptor: { providers: ProviderDescriptor[] },
+  params: Params,
+  ctx: ExecutionContext,
+): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
+  const resolved = resolveVideoTarget(descriptor, params);
+  if ("failure" in resolved) return resolved;
+  return planVideoGenerate(resolved.target, params, ctx);
+}
+
+/**
+ * Plan the job of a request whose target `resolveVideoTarget` resolved:
+ * check the output path (in bounds, a video type, not taken) and resolve
+ * the workspace's API key, or say why it is refused.
+ */
+export async function planVideoGenerate(
+  target: VideoTarget,
+  params: Params,
+  ctx: ExecutionContext,
+): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
+  const { provider, flags } = target;
 
   let output: string | undefined;
   let outputMimeType: string | undefined;
@@ -167,32 +214,22 @@ export async function prepareVideoGenerate(
     }
   }
 
-  const prompt = params.prompt as string;
+  const duration = params.duration as number | undefined;
   const ratio = params.ratio as VideoRequest["aspectRatio"] | undefined;
-  const seed = params.seed as number | undefined;
-  const negative = params.negative as string | undefined;
-  const request: VideoRequest = {
-    prompt,
-    model: spec.id,
-    durationSec: duration ?? DEFAULT_DURATION_SEC,
-    aspectRatio: ratio ?? DEFAULT_RATIO,
-    resolution,
-    seed,
-    negativePrompt: negative,
-  };
+  const request = videoRequestFor(target.model, params);
   return {
     plan: {
       provider,
-      model: spec.id,
+      model: target.model,
       options: {
-        prompt,
+        prompt: request.prompt,
         provider: provider as VideoGenerateOptions["provider"],
         ...flags,
         duration,
         ratio,
-        resolution,
-        seed,
-        negative,
+        resolution: request.resolution,
+        seed: request.seed,
+        negative: request.negativePrompt,
         wait: false,
         take: { via: ctx.via, command: ctx.via === "mcp" ? "job_submit" : "job submit", cwd: ctx.cwd },
         ...(apiKey ? { apiKey } : {}),

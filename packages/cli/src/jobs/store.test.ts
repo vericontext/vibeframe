@@ -7,6 +7,7 @@
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -16,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { crc32 } from "../execution/mock-image.js";
 import { InvalidTransitionError } from "./states.js";
 import {
   JOURNAL_FILE,
@@ -156,6 +158,43 @@ describe("transitions", () => {
     const note = s.appendEvent(b.id, "note", { message: "hello" });
     expect(note.seq).toBeGreaterThan(seqs.at(-1)!);
     expect(note.state).toBe("running");
+  });
+
+  it("creates a job waiting for approval and moves it only by approval, rejection or failure", () => {
+    const s = store();
+    const estimate = { status: "estimated" as const, usd: "2.50", basis: "catalog", source: "test" };
+    const policy = { outcome: "approval_required" as const, rules: ["approval_threshold"] };
+    const job = s.createJob({ request: request(), state: "waiting_approval", estimate, policy });
+    expect(job).toMatchObject({ state: "waiting_approval", estimate, policy });
+    expect(job.reservation).toBeUndefined();
+    expect(job.history).toEqual([
+      expect.objectContaining({ from: null, to: "waiting_approval", reason: "submitted" }),
+    ]);
+    expect(s.events(job.id)[0]).toMatchObject({ type: "created", state: "waiting_approval" });
+
+    expect(() => s.transition(job.id, "running")).toThrow(InvalidTransitionError);
+    expect(() => s.transition(job.id, "queued")).toThrow(InvalidTransitionError);
+    const approvedPolicy = { ...policy, approvedBy: { via: "cli" as const, at: job.createdAt } };
+    const approved = s.transition(job.id, "queued", { policy: approvedPolicy }, "approved");
+    expect(approved).toMatchObject({ state: "queued", attempts: 1, policy: approvedPolicy });
+
+    const other = s.createJob({ request: request("other"), state: "waiting_approval" });
+    const rejected = s.transition(
+      other.id,
+      "cancelled",
+      { error: { code: "JOB_REJECTED", message: "rejected from the CLI" } },
+      "rejected"
+    );
+    expect(rejected.state).toBe("cancelled");
+    const retried = s.transition(other.id, "waiting_approval", { error: null }, "retry");
+    expect(retried).toMatchObject({ state: "waiting_approval", attempts: 2 });
+    expect(s.transition(other.id, "failed").state).toBe("failed");
+
+    s.close();
+    const ro = store({ readOnly: true });
+    expect(ro.getJob(job.id)!.policy).toEqual(approvedPolicy);
+    expect(ro.getJob(job.id)!.estimate).toEqual(estimate);
+    expect(ro.countsByState().waiting_approval).toBe(0);
   });
 
   it("refuses binary values", () => {
@@ -317,6 +356,77 @@ describe("schema versions", () => {
     s.transition(id, "completed");
     s.close();
     expect(store().getJob(id)!.state).toBe("completed");
+  });
+
+  it("opens a hand-written schema version 1 journal writable and read-only and rewrites it at version 2", () => {
+    const at = "2026-11-01T00:00:00.000Z";
+    const m2Request = request();
+    const m2Job = {
+      id: "job_m2",
+      operation: m2Request.operation,
+      request: m2Request,
+      requestHash: hashJobRequest(m2Request),
+      provider: "mock",
+      model: null,
+      state: "queued",
+      history: [{ from: null, to: "queued", at, reason: "submitted", attempt: 1 }],
+      attempts: 1,
+      external: null,
+      takeId: null,
+      artifacts: [],
+      error: null,
+      cancelError: null,
+      idempotencyKey: "m2-key",
+      cost: null,
+      receipt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const ops = [
+      { op: "put", job: m2Job },
+      {
+        op: "event",
+        event: {
+          seq: 1,
+          jobId: "job_m2",
+          at,
+          type: "created",
+          state: "queued",
+          data: { operation: m2Job.operation, attempt: 1 },
+        },
+      },
+    ];
+    const tx = { seq: 1, at, ops, crc: crc32(Buffer.from(JSON.stringify(ops), "utf-8")) };
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      journal(),
+      `${JSON.stringify({ type: "header", schemaVersion: 1 })}\n${JSON.stringify(tx)}\n`,
+      { mode: 0o600 }
+    );
+
+    const ro = store({ readOnly: true });
+    expect(ro.getJob("job_m2")).toMatchObject({ state: "queued", idempotencyKey: "m2-key" });
+    expect(ro.getJob("job_m2")!.reservation).toBeUndefined();
+    expect(ro.budget("1.00")).toEqual({
+      limit: "1.00",
+      reserved: "0.00",
+      settled: "0.00",
+      remaining: "1.00",
+    });
+    expect(header().schemaVersion).toBe(1);
+
+    const s = store();
+    expect(header()).toEqual({ type: "header", schemaVersion: 2 });
+    expect(s.findByIdempotencyKey("m2-key")?.id).toBe("job_m2");
+    expect(s.events("job_m2").map((e) => e.type)).toEqual(["created"]);
+    // A version 1 job holds nothing: settling it changes nothing in the ledger.
+    s.transition("job_m2", "running");
+    s.transition("job_m2", "completed", {}, "done", {
+      settle: { usd: "0.04", status: "committed" },
+    });
+    expect(s.budget().settled).toBe("0.00");
+    s.close();
+    expect(store().getJob("job_m2")!.state).toBe("completed");
   });
 
   it("refuses a journal newer than this build", () => {

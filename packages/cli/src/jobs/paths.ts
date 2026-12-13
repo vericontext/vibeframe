@@ -94,3 +94,10 @@ export function artifactTempDir(stateDir: string): string {
 export function artifactShaDir(stateDir: string): string {
   return join(artifactsDir(stateDir), "sha256");
 }
+
+/** The execution policy and shared spend limit for this state directory (see `policy/policy.ts`). */
+export const POLICY_FILE = "policy.json";
+
+export function policyPath(stateDir: string): string {
+  return join(stateDir, POLICY_FILE);
+}

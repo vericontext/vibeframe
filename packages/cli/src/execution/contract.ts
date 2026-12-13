@@ -11,6 +11,7 @@
  */
 
 import type { StructuredError } from "../commands/output.js";
+import type { CostStatus, PolicyDecision, Reservation } from "../policy/accounting.js";
 
 export const CONTRACT_VERSION = "1";
 
@@ -94,6 +95,10 @@ export interface ExecutionContext {
   /** Relative paths in the request resolve against this directory. */
   cwd: string;
   via: "cli" | "mcp";
+  /** The runtime state directory whose `policy.json` governs the request. Default: `resolveStateDir()`. */
+  stateDir?: string;
+  /** The number of the attempt about to start (the first is 1), for the policy's maximum attempts. Omitted outside a job. */
+  attempts?: number;
 }
 
 export type ArtifactMediaType = "image" | "video" | "audio" | "other";
@@ -153,7 +158,21 @@ export interface Receipt {
   takeId?: string;
   /** The durable job that ran this execution, when it ran as one. */
   jobId?: string;
+  /** What the policy decided, what the budget held, and where the cost ended up. */
+  accounting?: ReceiptAccounting;
   error?: { code: string; message: string; kind?: string };
+}
+
+/**
+ * The policy and budget side of a receipt. Amounts are decimal-string USD;
+ * `cost.usd` is absent when the cost is `unknown`. The receipt's own
+ * `cost` (a float with its basis) is unchanged beside it.
+ */
+export interface ReceiptAccounting {
+  policy: PolicyDecision;
+  /** The amount the shared budget held for this run and how it ended; null when nothing was reserved. */
+  reservation: Reservation | null;
+  cost: { status: CostStatus; usd?: string; basis: CostBasis };
 }
 
 /** A run returns a receipt (which may be failed); a rejected request returns a structured error. */

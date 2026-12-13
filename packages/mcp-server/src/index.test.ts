@@ -14,8 +14,8 @@ describe("@vibeframe/mcp-server", () => {
       expect(tools.length).toBeGreaterThan(0);
     });
 
-    it("should have 77 tools total", () => {
-      expect(tools.length).toBe(77);
+    it("should have 82 tools total", () => {
+      expect(tools.length).toBe(82);
     });
 
     it("should have correct tool structure", () => {

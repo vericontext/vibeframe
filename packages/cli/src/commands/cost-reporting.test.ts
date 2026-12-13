@@ -39,6 +39,7 @@ const COST_REPORTING: Record<string, { reporting: Reporting; how: string }> = {
   "operation execute": { reporting: "estimate", how: "the receipt's cost: image.generate reads the take's catalog-price estimate; mock and local media operations report 0" },
   "job submit": { reporting: "estimate", how: "0: submitting bills nothing; the runtime runs the job and records its cost on the job, its receipt, and its take" },
   "job retry": { reporting: "estimate", how: "0: queueing bills nothing; a paid job submitted again is billed again, and the runtime records that cost on the job, its receipt, and its take" },
+  "job approve": { reporting: "estimate", how: "0: approving only queues the job, as job submit; the runtime runs it and records its cost on the job, its receipt, and its take" },
   "generate narration": { reporting: "metered", how: "TTS characters or Gemini audio seconds; gpt-4o-mini-tts is unpriced" },
   "generate sound-effect": { reporting: "metered", how: "requested seconds, else the measured MP3 length" },
   "generate music": { reporting: "metered", how: "requested seconds; Replicate MusicGen is unpriced" },
