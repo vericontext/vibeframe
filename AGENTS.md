@@ -118,7 +118,9 @@ provider-backed transforms.
 - Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`,
   `ci:`) on a `<type>/<topic>` branch; one PR is one coherent scope.
 - Every commit reaches `main` through a PR with green CI, release bumps
-  included. Never push to `main`, even though admins can.
+  included. Two rulesets on `main` enforce it: the required checks bind
+  everyone, admins included, and only an admin may skip the review, and only
+  by merging a PR. Check `gh pr checks` passes before merging.
 - No agent attribution anywhere: no co-author lines, and no session links or
   `Claude-Session:` trailers in commit messages or PR bodies.
 - Versions change only through `/release`, once per release, `patch` by
