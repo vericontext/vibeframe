@@ -72,7 +72,7 @@ if [ -n "$HARDCODED" ]; then
 fi
 
 # 4. MODELS.md SSOT — no stale model IDs in canonical or generated skills.
-STALE=$(grep -rn --exclude-dir=sync-check "claude-opus-4-5\|claude-sonnet-4-20\|claude-3-5-haiku\|kling-v1-5" \
+STALE=$(grep -rn "claude-opus-4-5\|claude-sonnet-4-20\|claude-3-5-haiku\|kling-v1-5" \
   "$PROJECT_DIR/.agents/skills/" "$PROJECT_DIR/.claude/skills/" 2>/dev/null || true)
 if [ -n "$STALE" ]; then
   ERRORS+=("Stale model IDs in agent skills. Update to match MODELS.md: $STALE")
@@ -154,7 +154,7 @@ if [ ${#ERRORS[@]} -gt 0 ]; then
     echo "  - $err" >&2
   done
   echo "" >&2
-  echo "Fix these issues before pushing. Run 'version-checker' agent for full report." >&2
+  echo "Fix these issues before pushing. Each error names the command that fixes it." >&2
   exit 2
 fi
 
