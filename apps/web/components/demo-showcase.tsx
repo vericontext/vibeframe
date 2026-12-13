@@ -41,7 +41,7 @@ export function DemoShowcase() {
   );
 }
 
-function FlagshipCard() {
+export function FlagshipCard() {
   return (
     <article className="overflow-hidden rounded-xl border border-border/60 bg-secondary/35 shadow-xl">
       <div className="relative bg-black">
@@ -65,15 +65,18 @@ function FlagshipCard() {
         </div>
         <h3 className="text-xl font-semibold text-foreground">The Paper Boat</h3>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          A paper boat leaves a rainy window sill and rides the water to the open sea at dawn. A
-          character sheet keeps the boat the same in all eight stills. Every shot was drafted twice
-          at Grok&apos;s cheapest tier, then made once at the final tier, and one was made again after
-          review. <code>vibe assemble</code> cut the clips over two narrated lines and a generated
-          score.
-        </p>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          It cost $8.57 by the take record: $6.39 for the final clips, $1.76 for sixteen drafts,
-          $0.31 for the stills, $0.11 for the score, and half a cent for the narration.
+          36 seconds, made with the CLI for $8.57 by the take record. A character sheet keeps the
+          boat the same in all eight shots; each shot was drafted twice at the cheapest tier, and
+          only the chosen ones were made at the final tier.{" "}
+          <a
+            href="https://github.com/vericontext/vibeframe/tree/main/docs/examples/paper-boat"
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary hover:underline"
+          >
+            The project and every command
+          </a>
+          .
         </p>
       </div>
     </article>

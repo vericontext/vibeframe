@@ -535,6 +535,12 @@ When you want a provider-specific option, check the command help:
 vibe generate video --help
 ```
 
+## Keys And Config
+
+User-scope keys live in `~/.vibeframe/config.yaml`; `vibe setup --scope project` writes `./.vibeframe/config.yaml`.
+When a project config exists at or above your current directory, VibeFrame uses it alone and does not merge user-scope keys.
+The installer places the CLI under the XDG data directory (`~/.local/share/vibeframe` by default).
+
 ## Dry Runs
 
 Use `--dry-run` before paid generation:

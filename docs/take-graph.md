@@ -162,6 +162,8 @@ vibe build film --tier final --beat b3,b7..b9     # remake the chosen beats at t
 
 ## Extending and editing a video take
 
+![One Grok clip as three takes: generated, extended by two seconds through the same provider session, then edited into a snowy night, each labeled with what it billed](media/take-graph.gif)
+
 A video take keeps its provider job handle (`session`), and that handle is enough to continue the video.
 `vibe take extend <take id>` adds time after its last frame; `vibe take edit <take id> --prompt "<the change>"` revises it.
 On Gemini Omni an edit is a follow-up turn of the take's own interaction; on Grok it is an xAI edit of the take's video.
