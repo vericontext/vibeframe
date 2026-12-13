@@ -21,9 +21,12 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
-  # A pull request that changes only Markdown skips the test jobs; `quality`
-  # still checks links, generated files, and the tests that read Markdown.
-  # Pushes to main always run everything.
+  # A pull request that changes only Markdown skips the steps of the test
+  # jobs; `quality` still checks links, generated files, and the tests that
+  # read Markdown. Pushes to main always run everything. The jobs themselves
+  # always run, so every required check (build-and-test (20), integration (1),
+  # ...) reports: a job skipped as a whole reports under its unexpanded matrix
+  # name and leaves the required checks pending forever.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -52,7 +55,6 @@ jobs:
   # `integration`.
   build-and-test:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     strategy:
@@ -61,29 +63,35 @@ jobs:
         node-version: [20, 22, 24]
 
     steps:
-      - uses: actions/checkout@v6
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/checkout@v6
 
-      - name: Install pnpm
+      - if: needs.changes.outputs.code == 'true'
+        name: Install pnpm
         uses: pnpm/action-setup@v6
         with:
           version: 9.15.4
 
-      - name: Use Node.js ${{ matrix.node-version }}
+      - if: needs.changes.outputs.code == 'true'
+        name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
 
-      - name: Install dependencies
+      - if: needs.changes.outputs.code == 'true'
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
+      - if: needs.changes.outputs.code == 'true'
+        name: Build
         run: pnpm build
 
       # The local media operations, the artifact checks and their tests need
       # FFmpeg and ffprobe; without them those tests skip. The apt mirror
       # fails now and then, so the install is retried.
-      - name: Install FFmpeg
+      - if: needs.changes.outputs.code == 'true'
+        name: Install FFmpeg
         run: |
           for attempt in 1 2 3; do
             sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && exit 0
@@ -92,7 +100,8 @@ jobs:
           done
           exit 1
 
-      - name: Test
+      - if: needs.changes.outputs.code == 'true'
+        name: Test
         run: pnpm test
         env:
           CI: true
@@ -102,7 +111,6 @@ jobs:
   # that every listed file is in a group.
   integration:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     name: integration (${{ matrix.group }})
 
@@ -122,26 +130,32 @@ jobs:
               src/commands/json-stdout-purity.test.ts
 
     steps:
-      - uses: actions/checkout@v6
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/checkout@v6
 
-      - name: Install pnpm
+      - if: needs.changes.outputs.code == 'true'
+        name: Install pnpm
         uses: pnpm/action-setup@v6
         with:
           version: 9.15.4
 
-      - name: Use Node.js 22
+      - if: needs.changes.outputs.code == 'true'
+        name: Use Node.js 22
         uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Install dependencies
+      - if: needs.changes.outputs.code == 'true'
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
+      - if: needs.changes.outputs.code == 'true'
+        name: Build
         run: pnpm build
 
-      - name: Install FFmpeg
+      - if: needs.changes.outputs.code == 'true'
+        name: Install FFmpeg
         run: |
           for attempt in 1 2 3; do
             sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && exit 0
@@ -150,7 +164,8 @@ jobs:
           done
           exit 1
 
-      - name: Integration tests
+      - if: needs.changes.outputs.code == 'true'
+        name: Integration tests
         working-directory: packages/cli
         run: pnpm exec vitest run ${{ matrix.files }}
         env:
