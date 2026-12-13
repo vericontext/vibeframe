@@ -129,7 +129,8 @@ The execution layer: one contract for any media operation, whichever surface cal
 - **An HTTP API and a TypeScript SDK**, so an application can submit jobs and follow their events.
 - **Routing** by cost, preference, and placement, and **outcome contracts** that check the artifact and retry within limits.
 
-It is built and tested, but verified only on keyless mock providers and local integration; none of it has run against a live paid provider yet.
+It is built and tested on keyless mock providers and local integration, and its core path has run once against a live provider: a routed image job, an image-to-video workflow under outcome contracts, and the receipts and artifacts read over the HTTP API, on Grok for $0.13 ([the record](docs/development/implementation-status.md#live-acceptance-run-2026-12-14)).
+One run on one machine is not production use; treat it as a preview.
 Nothing under Available today changes unless you opt in.
 
 ```bash

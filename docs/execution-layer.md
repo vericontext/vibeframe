@@ -10,7 +10,7 @@ tags: [execution, experimental, jobs, workflows]
 Underneath the video CLI, VibeFrame is growing an execution layer: one contract for media operations, durable jobs on a local runtime, policies and budgets, declarative workflows, an HTTP API with an SDK, routing, and outcome contracts that check the artifact instead of trusting the provider call.
 
 Everything on this page is built in this repository and covered by tests, but it is verified only on the keyless `mock` providers, the fake provider network the tests use (`packages/cli/src/testing/fake-provider-network.ts`, which answers like a provider without contacting one), and local integration on one machine (real FFmpeg and ffprobe, the built CLI as its own process, loopback sockets).
-None of it has been run against a live paid provider or a real application integration; a runtime on a second machine was checked once by hand, on the mock provider only.
+Its core path ran once against a live provider, on Grok for $0.13 ([the live acceptance run](development/implementation-status.md#live-acceptance-run-2026-12-14)); no other provider and no real application integration were used, and a runtime on a second machine was checked once by hand, on the mock provider only.
 Treat it as a preview: the shapes are versioned (contract, workflow and API version `"1"`, changed only by additions), but nothing here is production-ready.
 Which test backs each claim, and with which kind of verification, is recorded in [the implementation status](development/implementation-status.md).
 

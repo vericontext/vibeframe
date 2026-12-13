@@ -765,5 +765,5 @@ Press Ctrl-C in each runtime's terminal.
 ## What was verified
 
 Everything on this page ran on one machine: the runtime and the client were separate processes with separate state and working directories, connected over loopback, on the mock provider or the fixture's simulated providers.
-Nothing here was verified against a live provider or with the real Eikonexus application, which has not been integrated; a runtime on another host was checked once by hand, on the mock provider only.
+The real Eikonexus application has not been integrated, and this client has not run against a live provider; the API routes it uses for jobs, receipts and artifacts were read once in [a live run on Grok](../development/implementation-status.md#live-acceptance-run-2026-12-14), and a runtime on another host was checked once by hand, on the mock provider only.
 The tests behind each claim are in [the M6 section of the implementation status](../development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation).

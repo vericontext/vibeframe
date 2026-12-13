@@ -57,7 +57,7 @@ VibeFrame provides the media operations, structured reports, cost gates, and rec
 Video is the first workload and the only part used with live providers: projects, builds, the take record, one-off generation and edits, and render inspection, through the CLI and MCP.
 
 The execution layer under it is built in this repository and is experimental: the execution contract, durable jobs on a local runtime, policies and budgets, declarative workflows, the HTTP API and the SDK, routing by constraints, and outcome contracts with a bounded improvement loop.
-It is verified on mock providers, a fake provider network, and local integration, not against live providers or a real application.
+It is verified on mock providers, a fake provider network, and local integration, and its core path ran once against a live provider ([the record](development/implementation-status.md#live-acceptance-run-2026-12-14)); it has not been used by a real application.
 
 ## Boundaries
 
