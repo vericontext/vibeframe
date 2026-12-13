@@ -9,7 +9,7 @@ on:
 
 # Cancel in-flight runs for the same ref when a newer commit lands.
 # Saves CI minutes on rapid push sessions. Intentionally NOT applied
-# to publish.yml — never cancel an in-progress npm publish.
+# to publish.yml - never cancel an in-progress npm publish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -21,7 +21,38 @@ env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
+  # A pull request that changes only Markdown skips the test jobs; `quality`
+  # still checks links, generated files, and the tests that read Markdown.
+  # Pushes to main always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
+          echo "$changed"
+          if echo "$changed" | grep -qvE '\.md$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Unit and network tests on every supported Node version. The slow tests
+  # that render in Chrome or spawn the built CLI many times run once, in
+  # `integration`.
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     strategy:
@@ -50,15 +81,80 @@ jobs:
         run: pnpm build
 
       # The local media operations, the artifact checks and their tests need
-      # FFmpeg and ffprobe; without them those tests skip.
+      # FFmpeg and ffprobe; without them those tests skip. The apt mirror
+      # fails now and then, so the install is retried.
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && exit 0
+            echo "FFmpeg install attempt $attempt failed; retrying"
+            sleep 10
+          done
+          exit 1
 
       - name: Test
         run: pnpm test
         env:
           CI: true
-          # CI runs the Chrome/CLI integration tests the default local run skips.
+
+  # The tests listed in INTEGRATION_TESTS (packages/cli/vitest.config.ts), on
+  # Node 22, split in two groups of about equal wall time. `quality` checks
+  # that every listed file is in a group.
+  integration:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    name: integration (${{ matrix.group }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: 1
+            files: >-
+              src/commands/ai.test.ts
+              src/commands/envelope-snapshots.test.ts
+              src/commands/edit/lottie-overlay.integration.test.ts
+              src/commands/_shared/scene-render.test.ts
+          - group: 2
+            files: >-
+              src/commands/_shared/scene-lottie.integration.test.ts
+              src/commands/json-stdout-purity.test.ts
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Install FFmpeg
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && exit 0
+            echo "FFmpeg install attempt $attempt failed; retrying"
+            sleep 10
+          done
+          exit 1
+
+      - name: Integration tests
+        working-directory: packages/cli
+        run: pnpm exec vitest run ${{ matrix.files }}
+        env:
+          CI: true
           VIBE_TEST_INTEGRATION: "1"
 
   quality:
@@ -103,6 +199,20 @@ jobs:
 
       - name: Doc links resolve and docs/index.md is generated
         run: pnpm docs:check
+
+      # The tests that read repository Markdown, so a Markdown-only pull
+      # request, which skips the test jobs, still runs them.
+      - name: Tests that read Markdown
+        working-directory: packages/cli
+        run: pnpm exec vitest run src/commands/readme-commands.test.ts src/commands/run-legacy-compat.test.ts
+
+      - name: Every integration test is in a CI group
+        run: |
+          missing=0
+          for file in $(grep -oE '"src/[^"]+\.test\.ts"' packages/cli/vitest.config.ts | tr -d '"'); do
+            grep -q "$file" .github/workflows/ci.yml || { echo "::error::$file is in INTEGRATION_TESTS but in no integration group"; missing=1; }
+          done
+          exit $missing
 
       # Format and code-drift half of the provider reference check. The live
       # half (does the provider still serve these model IDs?) needs keys and
