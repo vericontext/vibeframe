@@ -1176,7 +1176,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | Claim | Tag | Evidence |
 | --- | --- | --- |
 | Two otherwise identical mock jobs, one with path-like caller values, get the same decision, estimate and output sha256, and no file or directory under the state directory is named after a caller value. | MOCK-VERIFIED | `api/caller.test.ts`: "gives the same decision, estimate and output with and without path-like caller values, and names no file after them" |
-| No runtime code branches on, parses, or builds a path, URL or provider parameter from a caller value. | UNVERIFIED | Code reading of `git grep -n caller -- packages/cli/src`: the values are validated (`callerContext()` in `api/routes.ts`, `isCallerContext()` in `runtime/runtime.ts`, `callerFailure()` in `runtime/executors.ts`), stored (`submit` in `jobs/store.ts`), compared by equality (`listJobs` in `jobs/store.ts`, `passes()` in `runtime/executors.ts`) and copied (`jobEvents()`, `eventFrame()`, `buildReceipt()`, `printJob()`); no test asserts the absence of other uses |
+| No runtime code branches on, parses, or builds a path, URL or provider parameter from a caller value. | UNVERIFIED | Code reading of `git grep -n caller -- packages/cli/src`: the values are validated by `callerContextProblem()` in `execution/contract.ts` (called from `api/routes.ts`, `runtime/runtime.ts` and `runtime/executors.ts`), stored (`submit` in `jobs/store.ts`), compared by equality (`listJobs` in `jobs/store.ts`, `passes()` in `runtime/executors.ts`) and copied (`jobEvents()`, `eventFrame()`, `buildReceipt()`, `printJob()`); no test asserts the absence of other uses |
 
 #### AC-6: a stable runtime identity
 

@@ -46,7 +46,7 @@ Characters are not normalized, trimmed or escaped: spaces, non-ASCII text and te
 Three members, not a free-form object, because an open map would invite applications to put routing hints, credentials or project data into the runtime, and a fixed shape can be validated strictly and described in the OpenAPI document and the receipt schema.
 A string bound keeps a malicious or buggy client from filling the journal through it.
 
-The same check runs on the other submit paths: `isCallerContext()` in `runtime/runtime.ts` for the loopback transport (used by `vibe job submit` against a local runtime) and `callerFailure()` in `runtime/executors.ts` before either path is chosen, so the CLI refuses the same values the API refuses.
+One check, `callerContextProblem()` in `execution/contract.ts`, runs on every submit path: in `api/routes.ts` for the API, in `runtime/runtime.ts` for the loopback transport (used by `vibe job submit` against a local runtime) and in `runtime/executors.ts` before either path is chosen, so the CLI refuses the same values the API refuses.
 
 ### Caller context is opaque
 
