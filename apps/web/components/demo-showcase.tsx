@@ -6,17 +6,16 @@ import { Film, LayoutGrid, PlayCircle } from "lucide-react";
  * attachment`, and Safari refuses to play that in a <video> element. Vercel
  * serves `public/` as `video/mp4` with range requests.
  *
- * The film is the 1080p cut re-encoded for the web; its clips are 784p, so
- * 720p loses nothing:
- *   ffmpeg -i paper-boat-final.mp4 -vf scale=1280:720:flags=lanczos -c:v libx264 \
- *     -preset slow -crf 25 -pix_fmt yuv420p -movflags +faststart -c:a copy \
- *     apps/web/public/media/vibeframe-paper-boat.mp4
- * The project that made it is in docs/examples/paper-boat.
+ * The film is the 1080p render re-encoded for the web; its clips are 720p:
+ *   ffmpeg -i renders/receipt.mp4 -vf scale=1280:720:flags=lanczos -c:v libx264 \
+ *     -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart -c:a copy \
+ *     apps/web/public/media/vibeframe-receipt.mp4
+ * The project that made it is in docs/examples/launch-receipt.
  */
-export const FLAGSHIP_VIDEO = "/media/vibeframe-paper-boat.mp4";
+export const FLAGSHIP_VIDEO = "/media/vibeframe-receipt.mp4";
 
-/** Frame at t=24.5s, in the harbor. The cut opens on a fade from black, so the card needs a poster. */
-const FLAGSHIP_POSTER = "/paper-boat-poster.jpg";
+/** Frame at t=10.2s: the first shot, with its label and the budget bar. */
+const FLAGSHIP_POSTER = "/receipt-poster.jpg";
 
 /**
  * `vibe take sheet --beat swell` for the same film: one row per take, three
@@ -61,15 +60,16 @@ export function FlagshipCard() {
       <div className="p-5">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
           <PlayCircle className="w-4 h-4" />
-          Eight shots, one paper boat
+          Four shots, one ceiling
         </div>
-        <h3 className="text-xl font-semibold text-foreground">The Paper Boat</h3>
+        <h3 className="text-xl font-semibold text-foreground">The Receipt</h3>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          36 seconds, made with the CLI for $8.57 by the take record. A character sheet keeps the
-          boat the same in all eight shots; each shot was drafted twice at the cheapest tier, and
-          only the chosen ones were made at the final tier.{" "}
+          An agent was asked for a short launch film under <code>--max-cost 5</code>. The first
+          plan was refused at $6.21; every shot was then drafted twice at the cheapest tier and
+          finished once. Each shot shows its model, take, and price, and the film ends on the
+          receipt: $4.043 by the take record. Every number on screen comes from that record.{" "}
           <a
-            href="https://github.com/vericontext/vibeframe/tree/main/docs/examples/paper-boat"
+            href="https://github.com/vericontext/vibeframe/tree/main/docs/examples/launch-receipt"
             target="_blank"
             rel="noreferrer"
             className="text-primary hover:underline"

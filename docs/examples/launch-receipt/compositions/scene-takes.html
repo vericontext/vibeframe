@@ -1,0 +1,74 @@
+<template id="scene-takes-template">
+  <div id="scene-takes-root" data-composition-id="scene-takes" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+    <style>
+      #scene-takes-root { position: relative; width: 1920px; height: 1080px; background: #0D0B09; overflow: hidden; font-family: Inter, sans-serif; color: #F3ECE2; }
+      #scene-takes-root .clip { position: absolute; inset: 0; }
+      #scene-takes-root .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      #takes-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      #takes-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: linear-gradient(to top, rgba(13,11,9,0.88), rgba(13,11,9,0)); }
+      #takes-label { position: absolute; left: 72px; bottom: 132px; padding: 20px 26px; border-radius: 14px; background: rgba(13,11,9,0.72); border: 1px solid rgba(243,236,226,0.14); }
+      #takes-label .n { font-size: 20px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9389; }
+      #takes-label .m { margin-top: 8px; font-size: 28px; }
+      #takes-label .t { margin-top: 6px; font-size: 22px; color: #9C9389; }
+      #takes-label .c { margin-top: 10px; font-size: 40px; font-weight: 600; color: #F0A04B; }
+      #takes-bar { position: absolute; left: 72px; right: 72px; bottom: 64px; height: 14px; border-radius: 7px; background: rgba(243,236,226,0.16); }
+      #takes-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 50.76%; border-radius: 7px; background: #F0A04B; }
+      #takes-cap { position: absolute; right: -2px; top: -10px; bottom: -10px; width: 3px; background: #F3ECE2; }
+      #takes-spent { position: absolute; left: 72px; bottom: 88px; font-size: 26px; color: #F3ECE2; }
+      #takes-ceil { position: absolute; right: 72px; bottom: 88px; font-size: 22px; color: #9C9389; }
+      #takes-split { position: absolute; inset: 0; }
+      #takes-overlay { z-index: 4; }
+      #takes-split-title { position: absolute; left: 0; right: 0; top: 150px; text-align: center; font-size: 40px; font-weight: 600; }
+      #takes-row .tile { position: absolute; top: 270px; width: 568px; height: 386px; border: 3px solid rgba(243,236,226,0.12); border-radius: 14px; overflow: hidden; box-sizing: border-box; }
+      #takes-row .tile .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 18px; font-size: 22px; color: #9C9389; background: #15120F; }
+      #scene-takes-root .tilevid { inset: auto; position: absolute; top: 273px; width: 562px; height: 316px; object-fit: cover; z-index: 3; opacity: 0; visibility: hidden; }
+      #takes-plate { position: absolute; inset: 0; background: #0D0B09; z-index: 2; opacity: 0; visibility: hidden; }
+      #takes-split { opacity: 0; visibility: hidden; }
+      #takes-row .pick { border-color: #4CC38A; }
+      #takes-row .pick .cap { color: #4CC38A; }
+    </style>
+    <video id="takes-video" class="clip" src="assets/video-takes.mp4" data-start="0" data-duration="5" data-track-index="0" data-media-start="0" muted playsinline></video>
+    <div id="takes-plate"></div>
+    <video id="takes-dv0" class="clip tilevid" src="media/takes-draft-1.mp4" data-start="0" data-duration="5" data-track-index="2" data-media-start="0" muted playsinline style="left:75px"></video>
+    <video id="takes-dv1" class="clip tilevid" src="media/takes-draft-2.mp4" data-start="0" data-duration="5" data-track-index="3" data-media-start="0" muted playsinline style="left:675px"></video>
+    <video id="takes-dv2" class="clip tilevid" src="media/takes-final.mp4" data-start="0" data-duration="5" data-track-index="4" data-media-start="0" muted playsinline style="left:1275px"></video>
+    <div class="clip" id="takes-overlay" data-start="0" data-duration="5" data-track-index="1">
+      <div id="takes-shade"></div>
+      <div id="takes-label">
+        <div class="n">Shot 3 of 4 &middot; final take</div>
+        <div class="m mono">grok-imagine-video-1.5 &middot; 720p</div>
+        <div class="t mono">take_mxlv0yse_a871bbb4</div>
+        <div class="c mono">$0.71</div>
+      </div>
+      <div id="takes-spent" class="mono">spent <span id="takes-num">$2.54</span></div>
+      <div id="takes-ceil" class="mono">ceiling $5.00</div>
+      <div id="takes-bar"><div id="takes-fill"></div><div id="takes-cap"></div></div>
+        <div id="takes-split">
+          <div id="takes-split-title">Two cheap drafts to check the prompt, then one final</div>
+          <div id="takes-row">
+          <div class="tile" id="takes-d0" style="left:72px"><div class="cap mono">draft 1 &middot; 1.5 Lite 480p &middot; $0.11</div></div>
+          <div class="tile" id="takes-d1" style="left:672px"><div class="cap mono">draft 2 &middot; 1.5 Lite 480p &middot; $0.11</div></div>
+          <div class="tile pick" id="takes-df" style="left:1272px"><div class="cap mono">final &middot; 1.5 720p &middot; $0.71</div></div>
+          </div>
+        </div>
+      <div id="takes-anchor" style="position:absolute;width:1px;height:1px;opacity:1"></div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      (function () {
+        const tl = gsap.timeline({ paused: true });
+        tl.from('#takes-label', { autoAlpha: 0, y: 12, duration: 0.45, ease: 'power2.out' }, 0.3);
+        tl.to('#takes-fill', { width: '64.96%', duration: 1.0, ease: 'power2.out' }, 0.8);
+        const n3 = { v: 2.538 };
+        tl.to(n3, { v: 3.2479999999999998, duration: 1.0, ease: 'power2.out', onUpdate: function () { document.getElementById('takes-num').textContent = '$' + n3.v.toFixed(2); } }, 0.8);
+        tl.to(['#takes-plate', '#takes-split', '#takes-dv0', '#takes-dv1', '#takes-dv2'], { autoAlpha: 1, duration: 0.25 }, 1.7);
+        tl.to(['#takes-d0', '#takes-d1', '#takes-dv0', '#takes-dv1'], { opacity: 0.45, duration: 0.4 }, 2.6);
+        tl.to(['#takes-plate', '#takes-split', '#takes-dv0', '#takes-dv1', '#takes-dv2'], { autoAlpha: 0, duration: 0.25 }, 3.7);
+
+        tl.set("#takes-anchor", { opacity: 1 }, 5 - 0.001);
+        window.__timelines["scene-takes"] = tl;
+      })();
+    </script>
+  </div>
+</template>

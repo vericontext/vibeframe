@@ -1,0 +1,63 @@
+<template id="scene-receipt-template">
+  <div id="scene-receipt-root" data-composition-id="scene-receipt" data-start="0" data-duration="6" data-width="1920" data-height="1080">
+    <style>
+      #scene-receipt-root { position: relative; width: 1920px; height: 1080px; background: #0D0B09; overflow: hidden; font-family: Inter, sans-serif; color: #F3ECE2; }
+      #scene-receipt-root .clip { position: absolute; inset: 0; }
+      #scene-receipt-root .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      #rc-paper { position: absolute; left: 50%; top: 70px; width: 980px; transform: translateX(-50%); padding: 44px 56px 40px; background: #F3ECE2; color: #1A1612; border-radius: 6px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      #rc-head { font-size: 24px; letter-spacing: 0.18em; text-transform: uppercase; text-align: center; padding-bottom: 18px; border-bottom: 2px dashed #B8AFA3; }
+      #rc-paper .row { display: grid; grid-template-columns: 1fr 70px 150px 130px; font-size: 26px; padding: 12px 0; }
+      #rc-paper .row .n, #rc-paper .row .usd { text-align: right; }
+      #rc-paper .row .basis { text-align: right; color: #7A7168; font-size: 20px; padding-top: 4px; }
+      #rc-total { display: grid; grid-template-columns: 1fr 70px 150px 130px; font-size: 32px; font-weight: 700; padding-top: 16px; border-top: 2px dashed #B8AFA3; }
+      #rc-total .n, #rc-total .usd { text-align: right; }
+      #rc-ceiling { margin-top: 10px; display: flex; justify-content: space-between; font-size: 24px; color: #2F7A55; }
+      #rc-src { margin-top: 18px; font-size: 18px; color: #7A7168; text-align: center; }
+      #rc-brand { position: absolute; left: 0; right: 0; bottom: 70px; text-align: center; }
+      #rc-name { font-size: 64px; font-weight: 700; color: #F3ECE2; }
+      #rc-line { margin-top: 8px; font-size: 30px; color: #9C9389; }
+      #rc-url { margin-top: 10px; font-size: 26px; color: #F0A04B; }
+      #scene-receipt-root .bgimg { position: absolute; inset: -2%; width: 104%; height: 104%; object-fit: cover; filter: brightness(0.42) saturate(0.9); }
+    </style>
+    <img id="receipt-bg" class="bgimg" src="assets/keyframe-premiere.png" alt="">
+    <div class="clip" id="receipt-clip" data-start="0" data-duration="6" data-track-index="0">
+      <div id="rc-paper">
+        <div id="rc-head">VibeFrame receipt &middot; launch/</div>
+          <div class="row" id="rc-r0"><span class="what">Stills (Gemini)</span><span class="n">7</span><span class="usd">$0.238</span><span class="basis">estimate</span></div>
+          <div class="row" id="rc-r1"><span class="what">Drafts (Grok 1.5 Lite)</span><span class="n">8</span><span class="usd">$0.880</span><span class="basis">billed</span></div>
+          <div class="row" id="rc-r2"><span class="what">Finals (Grok 1.5)</span><span class="n">4</span><span class="usd">$2.840</span><span class="basis">billed</span></div>
+          <div class="row" id="rc-r3"><span class="what">Music (ElevenLabs)</span><span class="n">1</span><span class="usd">$0.085</span><span class="basis">metered</span></div>
+        <div id="rc-total"><span>Total</span><span class="n">20</span><span class="usd">$4.043</span><span></span></div>
+        <div id="rc-ceiling"><span>Ceiling $5.00</span><span>$0.957 under</span></div>
+        <div id="rc-src">from vibe take log --project launch</div>
+      </div>
+      <div id="rc-brand">
+        <div id="rc-name">VibeFrame</div>
+        <div id="rc-line">The media execution engine for humans and agents.</div>
+        <div id="rc-url" class="mono">vibeframe.ai</div>
+      </div>
+      <div id="receipt-anchor" style="position:absolute;width:1px;height:1px;opacity:1"></div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      (function () {
+        const tl = gsap.timeline({ paused: true });
+        tl.fromTo('#receipt-bg', { scale: 1.0 }, { scale: 1.06, duration: 6, ease: 'none' }, 0);
+        tl.from('#rc-paper', { autoAlpha: 0, y: -24, duration: 0.45, ease: 'power2.out' }, 0);
+        tl.from('#rc-head', { autoAlpha: 0, duration: 0.25 }, 0.3);
+        tl.from('#rc-r0', { autoAlpha: 0, duration: 0.2 }, 0.60);
+        tl.from('#rc-r1', { autoAlpha: 0, duration: 0.2 }, 0.92);
+        tl.from('#rc-r2', { autoAlpha: 0, duration: 0.2 }, 1.24);
+        tl.from('#rc-r3', { autoAlpha: 0, duration: 0.2 }, 1.56);
+        tl.from('#rc-total', { autoAlpha: 0, duration: 0.3 }, 1.88);
+        tl.from('#rc-ceiling', { autoAlpha: 0, duration: 0.3 }, 2.23);
+        tl.from('#rc-src', { autoAlpha: 0, duration: 0.3 }, 2.48);
+        tl.from('#rc-brand', { autoAlpha: 0, y: 12, duration: 0.5, ease: 'power2.out' }, 2.88);
+
+        tl.set("#receipt-anchor", { opacity: 1 }, 6 - 0.001);
+        window.__timelines["scene-receipt"] = tl;
+      })();
+    </script>
+  </div>
+</template>

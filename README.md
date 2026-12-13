@@ -20,10 +20,10 @@ The general execution layer under it is built and tested, but verified on mock p
 [![CI](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml/badge.svg)](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/vericontext/vibeframe)](https://github.com/vericontext/vibeframe/stargazers)
 
-![The same paper boat drifting down a sunlit forest stream, then a wide river at sunset under a stone bridge](docs/media/showcase-paper-boat.gif)
+![A refused dry run, then a tin robot director on a miniature set with each shot labeled by model, take, and price over a budget bar, then the receipt: $4.043 against a $5.00 ceiling](docs/media/showcase-receipt.gif)
 
-*The Paper Boat*: 36 seconds, eight shots, $8.57 by the record.
-[Watch it with sound](https://vibeframe.ai/media/vibeframe-paper-boat.mp4), or rebuild it from [docs/examples/paper-boat](docs/examples/paper-boat).
+*The Receipt*: a 34-second launch film an agent made under `--max-cost 5`, for $4.043 by the take record; every number on screen comes from that record.
+[Watch it with sound](https://vibeframe.ai/media/vibeframe-receipt.mp4), or rebuild it from [docs/examples/launch-receipt](docs/examples/launch-receipt).
 
 ## Quick start
 
