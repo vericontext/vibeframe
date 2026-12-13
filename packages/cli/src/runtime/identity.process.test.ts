@@ -19,6 +19,8 @@ import { send } from "../testing/api-runtime.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(here, "../../dist/index.js");
 const READY_TIMEOUT_MS = 15_000;
+// Three runtime starts and four cold `runtime status` processes: far past vitest's 5 s default.
+const TEST_TIMEOUT_MS = 120_000;
 const RUNTIME_ID = /^rt_[0-9a-f]{32}$/;
 
 let root: string;
@@ -137,5 +139,5 @@ describe("the runtime identity", () => {
 
     await stop(again.child);
     await stop(other.child);
-  });
+  }, TEST_TIMEOUT_MS);
 });

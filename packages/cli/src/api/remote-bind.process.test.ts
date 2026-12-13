@@ -33,6 +33,8 @@ import { send } from "../testing/api-runtime.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(here, "../../dist/index.js");
 const READY_TIMEOUT_MS = 15_000;
+// Each test spawns the built CLI: past vitest's 5 s default on a loaded machine.
+const TEST_TIMEOUT_MS = 120_000;
 const API_TOKEN = "remote-bind-api-token-0123456789abcdef";
 const APPROVAL_TOKEN = "remote-bind-approval-token-0123456789abcdef";
 
@@ -160,7 +162,7 @@ describe("a runtime bound to 0.0.0.0 with its tokens from the environment", () =
     const byApprovalToken = await send(base, "POST", "/v1/jobs/job_does_not_exist/approve", { token: APPROVAL_TOKEN });
     expect(byApprovalToken.status).toBe(404);
     expect(errorCode(byApprovalToken.json)).toBe("JOB_NOT_FOUND");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("still refuses to start with --api-no-auth on 0.0.0.0 (API_BIND_UNSAFE), with both tokens in the environment", async () => {
     const result = await run(["runtime", "start", "--state-dir", stateDir, "--api-host", "0.0.0.0", "--api-no-auth", "--json"]);
@@ -168,5 +170,5 @@ describe("a runtime bound to 0.0.0.0 with its tokens from the environment", () =
     expect(result.stdout).toBe("");
     expect(JSON.parse(result.stderr)).toMatchObject({ code: "API_BIND_UNSAFE", data: { host: "0.0.0.0" } });
     expect(existsSync(join(stateDir, "runtime.lock"))).toBe(false);
-  });
+  }, TEST_TIMEOUT_MS);
 });
