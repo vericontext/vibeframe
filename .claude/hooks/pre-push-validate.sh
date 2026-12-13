@@ -3,8 +3,19 @@
 # (scripts/pre-push-validate.sh, also run by .githooks/pre-push) in the
 # checkout being pushed: the directory of `git -C <dir>` or of a leading
 # `cd <dir> &&`, else the shell's working directory. A push from a worktree
-# checks that worktree, not the main checkout.
+# checks that worktree, not the main checkout. The gate script always comes
+# from the project itself; the pushed checkout is only passed as data, and a
+# push from another repository is left alone.
 set -uo pipefail
+
+# Act only on this repository or one of its worktrees: never run tooling
+# from a checkout of another repository the command or path points at.
+same_repo() {
+  local trusted target
+  trusted=$(git -C "${CLAUDE_PROJECT_DIR:-}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  target=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$trusted" = "$target" ]
+}
 
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
@@ -26,7 +37,8 @@ case "$DIR" in
   *) DIR="$(echo "$INPUT" | jq -r '.cwd // "."')/$DIR" ;;
 esac
 
-PROJECT_DIR=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || echo "${CLAUDE_PROJECT_DIR:-$PWD}")
-export VIBEFRAME_PROJECT_DIR="$PROJECT_DIR"
+TARGET=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || TARGET="${CLAUDE_PROJECT_DIR:-}"
+same_repo "$TARGET" || exit 0
+export VIBEFRAME_PROJECT_DIR="$TARGET"
 
-exec bash "$PROJECT_DIR/scripts/pre-push-validate.sh"
+exec bash "$CLAUDE_PROJECT_DIR/scripts/pre-push-validate.sh"
