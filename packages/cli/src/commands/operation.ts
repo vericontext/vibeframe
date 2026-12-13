@@ -20,6 +20,14 @@
  * carries the routing decision (`routing` in the JSON output); the human
  * output prints its winner, its rule and why each other candidate is not
  * eligible.
+ *
+ * `--outcome <json>` gives the request's `outcome` contract: what the
+ * output must be (format, resolution, aspect ratio, a duration range, audio,
+ * how many artifacts). The run is measured against it and the receipt
+ * gains its outcome section (`outcome` in the JSON output); the human
+ * output prints the four verdicts, the stop reason and each attempt. An
+ * execute makes one attempt; attempts beyond it run only as a durable job
+ * (`vibe job submit --outcome`).
  */
 
 import { Command } from "commander";
@@ -27,6 +35,7 @@ import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
+import { addOutcomeOptions, outcomeFromFlags, outcomeLines, type OutcomeFlags } from "./_shared/outcome-options.js";
 import { addRoutingOptions, exitWithRefusal, routingFromFlags, routingLines, type RoutingFlags } from "./_shared/routing-options.js";
 import { exitWithError, failureFromError, isJsonMode, outputSuccess } from "./output.js";
 import {
@@ -70,6 +79,7 @@ function printReceipt(receipt: Receipt, routed: boolean): void {
   if (receipt.result) console.log(`  result ${summarizeResult(receipt.result)}`);
   console.log(`  cost $${receipt.cost.usd} (${receipt.cost.basis})${receipt.takeId ? `  take ${receipt.takeId}` : ""}`);
   if (routed && receipt.routing) printRouting(routingLines(receipt.routing));
+  if (receipt.outcome) for (const line of outcomeLines(receipt.outcome)) console.log(line);
   console.log(chalk.dim(`  validation ${receipt.validation.technical.status}, ${receipt.timing.durationMs} ms. Use --json for the full receipt.`));
 }
 
@@ -102,15 +112,30 @@ function printEstimate(estimate: OperationEstimate): void {
   printRouting(routingLines(estimate.routing));
 }
 
-interface RequestOptions extends RoutingFlags {
+interface RequestOptions extends RoutingFlags, OutcomeFlags {
   params?: unknown;
 }
 
-/** The execution request of a command: the operation, its --params and the routing flags. */
+/** The execution request of a command: the operation, its --params, the routing flags and --outcome. */
 function requestOf(operation: string, options: RequestOptions): ExecutionRequest {
   const params = parseParams(options.params);
   const routing = routingFromFlags(options);
-  return { operation, params, ...(routing !== undefined ? { routing } : {}) };
+  const outcome = outcomeFromFlags(options);
+  return { operation, params, ...(routing !== undefined ? { routing } : {}), ...(outcome !== undefined ? { outcome } : {}) };
+}
+
+/**
+ * Exit with a run that did not complete: a failed one, or a partial one
+ * whose output misses its outcome contract. Without --json the outcome
+ * section is printed first, so the verdicts and the stop reason are
+ * visible; the error envelope carries the whole receipt in data.receipt.
+ */
+function exitWithReceipt(receipt: Receipt): never {
+  if (!isJsonMode() && receipt.outcome) {
+    console.error(`${chalk.bold(receipt.operation)}  ${chalk.red(receipt.status)}  ${receipt.executionId}`);
+    for (const line of outcomeLines(receipt.outcome)) console.error(line);
+  }
+  exitWithError(receiptFailure(receipt));
 }
 
 export const operationCommand = new Command("operation")
@@ -131,6 +156,11 @@ honoured or refused, never replaced. The decision (every candidate with
 its reason, the winner and the rule) is in the output's routing member; a
 request no candidate can serve is refused with NO_ELIGIBLE_PROVIDER.
 
+Outcome: --outcome '<json>' states what the output must be; execute
+measures it, prints the four verdicts (execution, integrity, technical,
+compliance) and exits non-zero when the run is partial (whole output that
+misses a requirement) or failed. Further attempts run only as a job.
+
 Examples:
   $ vibe operation validate image.generate --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
   $ vibe operation estimate image.generate --params '{"provider":"openai","prompt":"test","output":"gen.png"}' --json
@@ -140,14 +170,17 @@ Examples:
   $ vibe operation execute media.resize --params '{"input":"gen.png","width":320,"height":180,"output":"small.png"}' --json
   $ vibe operation execute media.thumbnail --params '{"input":"gen.png","width":160,"height":90,"output":"thumb.jpg"}' --json
   $ vibe operation execute media.inspect --params '{"input":"gen.png"}' --json
+  $ vibe operation execute video.generate --params '{"provider":"mock","prompt":"test","image":"gen.png","duration":2,"output":"clip.mp4"}' --outcome '{"requirements":{"format":"video/mp4","durationSeconds":{"min":1,"max":3}}}' --json
 `);
 
-addRoutingOptions(
-  operationCommand
-    .command("execute")
-    .description("Execute an operation with JSON parameters and print its receipt")
-    .argument("<operation>", "Operation id, e.g. image.generate or media.resize")
-    .option("--params <json>", "Operation parameters as a JSON object"),
+addOutcomeOptions(
+  addRoutingOptions(
+    operationCommand
+      .command("execute")
+      .description("Execute an operation with JSON parameters and print its receipt")
+      .argument("<operation>", "Operation id, e.g. image.generate or media.resize")
+      .option("--params <json>", "Operation parameters as a JSON object"),
+  ),
 ).action(async (operation: string, options: RequestOptions) => {
   const startedAt = Date.now();
   const request = requestOf(operation, options);
@@ -159,7 +192,7 @@ addRoutingOptions(
   }
   if (!result.ok) exitWithRefusal(result.failure);
   const { receipt } = result;
-  if (receipt.status !== "completed") exitWithError(receiptFailure(receipt));
+  if (receipt.status !== "completed") exitWithReceipt(receipt);
   if (isJsonMode()) {
     outputSuccess({
       command: "operation execute",
@@ -173,12 +206,14 @@ addRoutingOptions(
   printReceipt(receipt, request.routing !== undefined);
 });
 
-addRoutingOptions(
-  operationCommand
-    .command("validate")
-    .description("Check a request against the contract and the execution policy without running it; a refusal is the one execute would give")
-    .argument("<operation>", "Operation id, e.g. image.generate or media.resize")
-    .option("--params <json>", "Operation parameters as a JSON object"),
+addOutcomeOptions(
+  addRoutingOptions(
+    operationCommand
+      .command("validate")
+      .description("Check a request against the contract and the execution policy without running it; a refusal is the one execute would give")
+      .argument("<operation>", "Operation id, e.g. image.generate or media.resize")
+      .option("--params <json>", "Operation parameters as a JSON object"),
+  ),
 ).action(async (operation: string, options: RequestOptions) => {
   const startedAt = Date.now();
   const request = requestOf(operation, options);
@@ -196,12 +231,14 @@ addRoutingOptions(
   printValidated(result.validated);
 });
 
-addRoutingOptions(
-  operationCommand
-    .command("estimate")
-    .description("Estimate what a request would cost from the model catalog, and what the execution policy would decide, without running it")
-    .argument("<operation>", "Operation id, e.g. image.generate or video.generate")
-    .option("--params <json>", "Operation parameters as a JSON object"),
+addOutcomeOptions(
+  addRoutingOptions(
+    operationCommand
+      .command("estimate")
+      .description("Estimate what a request would cost from the model catalog, and what the execution policy would decide, without running it")
+      .argument("<operation>", "Operation id, e.g. image.generate or video.generate")
+      .option("--params <json>", "Operation parameters as a JSON object"),
+  ),
 ).action(async (operation: string, options: RequestOptions) => {
   const startedAt = Date.now();
   const request = requestOf(operation, options);

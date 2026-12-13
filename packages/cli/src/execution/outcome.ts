@@ -325,3 +325,17 @@ export function outcomeSpendRefusal(operation: string, contract: OutcomeContract
     { ...data, estimateUsd: estimate.usd },
   );
 }
+
+/**
+ * A request's `outcome` member as a surface (the HTTP routes, the
+ * runtime's wire `submit`) hands it on: nothing when it is absent, the
+ * parsed contract (or its usage error) for an operation the contract
+ * knows, and the value as given for one it does not, so the contract
+ * refuses the unknown operation first, as it does for the CLI and the
+ * MCP tools.
+ */
+export function outcomeOfRequest(value: unknown, operation: string): { outcome?: OutcomeContract } | { failure: StructuredError } {
+  if (value === undefined) return {};
+  if (!getCapability(operation)) return { outcome: value as OutcomeContract };
+  return parseOutcome(value, operation as OperationId);
+}

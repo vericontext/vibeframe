@@ -8,7 +8,7 @@
  *   node client.mjs run            the whole flow, step by step
  *   node client.mjs leave          upload, submit (and approve), print the job id and exit while it runs
  *   node client.mjs collect        find the job by correlation id, wait for it, download it, print its receipt
- *   node client.mjs check-receipt <file>   run the receipt version check on a saved receipt
+ *   node client.mjs check-receipt <file>   run the receipt version check on a saved receipt and print its status
  *
  * Options (each also read from the environment variable in brackets):
  *
@@ -31,7 +31,7 @@ import { parseArgs } from "node:util";
 import { deflateSync } from "node:zlib";
 
 import { ApiError, createApi } from "./api.mjs";
-import { checkReceiptVersion, matchReceipt, outputOf, unwrapReceipt } from "./receipt.mjs";
+import { checkReceiptVersion, matchReceipt, outcomeSummary, outputOf, receiptSucceeded, requireSucceeded, unwrapReceipt } from "./receipt.mjs";
 
 const APPLICATION = "eikonexus-integration-example";
 const MODES = ["run", "leave", "collect", "check-receipt"];
@@ -178,6 +178,10 @@ async function receiptOf(api, jobId) {
   const receipt = unwrapReceipt(wrapped);
   const version = checkReceiptVersion(receipt);
   say("receipt", `${receipt.executionId} for job ${jobId}: schemaVersion ${version}, ${receipt.status}, ${receipt.provider}/${receipt.model}, $${receipt.cost.usd} (${receipt.cost.basis})`);
+  const outcome = outcomeSummary(receipt);
+  if (outcome) say("outcome", outcome);
+  // A partial receipt (whole output that misses its outcome contract) is not a success, any more than a failed one.
+  requireSucceeded(receipt);
   return receipt;
 }
 
@@ -279,8 +283,12 @@ async function checkReceiptFile(file) {
   } catch (error) {
     throw new ApiError("RECEIPT_INVALID", `Cannot read ${file} as JSON: ${error instanceof Error ? error.message : String(error)}.`);
   }
-  const version = checkReceiptVersion(unwrapReceipt(parsed));
+  const receipt = unwrapReceipt(parsed);
+  const version = checkReceiptVersion(receipt);
   say("check-receipt", `${file} has schemaVersion ${version}, which this client supports`);
+  say("status", `${receipt.status}, ${receiptSucceeded(receipt) ? "a success" : "not a success"}`);
+  const outcome = outcomeSummary(receipt);
+  if (outcome) say("outcome", outcome);
 }
 
 async function main() {

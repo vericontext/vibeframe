@@ -226,6 +226,134 @@ export interface RoutingDecision {
   fallback?: RoutingFallbackStep[];
 }
 
+// ── outcome contracts ──────────────────────────────────────────────────────
+
+/** What the output must be. Every member is optional; each one given is measured on the output with ffprobe. */
+export interface OutcomeRequirements {
+  /** The MIME type of the output's bytes, one of the operation's output media types, e.g. `video/mp4`. */
+  format?: string;
+  /** The exact pixel size of the output. */
+  resolution?: { width: number; height: number };
+  /** `W:H`, e.g. `16:9`, met within 1%. */
+  aspectRatio?: string;
+  /** An inclusive range of seconds with at least one bound, met within 0.1 s on each side. */
+  durationSeconds?: { min?: number; max?: number };
+  /** `required`: the output has an audio stream. `absent`: it has none. */
+  audio?: "required" | "absent";
+  /** How many output artifacts the run must deliver. */
+  artifactCount?: number;
+}
+
+/**
+ * A request's `outcome` member: what the output must be, how many attempts
+ * a durable job may make to meet it, the most they may cost together, and
+ * an optional semantic evaluator. The runtime checks it; a malformed one
+ * is a `USAGE_ERROR` before anything runs.
+ */
+export interface OutcomeContract {
+  requirements?: OutcomeRequirements;
+  /** How many attempts a durable job may make; default 1. A synchronous execute makes one attempt and refuses a maximum above 1. */
+  attempts?: { max: number };
+  /** The most every attempt together may cost, decimal-string USD. */
+  maxSpendUsd?: string;
+  /** The semantic evaluator to run once every deterministic verdict passed; none by default. */
+  semantic?: { evaluator: string };
+}
+
+/** One measured check of a verdict: what was required and what was found. */
+export interface OutcomeCheck {
+  name: string;
+  status: "passed" | "failed";
+  expected: string;
+  actual: string;
+}
+
+export interface OutcomeVerdict {
+  status: "passed" | "failed" | "skipped";
+  /** Why the verdict was skipped, or what failed. */
+  reason?: string;
+  checks: OutcomeCheck[];
+}
+
+/** The four deterministic verdicts of one attempt, each a separate member. */
+export interface OutcomeVerdicts {
+  /** Did the run (the provider call, the FFmpeg step) succeed. */
+  execution: OutcomeVerdict;
+  /** Is every output a whole, decodable media file. */
+  integrity: OutcomeVerdict;
+  /** The bytes are the promised type and the requested size. */
+  technical: OutcomeVerdict;
+  /** Does every output meet each requirement of the contract. */
+  compliance: OutcomeVerdict;
+}
+
+/** The semantic evaluation: `not_performed` with its reason, or a probabilistic result naming its evaluator. */
+export interface SemanticRecord {
+  status: "not_performed" | "passed" | "failed";
+  reason?: string;
+  evaluator?: { id: string; version: string };
+  probabilistic?: true;
+  score?: number;
+  issues?: Array<{ severity: "error" | "warning" | "info"; code: string; message: string; suggestedFix?: string }>;
+  limitations?: string[];
+  evidence?: string[];
+}
+
+/** Why an execution under an outcome contract stopped making attempts. */
+export type StopReason = "outcome_met" | "attempts_exhausted" | "budget_exhausted" | "not_retryable" | "stalled" | "approval_rejected";
+
+/** The detail of a stop reason: the failure kind, or the estimate and what remained of the spend limit, as decimal strings. */
+export interface StopDetail {
+  message?: string;
+  kind?: string;
+  estimateUsd?: string;
+  remainingUsd?: string;
+}
+
+/** The evidence of one attempt: what ran, what it wrote, what it cost, and how it was judged. */
+export interface AttemptEvidence {
+  /** 1 for the first attempt. */
+  attempt: number;
+  provider: string | null;
+  model: string | null;
+  outputs: ReceiptArtifact[];
+  cost: { status: "confirmed" | "committed" | "unknown"; usd?: string; basis: CostBasis };
+  verdicts: OutcomeVerdicts;
+  semantic: SemanticRecord;
+  error?: { code: string; message: string; kind?: string };
+}
+
+/** A receipt's outcome section: the contract, the last attempt's verdicts, and every attempt's evidence. */
+export interface ReceiptOutcome {
+  contract: OutcomeContract;
+  verdicts: OutcomeVerdicts;
+  semantic: SemanticRecord;
+  attempts: AttemptEvidence[];
+  /** How many times the provider (or the local step) was asked to run. */
+  submissions: number;
+  stopReason: StopReason;
+  stopDetail?: StopDetail;
+}
+
+/**
+ * Where a job under an outcome contract stands in its bounded improvement
+ * loop: the evidence of every attempt that ended, why it stopped once it
+ * has, and the next attempt while it is queued or waits for approval.
+ */
+export interface JobOutcome {
+  attempts: AttemptEvidence[];
+  stopReason?: StopReason;
+  stopDetail?: StopDetail;
+  pending?: { attempt: number; estimateUsd?: string; waiting?: "approval" };
+  /** The receipt of the last attempt that ended, kept while the next one is pending. */
+  receipt?: Receipt;
+}
+
+/** True when a receipt is `completed`: `partial` (whole output that misses its outcome contract) and `failed` are not. */
+export function receiptSucceeded(receipt: Pick<Receipt, "status">): boolean {
+  return receipt.status === "completed";
+}
+
 // ── operations ─────────────────────────────────────────────────────────────
 
 /** An execution request. */
@@ -235,6 +363,8 @@ export interface OperationRequest {
   params?: Record<string, unknown>;
   /** How to choose the provider when `params` names none. */
   routing?: RoutingRequest;
+  /** What the output must be; the receipt records the verdicts in its outcome section. */
+  outcome?: OutcomeContract;
   /** An absolute directory inside one of the runtime's allowed roots; default a runtime-owned workspace. */
   cwd?: string;
 }
@@ -317,7 +447,8 @@ export interface Receipt {
   schemaVersion: string;
   executionId: string;
   operation: OperationId;
-  status: "completed" | "failed";
+  /** `partial` only under an outcome contract: whole output that misses a requirement (or fewer artifacts than asked). Use `receiptSucceeded`. */
+  status: "completed" | "partial" | "failed";
   request: Record<string, unknown>;
   provider: string | null;
   model: string | null;
@@ -327,7 +458,8 @@ export interface Receipt {
   cost: { usd: number; currency: "USD"; basis: CostBasis; verified: boolean };
   validation: {
     technical: { status: "passed" | "failed" | "skipped"; checks: ValidationCheck[] };
-    semantic: { status: "not-performed" };
+    /** `performed` only when an outcome contract's semantic evaluator ran; its result is `outcome.semantic`. */
+    semantic: { status: "not-performed" | "performed" };
   };
   result?: Record<string, unknown>;
   takeId?: string;
@@ -343,6 +475,8 @@ export interface Receipt {
   };
   /** How the provider was chosen; absent on receipts from before routing. */
   routing?: RoutingDecision;
+  /** The outcome contract, the four verdicts, the semantic record and every attempt's evidence; absent on a request without a contract. */
+  outcome?: ReceiptOutcome;
   error?: { code: string; message: string; kind?: string };
 }
 
@@ -377,6 +511,8 @@ export interface JobRequest {
   via: JobVia;
   /** The routing member the job was submitted with; absent when it had none. */
   routing?: RoutingRequest;
+  /** The outcome contract the job was submitted with; absent when it had none. */
+  outcome?: OutcomeContract;
 }
 
 export interface JobHistoryEntry {
@@ -428,6 +564,13 @@ export interface Job {
   policy?: PolicyDecision | null;
   /** How the job's provider was chosen, with any fallback steps; copied to its receipt. Absent on jobs written before routing. */
   routing?: RoutingDecision;
+  /**
+   * The improvement loop of a job with an outcome contract; absent on any
+   * other job and before its first attempt ended. A job whose output still
+   * misses the contract ends `failed` with error code `OUTCOME_UNMET` and a
+   * `partial` receipt.
+   */
+  outcome?: JobOutcome;
   workflow?: { runId: string; stepId: string };
   createdAt: string;
   updatedAt: string;
@@ -466,6 +609,13 @@ export interface SubmitJobRequest {
    * its estimate and the approval policy allows it.
    */
   routing?: RoutingRequest;
+  /**
+   * What the output must be, how many attempts may try to meet it and what
+   * they may cost together. The runtime may submit the same request again
+   * (never a rewritten one) within those bounds, the shared budget and the
+   * approval policy; the job's `outcome` lists each attempt's evidence.
+   */
+  outcome?: OutcomeContract;
   /** An absolute directory inside one of the runtime's allowed roots; default a runtime-owned workspace. */
   cwd?: string;
 }

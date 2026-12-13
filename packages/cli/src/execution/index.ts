@@ -33,6 +33,7 @@ export {
   VERDICT_ORDER,
   attemptLimit,
   outcomeSpendRefusal,
+  outcomeOfRequest,
   parseOutcome,
   type AttemptCost,
   type AttemptEvidence,

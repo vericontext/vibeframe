@@ -796,7 +796,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed, or its parameters or routing member are invalid.",
+            "description": "The request is malformed, or its parameters, routing member or outcome contract are invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -917,7 +917,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed, or its routing member is.",
+            "description": "The request is malformed, or its routing member or outcome contract is.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1012,7 +1012,7 @@
           }
         ],
         "requestBody": {
-          "description": "The operation, its params, and optionally a routing member, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
+          "description": "The operation, its params, and optionally a routing member, an outcome contract, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
           "required": true,
           "content": {
             "application/json": {
@@ -1065,6 +1065,10 @@
                   "routing": {
                     "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
                     "$ref": "../execution/request.schema.json#/$defs/routing"
+                  },
+                  "outcome": {
+                    "description": "What the output must be (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), how many attempts a job may make to meet it, the most they may cost together, and an optional semantic evaluator. The receipt records four verdicts and every attempt's evidence in its outcome section; a run whose whole output misses a requirement is partial. A malformed member is a 400 (`USAGE_ERROR`).",
+                    "$ref": "../execution/request.schema.json#/$defs/outcome"
                   },
                   "cwd": {
                     "type": "string",
@@ -1131,7 +1135,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed, its parameters are invalid, or its caller context is (`USAGE_ERROR`); no job was created.",
+            "description": "The request is malformed, its parameters, routing member or outcome contract are invalid, or its caller context is (`USAGE_ERROR`); no job was created.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3172,6 +3176,10 @@
               "routing": {
                 "description": "The routing member the job was submitted with; absent when it had none.",
                 "$ref": "../execution/request.schema.json#/$defs/routing"
+              },
+              "outcome": {
+                "description": "The outcome contract the job was submitted with; absent when it had none.",
+                "$ref": "../execution/request.schema.json#/$defs/outcome"
               }
             }
           },
@@ -3278,7 +3286,46 @@
             "description": "How the job's provider was chosen: every candidate with its eligibility, reason and estimate, the winner and the rule, and any fallback steps after a retryable failure. Equal to what POST /v1/operations/validate returns for the same request until a fallback; copied to the receipt. Absent on jobs written before routing.",
             "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
           },
+          "outcome": {
+            "type": "object",
+            "description": "The improvement loop of a job submitted with an outcome contract: the evidence of every attempt that ended, why the loop stopped once it has, and the next attempt while it is queued or waits for approval. Absent on a job without a contract, and before its first attempt ended. A job whose output still misses the contract ends failed with error code OUTCOME_UNMET and a partial receipt.",
+            "required": [
+              "attempts"
+            ],
+            "properties": {
+              "attempts": {
+                "type": "array",
+                "items": {
+                  "$ref": "../execution/receipt.schema.json#/$defs/attemptEvidence"
+                }
+              },
+              "stopReason": {
+                "type": "string",
+                "enum": [
+                  "outcome_met",
+                  "attempts_exhausted",
+                  "budget_exhausted",
+                  "not_retryable",
+                  "stalled",
+                  "approval_rejected"
+                ]
+              },
+              "stopDetail": {
+                "type": "object",
+                "description": "The failure kind, or the estimate and what remained of maxSpendUsd, as decimal strings."
+              },
+              "pending": {
+                "type": "object",
+                "description": "The next attempt: its number, the estimate it was priced at, and whether it waits for approval."
+              },
+              "receipt": {
+                "description": "The receipt of the last attempt that ended, kept while the next one is pending.",
+                "$ref": "../execution/receipt.schema.json"
+              }
+            }
+          },
           "receipt": {
+            "description": "The receipt once the job ran: status one of completed, partial, failed (partial only under an outcome contract), with the outcome section when the job had one.",
             "oneOf": [
               {
                 "$ref": "../execution/receipt.schema.json"
@@ -3397,6 +3444,10 @@
           "routing": {
             "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
             "$ref": "../execution/request.schema.json#/$defs/routing"
+          },
+          "outcome": {
+            "description": "What the output must be (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), how many attempts a job may make to meet it, the most they may cost together, and an optional semantic evaluator. The receipt records four verdicts and every attempt's evidence in its outcome section; a run whose whole output misses a requirement is partial. A malformed member is a 400 (`USAGE_ERROR`).",
+            "$ref": "../execution/request.schema.json#/$defs/outcome"
           },
           "cwd": {
             "type": "string",

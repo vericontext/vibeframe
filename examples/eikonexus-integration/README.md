@@ -120,10 +120,17 @@ It accepts a bare receipt or an API answer that wraps one.
 A receipt whose `schemaVersion` has the major version this client reads (`"1"`) passes.
 Any other major is refused with `RECEIPT_VERSION_UNSUPPORTED`, and the message names the version found and the one supported.
 Within the supported major, members the client does not know are ignored.
+It then prints the receipt's status on the `status` line and, when the receipt has an outcome section, its stop reason and four verdicts on the `outcome` line.
+
+Only a `completed` receipt is a success.
+A receipt is `partial` when its request carried an outcome contract and the output is whole but misses a requirement; the client treats it, like `failed`, as not successful.
+In `run` and `collect` such a receipt stops the flow with `RECEIPT_NOT_COMPLETED`.
+A receipt without an outcome section is read exactly as before.
 
 ## How it is tested
 
 `packages/cli/src/api/example-client.process.test.ts` runs this flow in `pnpm test`.
 It starts the fixture and the client as separate OS processes, from a copy of this directory outside the repository, with separate temporary directories for the runtime and the client.
 `packages/cli/src/execution/receipt-compat.test.ts` runs `check-receipt` on the committed receipt fixtures.
+`packages/cli/src/api/example-receipt.test.ts` reads receipts with and without an outcome section, and a `partial` one, through `receipt.mjs` and `check-receipt`.
 Both run on one machine; neither has been run against a runtime on another host.

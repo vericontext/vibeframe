@@ -28,6 +28,7 @@ import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { callerContextProblem, type CallerContext } from "../execution/contract.js";
+import type { OutcomeContract } from "../execution/outcome.js";
 import type { RoutingRequest } from "../execution/routing.js";
 import { runtimeLiveness } from "../jobs/lock.js";
 import { policyPath, readRuntimeId, resolveStateDir } from "../jobs/paths.js";
@@ -172,6 +173,7 @@ async function submitRemote(target: RuntimeTarget, options: JobSubmitOptions): P
       params: options.params ?? {},
       ...(options.caller !== undefined ? { caller: options.caller } : {}),
       ...(options.routing !== undefined ? { routing: options.routing } : {}),
+      ...(options.outcome !== undefined ? { outcome: options.outcome } : {}),
     },
     ...(options.idempotencyKey !== undefined ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
   });
@@ -212,6 +214,13 @@ export interface JobSubmitOptions extends StateDirOption, RuntimeTargetOption {
    * and the basis of a budget-gated fallback to the next candidate.
    */
   routing?: RoutingRequest;
+  /**
+   * What the artifact must be, how many attempts may try to meet it and
+   * what they may cost together (see execution/outcome.ts): checked by the
+   * contract when the runtime takes the job (a malformed one refuses it),
+   * kept on the job, and enforced by the engine's improvement loop.
+   */
+  outcome?: OutcomeContract;
   /** Wait until the job reaches a terminal state (reading the store, not holding the runtime). */
   wait?: boolean;
   /** How long `wait` waits. Default: no limit. */
@@ -246,6 +255,7 @@ export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSu
     ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(options.caller !== undefined ? { caller: options.caller } : {}),
     ...(options.routing !== undefined ? { routing: options.routing } : {}),
+    ...(options.outcome !== undefined ? { outcome: options.outcome } : {}),
   });
   if (!called.ok) return executorFailure(called.failure);
   const { job, replay } = called.result as { job: Job; replay: boolean };

@@ -261,7 +261,7 @@ export class VibeFrameClient {
   }
 
   #submit(request: SubmitJobRequest): Promise<SubmitJobResult> {
-    const { idempotencyKey, correlationId, caller, routing, cwd, operation, params } = request;
+    const { idempotencyKey, correlationId, caller, routing, outcome, cwd, operation, params } = request;
     const body = {
       operation,
       params,
@@ -269,6 +269,7 @@ export class VibeFrameClient {
       ...(correlationId !== undefined ? { correlationId } : {}),
       ...(caller !== undefined ? { caller } : {}),
       ...(routing !== undefined ? { routing } : {}),
+      ...(outcome !== undefined ? { outcome } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
     };
     return this.#json<SubmitJobResult>("POST", "/v1/jobs", { json: body }).then(({ job, replay }) => ({ job, replay }));

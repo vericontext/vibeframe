@@ -18,6 +18,7 @@ import { z } from "zod";
 
 import { defineTool, type AnyTool, type ToolExecuteResult } from "../define-tool.js";
 import { executorFailure, failureFromError, type ExecutorFailure } from "../../commands/output.js";
+import type { OutcomeContract } from "../../execution/outcome.js";
 import type { Job } from "../../jobs/store.js";
 import {
   executeJobCancel,
@@ -29,7 +30,7 @@ import {
   executeJobSubmit,
   executeRuntimeStatus,
 } from "../../runtime/executors.js";
-import { routingSchema } from "./operation.js";
+import { outcomeSchema, routingSchema } from "./operation.js";
 
 
 export function failed(result: ExecutorFailure): ToolExecuteResult {
@@ -63,6 +64,8 @@ function compactJob(job: Job): Record<string, unknown> {
     reservation: job.reservation ?? null,
     policy: job.policy ?? null,
     routing: job.routing ?? null,
+    // A job under an outcome contract: each attempt's evidence and, once the loop stopped, why. Absent on any other job.
+    ...(job.outcome !== undefined ? { outcome: job.outcome } : {}),
     takeId: job.takeId,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -81,13 +84,14 @@ export const jobSubmitTool = defineTool({
   title: "Submit Durable Job",
   annotations: { readOnly: false, destructive: false, openWorld: true },
   description:
-    "Submit one operation (as in operation_execute; parameters per capability_list) as a durable job to the local runtime, which runs it after this call returns and resumes or reconciles it after a restart. Async operations such as video.generate run only this way. Needs a running runtime (the user starts it with `vibe runtime start`); without one this fails with RUNTIME_NOT_RUNNING. Submitting charges nothing; a paid operation records its cost on the job when it runs, so confirm paid operations with the user first. The same idempotencyKey with the same request returns the existing job; with a different request it is refused. With no provider in params, routing chooses one (cheapest, or a preference order, within a placement and a maximum cost); the job records the decision as routing, and after a retryable provider failure it may move to the next eligible provider when the remaining budget covers its estimate and the approval policy allows it. A provider named in params is never replaced. Follow the job with job_inspect or job_events.",
+    "Submit one operation (as in operation_execute; parameters per capability_list) as a durable job to the local runtime, which runs it after this call returns and resumes or reconciles it after a restart. Async operations such as video.generate run only this way. Needs a running runtime (the user starts it with `vibe runtime start`); without one this fails with RUNTIME_NOT_RUNNING. Submitting charges nothing; a paid operation records its cost on the job when it runs, so confirm paid operations with the user first. The same idempotencyKey with the same request returns the existing job; with a different request it is refused. With no provider in params, routing chooses one (cheapest, or a preference order, within a placement and a maximum cost); the job records the decision as routing, and after a retryable provider failure it may move to the next eligible provider when the remaining budget covers its estimate and the approval policy allows it. A provider named in params is never replaced. With an outcome contract the runtime measures each attempt and may submit the same request again (never a rewritten one) for a failure another attempt may fix, within attempts.max, maxSpendUsd, the shared budget and the approval policy; the job's outcome lists each attempt's evidence and the stop reason, and a job whose output still misses the contract ends failed with OUTCOME_UNMET and a partial receipt. Follow the job with job_inspect or job_events.",
   schema: z.object({
     operation: z.string().describe("Operation id, e.g. image.generate or video.generate."),
     params: z.record(z.unknown()).optional().describe("Operation parameters as a JSON object; see capability_list."),
     idempotencyKey: z.string().optional().describe("Same key and request returns the existing job instead of submitting again."),
     wait: z.boolean().optional().describe("Wait until the job is finished or its outcome is unknown before returning."),
     routing: routingSchema.optional(),
+    outcome: outcomeSchema.optional(),
   }),
   async execute(args, ctx) {
     const result = await settle("job_submit", () =>
@@ -98,6 +102,7 @@ export const jobSubmitTool = defineTool({
         via: "mcp",
         ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
         ...(args.routing !== undefined ? { routing: args.routing } : {}),
+        ...(args.outcome !== undefined ? { outcome: args.outcome as OutcomeContract } : {}),
         ...(args.wait ? { wait: true } : {}),
       }),
     );

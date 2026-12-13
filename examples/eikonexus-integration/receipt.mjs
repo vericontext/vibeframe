@@ -7,6 +7,13 @@
  * for, new optional members may appear and are ignored. A different major
  * may rename or remove members, so it is refused outright with both
  * versions named, rather than read on a guess.
+ *
+ * The status policy: only a `completed` receipt is a success. A receipt
+ * may be `partial` when its request carried an outcome contract: the run
+ * delivered whole artifacts that miss a requirement. This client treats
+ * `partial`, like `failed`, as not successful. The outcome section (the
+ * four verdicts, the attempts and the stop reason) is optional: a receipt
+ * without one is read exactly as before.
  */
 
 /** The receipt major version this client reads. */
@@ -70,4 +77,34 @@ export function matchReceipt(receipt, { correlationId, runtimeId }) {
   if (runtimeId !== undefined && ran !== runtimeId) {
     throw new ReceiptError("RECEIPT_MISMATCH", `Receipt ${receipt.executionId} was stamped by runtime ${JSON.stringify(ran)}, not ${JSON.stringify(runtimeId)}.`);
   }
+}
+
+/** True only for a `completed` receipt: `partial` and `failed` are not successes. */
+export function receiptSucceeded(receipt) {
+  return receipt.status === "completed";
+}
+
+/**
+ * The receipt's outcome section on one line: the stop reason, each
+ * verdict and how many attempts were made. Null for a receipt without an
+ * outcome section (a request with no outcome contract).
+ */
+export function outcomeSummary(receipt) {
+  const outcome = receipt.outcome;
+  if (!outcome || typeof outcome !== "object") return null;
+  const verdicts = outcome.verdicts && typeof outcome.verdicts === "object" ? outcome.verdicts : {};
+  const judged = ["execution", "integrity", "technical", "compliance"].map((name) => `${name} ${verdicts[name] ? verdicts[name].status : "missing"}`).join(", ");
+  const semantic = outcome.semantic ? outcome.semantic.status : "missing";
+  const attempts = Array.isArray(outcome.attempts) ? outcome.attempts.length : 0;
+  return `stopped ${outcome.stopReason} after ${attempts} attempt(s): ${judged}, semantic ${semantic}`;
+}
+
+/** Refuse a receipt that is not `completed`, naming its status and, under an outcome contract, the first verdict that failed. */
+export function requireSucceeded(receipt) {
+  if (receiptSucceeded(receipt)) return;
+  const verdicts = receipt.outcome && receipt.outcome.verdicts ? receipt.outcome.verdicts : {};
+  const failed = ["execution", "integrity", "technical", "compliance"].find((name) => verdicts[name] && verdicts[name].status === "failed");
+  const reason = failed && verdicts[failed].reason ? ` (${verdicts[failed].reason})` : "";
+  const why = failed ? `: ${failed} failed${reason}` : receipt.error ? `: ${receipt.error.code} ${receipt.error.message}` : "";
+  throw new ReceiptError("RECEIPT_NOT_COMPLETED", `Receipt ${receipt.executionId} is ${receipt.status}, not completed${why}.`);
 }

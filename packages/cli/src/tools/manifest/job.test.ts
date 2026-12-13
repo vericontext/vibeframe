@@ -11,6 +11,12 @@
  * the request schema's members, pass it through unchanged (the job keeps
  * it, records the decision validate returns, and copies it to the
  * receipt), and refuse a malformed one before anything runs.
+ *
+ * The outcome argument: the same four tools list an optional outcome
+ * object with the request schema's members, pass it through unchanged (a
+ * job keeps it on its request and exposes its loop state as outcome on
+ * job_submit, job_inspect and job_list), and refuse a malformed one before
+ * anything runs, by the tool's schema or with the contract's USAGE_ERROR.
  */
 
 import { createHash } from "node:crypto";
@@ -19,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ffmpegToolsAvailable } from "../../commands/_shared/ffmpeg-gate.js";
 import { startRuntime, type RuntimeHandle } from "../../runtime/runtime.js";
 import { buildMcpDispatcher, manifestToMcpTools } from "../adapters/mcp.js";
 import { manifest } from "./index.js";
@@ -245,5 +252,87 @@ describe("the routing argument of the operation and job tools", () => {
     expect(refusals).toEqual(ROUTED_TOOLS.map(() => ({ code: "USAGE_ERROR", error: "routing.prefer applies to the preference policy, not cheapest." })));
     expect(runtime.store.listJobs()).toEqual([]);
     expect(readdirSync(cwd)).toEqual([]);
+  });
+});
+
+describe("the outcome argument of the operation and job tools", () => {
+  const OUTCOME_TOOLS = ["operation_validate", "operation_estimate", "operation_execute", "job_submit"];
+
+  it("is an optional object with the request schema's members on each tool", () => {
+    const tools = Object.fromEntries(manifestToMcpTools(manifest).map((tool) => [tool.name, tool]));
+    for (const name of OUTCOME_TOOLS) {
+      const schema = tools[name].inputSchema;
+      expect(schema.required, name).not.toContain("outcome");
+      const outcome = schema.properties.outcome as { type: string; properties: Record<string, { type?: string; properties?: Record<string, unknown> }> };
+      expect(outcome, name).toMatchObject({
+        type: "object",
+        required: [],
+        properties: {
+          requirements: { type: "object" },
+          attempts: { type: "object", properties: { max: { type: "number" } }, required: ["max"] },
+          maxSpendUsd: { type: "string" },
+          semantic: { type: "object", properties: { evaluator: { type: "string" } } },
+        },
+      });
+      expect(Object.keys(outcome.properties.requirements.properties ?? {}), name).toEqual(["format", "resolution", "aspectRatio", "durationSeconds", "audio", "artifactCount"]);
+      expect(tools[name].description, name).toMatch(/outcome/);
+    }
+  });
+
+  it("refuses an outcome the schema rejects before anything runs, and one only the contract rejects with its USAGE_ERROR on every tool", async () => {
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const dispatch = buildMcpDispatcher(manifest);
+    for (const name of OUTCOME_TOOLS) {
+      const unknown = await dispatch(name, { operation: "image.generate", params: mockParams, outcome: { requirements: { colour: "blue" } } });
+      expect(unknown.content[0].text, name).toMatch(new RegExp(`^${name} failed: outcome.requirements`));
+      const tooMany = await dispatch(name, { operation: "image.generate", params: mockParams, outcome: { attempts: { max: 11 } } });
+      expect(tooMany.content[0].text, name).toMatch(new RegExp(`^${name} failed: outcome.attempts.max`));
+    }
+    // Valid for the schema, refused by the contract's parser: a still image has no duration.
+    const refusals = [];
+    for (const name of OUTCOME_TOOLS) {
+      const refused = await call(name, { operation: "image.generate", params: mockParams, outcome: { requirements: { durationSeconds: { max: 3 } } } });
+      refusals.push({ code: refused.result.code, error: refused.result.error });
+    }
+    expect(refusals).toEqual(
+      OUTCOME_TOOLS.map(() => ({ code: "USAGE_ERROR", error: "outcome.requirements.durationSeconds cannot apply to image.generate: its output has no duration." })),
+    );
+    expect(runtime.store.listJobs()).toEqual([]);
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it("accepts a valid outcome on validate and estimate without running anything", async () => {
+    const outcome = { requirements: { format: "image/png", resolution: { width: 32, height: 16 } }, maxSpendUsd: "0.00" };
+    const validated = await call("operation_validate", { operation: "image.generate", params: mockParams, outcome });
+    expect(validated.result).toMatchObject({ success: true, valid: true, provider: "mock" });
+    const estimated = await call("operation_estimate", { operation: "image.generate", params: mockParams, outcome });
+    expect(estimated.result).toMatchObject({ success: true, estimate: { status: "estimated", usd: "0.00" } });
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it.skipIf(!ffmpegToolsAvailable())("passes through operation_execute and job_submit: a met contract completes, an unmet one is partial and the job is not completed", async () => {
+    const met = { requirements: { format: "image/png", resolution: { width: 32, height: 16 }, aspectRatio: "2:1" } };
+    const executed = await call("operation_execute", { operation: "image.generate", params: { ...mockParams, output: "met.png" }, outcome: met });
+    expect(executed.result).toMatchObject({ success: true, receipt: { status: "completed", outcome: { contract: met, stopReason: "outcome_met" } } });
+    const partial = await call("operation_execute", { operation: "image.generate", params: { ...mockParams, output: "square.png" }, outcome: { requirements: { aspectRatio: "1:1" } } });
+    expect(partial.result).toMatchObject({ success: false, data: { receipt: { status: "partial", outcome: { verdicts: { compliance: { status: "failed" } } } } } });
+
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const unmet = { requirements: { aspectRatio: "1:1" }, attempts: { max: 2 } };
+    const submitted = await call("job_submit", { operation: "image.generate", params: mockParams, outcome: unmet, wait: true });
+    expect(submitted.result).toMatchObject({ success: true });
+    const compact = submitted.result.job as ToolJob & { error: { code: string } | null; outcome?: { attempts: unknown[]; stopReason?: string } };
+    expect(compact.state).toBe("failed");
+    expect(compact.error?.code).toBe("OUTCOME_UNMET");
+    expect(compact.outcome?.attempts.length).toBeGreaterThanOrEqual(1);
+    expect(compact.outcome?.stopReason).toBeDefined();
+
+    const inspected = await call("job_inspect", { id: compact.id });
+    const job = inspected.result.job as ToolJob & { request: { outcome?: unknown }; outcome?: unknown };
+    expect(job.request.outcome).toEqual(unmet);
+    expect(job.outcome).toEqual(compact.outcome);
+    expect(job.receipt).toMatchObject({ status: "partial", outcome: { contract: unmet } });
+    const listed = await call("job_list", {});
+    expect((listed.result.jobs as Array<{ id: string; outcome?: unknown }>).find((entry) => entry.id === compact.id)?.outcome).toEqual(compact.outcome);
   });
 });

@@ -1780,6 +1780,7 @@ Cost tier: `free`
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
 - `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `outcome` _(string)_ - The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts
 
 #### `vibe operation execute`
 
@@ -1799,6 +1800,7 @@ Cost tier: `high`
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
 - `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `outcome` _(string)_ - The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts
 
 #### `vibe operation validate`
 
@@ -1818,6 +1820,7 @@ Cost tier: `free`
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
 - `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `outcome` _(string)_ - The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts
 
 ### `job`
 
@@ -1965,6 +1968,7 @@ Cost tier: `high`
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
 - `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `outcome` _(string)_ - The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts
 
 ### `runtime`
 

@@ -41,6 +41,7 @@ import { detectFileMime } from "../execution/artifacts.js";
 import { listCapabilities } from "../execution/capabilities.js";
 import { CALLER_FIELDS, CONTRACT_VERSION, MAX_CALLER_FIELD_LENGTH, callerContextProblem, type CallerContext, type CapabilityDescriptor } from "../execution/contract.js";
 import { estimateOperation, validateOperation } from "../execution/execute.js";
+import { STOP_REASONS, outcomeOfRequest, type OutcomeContract } from "../execution/outcome.js";
 import { parseRouting, type RoutingRequest } from "../execution/routing.js";
 import { ArtifactIntegrityError, artifactPath, putArtifact } from "../jobs/artifact-store.js";
 import { workspacesDir } from "../jobs/paths.js";
@@ -138,12 +139,37 @@ const WORKFLOW_SCHEMA = { $ref: "../workflow/workflow.schema.json" };
 const WORKFLOW_RECEIPT_SCHEMA = { $ref: "../workflow/receipt.schema.json" };
 const ROUTING_REQUEST_SCHEMA = { $ref: "../execution/request.schema.json#/$defs/routing" };
 const ROUTING_DECISION_SCHEMA = { $ref: "../execution/receipt.schema.json#/$defs/routingDecision" };
+const OUTCOME_REQUEST_SCHEMA = { $ref: "../execution/request.schema.json#/$defs/outcome" };
+const ATTEMPT_EVIDENCE_SCHEMA = { $ref: "../execution/receipt.schema.json#/$defs/attemptEvidence" };
+const RECEIPT_STATUSES = ["completed", "partial", "failed"] as const;
 
 /** The request's routing member, described where it appears. */
 const ROUTING_MEMBER: JsonSchema = {
   description:
     "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
   ...ROUTING_REQUEST_SCHEMA,
+};
+
+/** The request's outcome contract, described where it appears. */
+const OUTCOME_MEMBER: JsonSchema = {
+  description:
+    "What the output must be (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), how many attempts a job may make to meet it, the most they may cost together, and an optional semantic evaluator. The receipt records four verdicts and every attempt's evidence in its outcome section; a run whose whole output misses a requirement is partial. A malformed member is a 400 (`USAGE_ERROR`).",
+  ...OUTCOME_REQUEST_SCHEMA,
+};
+
+/** Where a job under an outcome contract stands in its bounded improvement loop. */
+const JOB_OUTCOME_SCHEMA: JsonSchema = {
+  type: "object",
+  description:
+    "The improvement loop of a job submitted with an outcome contract: the evidence of every attempt that ended, why the loop stopped once it has, and the next attempt while it is queued or waits for approval. Absent on a job without a contract, and before its first attempt ended. A job whose output still misses the contract ends failed with error code OUTCOME_UNMET and a partial receipt.",
+  required: ["attempts"],
+  properties: {
+    attempts: { type: "array", items: ATTEMPT_EVIDENCE_SCHEMA },
+    stopReason: { type: "string", enum: [...STOP_REASONS] },
+    stopDetail: { type: "object", description: "The failure kind, or the estimate and what remained of maxSpendUsd, as decimal strings." },
+    pending: { type: "object", description: "The next attempt: its number, the estimate it was priced at, and whether it waits for approval." },
+    receipt: { description: "The receipt of the last attempt that ended, kept while the next one is pending.", ...RECEIPT_SCHEMA },
+  },
 };
 
 /** The routing decision, described where it appears. */
@@ -192,6 +218,7 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
           cwd: { type: "string" },
           via: { type: "string", enum: ["cli", "mcp", "http"] },
           routing: { ...ROUTING_MEMBER, description: "The routing member the job was submitted with; absent when it had none." },
+          outcome: { ...OUTCOME_MEMBER, description: "The outcome contract the job was submitted with; absent when it had none." },
         },
       },
       requestHash: { type: "string" },
@@ -220,7 +247,11 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       routing: routingDecision(
         "How the job's provider was chosen: every candidate with its eligibility, reason and estimate, the winner and the rule, and any fallback steps after a retryable failure. Equal to what POST /v1/operations/validate returns for the same request until a fallback; copied to the receipt. Absent on jobs written before routing.",
       ),
-      receipt: { oneOf: [RECEIPT_SCHEMA, { type: "null" }] },
+      outcome: JOB_OUTCOME_SCHEMA,
+      receipt: {
+        description: `The receipt once the job ran: status one of ${RECEIPT_STATUSES.join(", ")} (partial only under an outcome contract), with the outcome section when the job had one.`,
+        oneOf: [RECEIPT_SCHEMA, { type: "null" }],
+      },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
@@ -258,6 +289,7 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       operation: { type: "string" },
       params: { type: "object" },
       routing: ROUTING_MEMBER,
+      outcome: OUTCOME_MEMBER,
       cwd: { type: "string", description: "An absolute directory inside one of the runtime's allowed roots. Default: a runtime-owned workspace." },
     },
   },
@@ -415,18 +447,34 @@ function workingDirectory(ctx: RouteContext, seed?: string): { cwd: string } | {
   return { cwd };
 }
 
+/** The execution request of a body: its operation, params, and routing and outcome members when given. */
+interface BodyRequest {
+  operation: string;
+  params: Record<string, unknown>;
+  routing?: RoutingRequest;
+  outcome?: OutcomeContract;
+}
+
 /**
- * The operation, params and routing member of a request body. The routing
- * member is checked by the contract's own parser, so a malformed one is
- * the usage error the CLI and the MCP tools give.
+ * The operation, params, routing member and outcome contract of a request
+ * body. The routing and outcome members are checked by the contract's own
+ * parsers, so a malformed one is the usage error the CLI and the MCP tools
+ * give.
  */
-function operationRequest(body: Record<string, unknown>): { operation: string; params: Record<string, unknown>; routing?: RoutingRequest } | { failure: StructuredError } {
+function operationRequest(body: Record<string, unknown>): BodyRequest | { failure: StructuredError } {
   const { operation, params } = body;
   if (typeof operation !== "string" || operation.length === 0) return { failure: usageError("operation must be a non-empty string.", "List operations with GET /v1/capabilities.") };
   if (params !== undefined && !isObject(params)) return { failure: usageError("params must be a JSON object.") };
   const parsed = body.routing === undefined ? undefined : parseRouting(body.routing);
   if (parsed && "failure" in parsed) return { failure: parsed.failure };
-  return { operation, params: (params as Record<string, unknown> | undefined) ?? {}, ...(parsed ? { routing: parsed.routing } : {}) };
+  const outcome = outcomeOfRequest(body.outcome, operation);
+  if ("failure" in outcome) return { failure: outcome.failure };
+  return {
+    operation,
+    params: (params as Record<string, unknown> | undefined) ?? {},
+    ...(parsed ? { routing: parsed.routing } : {}),
+    ...(outcome.outcome !== undefined ? { outcome: outcome.outcome } : {}),
+  };
 }
 
 function workflowBody(body: Record<string, unknown>): { definition: Record<string, unknown>; inputs: Record<string, unknown> } | { failure: StructuredError } {
@@ -544,6 +592,7 @@ async function submitJob(ctx: RouteContext): Promise<RouteResult> {
     ...(correlation.value !== undefined ? { correlationId: correlation.value } : {}),
     ...(caller.value !== undefined ? { caller: caller.value } : {}),
     ...(request.routing !== undefined ? { routing: request.routing } : {}),
+    ...(request.outcome !== undefined ? { outcome: request.outcome } : {}),
   });
   if (!result.ok) return fail(result.failure);
   return ok(result.replay ? 200 : 201, { job: result.job, replay: result.replay });
@@ -554,7 +603,12 @@ async function validateOrEstimate(ctx: RouteContext, which: "validate" | "estima
   if ("failure" in request) return fail(request.failure);
   const where = workingDirectory(ctx);
   if ("failure" in where) return fail(where.failure);
-  const execution = { operation: request.operation, params: request.params, ...(request.routing !== undefined ? { routing: request.routing } : {}) };
+  const execution = {
+    operation: request.operation,
+    params: request.params,
+    ...(request.routing !== undefined ? { routing: request.routing } : {}),
+    ...(request.outcome !== undefined ? { outcome: request.outcome } : {}),
+  };
   const context = { cwd: where.cwd, via: "http" as const, stateDir: ctx.stateDir, allowedRoots: ctx.config.allowedRoots };
   if (which === "validate") {
     const validated = await validateOperation(execution, context);
@@ -938,7 +992,7 @@ export const routes: readonly Route[] = [
     request: { description: "An execution request.", required: true, schema: ref("OperationRequest") },
     responses: {
       200: { description: "The request would be accepted, with its routing decision.", schema: envelope({ validated: ref("ValidatedOperation") }, ["validated"]) },
-      400: { description: "The request is malformed, or its parameters or routing member are invalid." },
+      400: { description: "The request is malformed, or its parameters, routing member or outcome contract are invalid." },
       403: { description: "The policy (`POLICY_DENIED`) or the path rules (`PATH_NOT_ALLOWED`) refuse it." },
       422: { description: "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason." },
     },
@@ -954,7 +1008,7 @@ export const routes: readonly Route[] = [
     request: { description: "An execution request.", required: true, schema: ref("OperationRequest") },
     responses: {
       200: { description: "The estimate, the policy's verdict and the routing decision.", schema: envelope({ estimate: ref("OperationEstimate") }, ["estimate"]) },
-      400: { description: "The request is malformed, or its routing member is." },
+      400: { description: "The request is malformed, or its routing member or outcome contract is." },
       422: { description: "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason." },
     },
     handler: (ctx) => validateOrEstimate(ctx, "estimate"),
@@ -969,7 +1023,7 @@ export const routes: readonly Route[] = [
     body: "json",
     request: {
       description:
-        "The operation, its params, and optionally a routing member, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
+        "The operation, its params, and optionally a routing member, an outcome contract, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
       required: true,
       schema: {
         type: "object",
@@ -982,6 +1036,7 @@ export const routes: readonly Route[] = [
           correlationId: { type: "string", maxLength: MAX_KEY_LENGTH },
           caller: CALLER_SCHEMA,
           routing: ROUTING_MEMBER,
+          outcome: OUTCOME_MEMBER,
           cwd: { type: "string", description: "An absolute directory inside one of the runtime's allowed roots. Default: a runtime-owned workspace." },
         },
       },
@@ -990,7 +1045,7 @@ export const routes: readonly Route[] = [
     responses: {
       201: { description: "The job was created.", schema: envelope({ job: ref("Job"), replay: { const: false } }, ["job", "replay"]) },
       200: { description: "The key already named this request's job; nothing new was submitted.", schema: envelope({ job: ref("Job"), replay: { const: true } }, ["job", "replay"]) },
-      400: { description: "The request is malformed, its parameters are invalid, or its caller context is (`USAGE_ERROR`); no job was created." },
+      400: { description: "The request is malformed, its parameters, routing member or outcome contract are invalid, or its caller context is (`USAGE_ERROR`); no job was created." },
       402: { description: "The shared budget cannot hold the job's estimate (`BUDGET_EXCEEDED`)." },
       403: { description: "The policy (`POLICY_DENIED`) or the path rules (`PATH_NOT_ALLOWED`) refuse it." },
       409: { description: "The idempotency key names a different request (`IDEMPOTENCY_CONFLICT`)." },
