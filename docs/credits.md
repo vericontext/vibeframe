@@ -45,7 +45,7 @@ maintainers, not HeyGen.
 13 third-party AI services power the generation, transcription, and
 analysis steps. Each is used under its own terms; VibeFrame handles
 provider routing and key management but does not redistribute provider
-SDK source. See [MODELS.md](models.md) for the full list and per-provider
+SDK source. See [the models page](models.md) for the full list and per-provider
 notes.
 
 - Anthropic Claude (Opus / Sonnet / Haiku families)

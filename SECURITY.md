@@ -41,7 +41,7 @@ VibeFrame uses multiple AI provider API keys. Follow these practices:
 
 ### Required Keys
 
-Each command only requires the key for its specific provider. See [MODELS.md](docs/models.md) for which keys each command needs.
+Each command only requires the key for its specific provider. See [the models page](docs/models.md#keys) for which keys each command needs.
 
 ```bash
 # Copy the example and fill in only the keys you need
