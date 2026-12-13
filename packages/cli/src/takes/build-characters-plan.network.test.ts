@@ -4,7 +4,9 @@
  *
  * The contract: right after a build, the plan of a project whose beats use
  * a character sheet says every still and clip is up to date and prices
- * nothing, for keyframe beats and for reference-to-video beats alike.
+ * nothing, for keyframe beats and for reference-to-video beats alike. A plan
+ * prices every still the build will make, the character sheet included,
+ * also when the clips are skipped to review the stills first.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createFakeProviderNetwork, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
 import { __setFfmpegToolsForTests } from "../commands/_shared/ffmpeg-gate.js";
-import { createBuildPlan } from "../commands/_shared/build-plan.js";
+import { buildImageCostUsd, createBuildPlan } from "../commands/_shared/build-plan.js";
 import { executeSceneBuild } from "../commands/_shared/scene-build.js";
 
 let projectDir: string;
@@ -59,5 +61,17 @@ describe("a project with a character sheet", () => {
     );
     expect(stale).toEqual([]);
     expect(plan.estimatedCostUsd).toBe(0);
+  });
+
+  it("prices the character sheet when only the stills are made", async () => {
+    const plan = await createBuildPlan({ projectDir, stage: "assets", skipVideo: true });
+    const built = await executeSceneBuild({ projectDir, stage: "assets", skipVideo: true });
+    expect(built.success).toBe(true);
+
+    // The sheet and the pond keyframe: what the build asked OpenAI for.
+    const stills = net.requests.filter((r) => r.method === "POST" && r.host === "api.openai.com");
+    expect(stills).toHaveLength(2);
+    const unit = buildImageCostUsd("openai", undefined, "1536x1024");
+    expect(plan.estimatedCostUsd).toBe(Math.ceil(stills.length * unit * 100 - 1e-6) / 100);
   });
 });
