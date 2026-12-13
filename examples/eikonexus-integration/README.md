@@ -83,7 +83,7 @@ It prints one line per step and exits 0:
 3. `upload`: a small PNG built in memory goes to `POST /v1/artifacts`.
 4. `submit`: `video.generate` with `image` set to the uploaded artifact and with the caller context `{application, correlationId, externalProjectRef}`.
 5. `event`, `approve`, `resume`, `follow`: it follows the job's event stream, approves the job with the approval token when it waits for approval, drops the stream once and resumes it with `Last-Event-ID`, and waits for the job to end.
-6. `submit-second`, `cancel`, `cancelled`: a second job is submitted, cancelled, and observed cancelled.
+6. `submit-second`, `cancel`, `cancelled`: a second job is submitted, cancelled, and observed cancelled. A job the runtime is already running on its own machine cannot be cancelled (the `mock` provider starts at once): the client then prints `not-cancelled` with the state the job ended in, and goes on.
 7. `receipt`: the first job's receipt, after the version check.
 8. `download`: the output is downloaded with `GET /v1/artifacts/{sha256}` into the current directory and its sha256 is checked against the receipt.
 9. `correlate`: the receipt carries this client's correlation id and the runtime's id.

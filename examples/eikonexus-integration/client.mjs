@@ -227,16 +227,37 @@ async function run(values) {
   await requireCompleted(api, job.id, state);
 
   const second = await submit(api, request, { ...caller, externalProjectRef: `${projectRef}/discarded` }, "submit-second");
-  const { job: cancelling } = await api.request("POST", `/v1/jobs/${encodeURIComponent(second.id)}/cancel`, { body: {} });
-  say("cancel", `job ${second.id} asked to cancel, now ${cancelling.state}`);
-  const ended = await followJob(api, second.id);
-  if (ended !== "cancelled") throw new ApiError("JOB_NOT_CANCELLED", `Job ${second.id} ended ${ended}, not cancelled.`);
-  say("cancelled", `job ${second.id} is cancelled`);
+  const cancelled = await cancel(api, second.id);
 
   const receipt = await receiptOf(api, job.id);
   await downloadOutput(api, job.id, receipt);
   correlate(receipt, correlationId, runtimeId);
-  say("done", `job ${job.id} completed and verified; job ${second.id} cancelled`);
+  say("done", `job ${job.id} completed and verified; job ${second.id} ${cancelled ? "cancelled" : "could not be cancelled"}`);
+}
+
+/**
+ * Cancel a job and follow it to its end; true when it ended cancelled.
+ * Whether a job can be cancelled depends on its state: one waiting for
+ * approval or for a remote provider can, one the runtime is already
+ * running on its own machine (the free mock provider starts at once) is
+ * refused with JOB_NOT_CANCELLABLE. That refusal is reported, not treated
+ * as a failure of the flow.
+ */
+async function cancel(api, jobId) {
+  try {
+    const { job: cancelling } = await api.request("POST", `/v1/jobs/${encodeURIComponent(jobId)}/cancel`, { body: {} });
+    say("cancel", `job ${jobId} asked to cancel, now ${cancelling.state}`);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "JOB_NOT_CANCELLABLE") throw error;
+    say("cancel", `job ${jobId} was refused: ${error.message} It is followed to its end instead.`);
+    const ended = await followJob(api, jobId);
+    say("not-cancelled", `job ${jobId} ended ${ended}`);
+    return false;
+  }
+  const ended = await followJob(api, jobId);
+  if (ended !== "cancelled") throw new ApiError("JOB_NOT_CANCELLED", `Job ${jobId} ended ${ended}, not cancelled.`);
+  say("cancelled", `job ${jobId} is cancelled`);
+  return true;
 }
 
 async function leave(values) {
