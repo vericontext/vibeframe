@@ -148,6 +148,7 @@ runtimeCommand
       host: runtime.host,
       port: runtime.port,
       stateDir: runtime.stateDir,
+      runtimeId: runtime.runtimeId,
       concurrency,
       pollIntervalMs,
       recovery: runtime.recovery,
@@ -164,7 +165,7 @@ runtimeCommand
     } else {
       const recovered = runtime.recovery.actions.length + runtime.recovery.resumed.length;
       console.log(
-        `${chalk.green("Runtime ready")}  pid ${runtime.pid}  ${runtime.host}:${runtime.port}  ${runtime.stateDir}  concurrency ${concurrency}${recovered > 0 ? `  recovered ${recovered} job(s)` : ""}`,
+        `${chalk.green("Runtime ready")}  ${runtime.runtimeId}  pid ${runtime.pid}  ${runtime.host}:${runtime.port}  ${runtime.stateDir}  concurrency ${concurrency}${recovered > 0 ? `  recovered ${recovered} job(s)` : ""}`,
       );
       const auth =
         runtime.api.token === null
@@ -221,6 +222,7 @@ runtimeCommand
       console.log(`${chalk.yellow("No runtime running")} on ${status.stateDir}.`);
       if (status.startHint) console.log(chalk.dim(`  Start one with: ${status.startHint}`));
     }
+    if (status.runtimeId !== undefined) console.log(`  runtime id: ${status.runtimeId}`);
     const counts = Object.entries(status.counts).filter(([, n]) => n > 0);
     console.log(`  jobs: ${counts.length > 0 ? counts.map(([state, n]) => `${state} ${n}`).join(", ") : "none"}`);
   });

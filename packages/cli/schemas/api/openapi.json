@@ -25,7 +25,7 @@
     "/v1/health": {
       "get": {
         "operationId": "getHealth",
-        "summary": "The runtime's health: its version, pid, state directory and job counts by state.",
+        "summary": "The runtime's health: its version, its stable runtime id (an identifier, not a credential), pid, state directory and job counts by state.",
         "parameters": [
           {
             "name": "VibeFrame-Schema-Version",
@@ -51,6 +51,7 @@
                     "schemaVersion",
                     "status",
                     "version",
+                    "runtimeId",
                     "pid",
                     "stateDir",
                     "counts"
@@ -65,6 +66,11 @@
                     },
                     "version": {
                       "type": "string"
+                    },
+                    "runtimeId": {
+                      "type": "string",
+                      "pattern": "^rt_[0-9a-f]{32}$",
+                      "description": "The state directory's stable runtime id; receipts carry it as runtime.id."
                     },
                     "pid": {
                       "type": "integer"
@@ -715,7 +721,7 @@
     "/v1/jobs": {
       "post": {
         "operationId": "submitJob",
-        "summary": "Submit a durable job. The same idempotency key with the same request returns the same job (200, `replay: true`).",
+        "summary": "Submit a durable job, optionally with the caller's context. The same idempotency key with the same request returns the same job (200, `replay: true`), with the caller context it was first submitted with.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -740,7 +746,7 @@
           }
         ],
         "requestBody": {
-          "description": "The operation, its params, and optionally an idempotency key, a correlation id and a cwd inside an allowed root.",
+          "description": "The operation, its params, and optionally an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
           "required": true,
           "content": {
             "application/json": {
@@ -767,6 +773,28 @@
                   "correlationId": {
                     "type": "string",
                     "maxLength": 256
+                  },
+                  "caller": {
+                    "type": "object",
+                    "description": "The submitting application's own context, opaque to the runtime: stored and returned as given, compared only by equality (the correlation id, when listing), never used to decide anything.",
+                    "additionalProperties": false,
+                    "properties": {
+                      "application": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "correlationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "externalProjectRef": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    }
                   },
                   "cwd": {
                     "type": "string",
@@ -833,7 +861,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed or its parameters are invalid.",
+            "description": "The request is malformed, its parameters are invalid, or its caller context is (`USAGE_ERROR`); no job was created.",
             "content": {
               "application/json": {
                 "schema": {
@@ -938,6 +966,15 @@
             "in": "query",
             "required": false,
             "description": "Only jobs in this state (several separated by commas).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "correlationId",
+            "in": "query",
+            "required": false,
+            "description": "Only jobs whose correlation id (the top-level one, else the caller context's) equals this value exactly.",
             "schema": {
               "type": "string"
             }
@@ -2928,7 +2965,30 @@
             ]
           },
           "correlationId": {
-            "type": "string"
+            "type": "string",
+            "description": "The top-level correlation id the job was submitted with, else its caller context's."
+          },
+          "caller": {
+            "type": "object",
+            "description": "The submitting application's own context, opaque to the runtime: stored and returned as given, compared only by equality (the correlation id, when listing), never used to decide anything.",
+            "additionalProperties": false,
+            "properties": {
+              "application": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "correlationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "externalProjectRef": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
           },
           "receipt": {
             "oneOf": [
@@ -2978,6 +3038,28 @@
           },
           "data": {
             "type": "object"
+          },
+          "caller": {
+            "type": "object",
+            "description": "The job's caller context, attached as each event is served; absent when the job has none.",
+            "additionalProperties": false,
+            "properties": {
+              "application": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "correlationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "externalProjectRef": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
           }
         }
       },

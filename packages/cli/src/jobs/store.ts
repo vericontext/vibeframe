@@ -49,7 +49,7 @@ import {
 
 import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
-import type { Receipt, ReceiptCost } from "../execution/contract.js";
+import type { CallerContext, Receipt, ReceiptCost } from "../execution/contract.js";
 import { crc32 } from "../execution/mock-image.js";
 import type {
   BudgetScope,
@@ -80,7 +80,7 @@ import type { WorkflowRunRecord } from "./workflow-runs.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
-export const STORE_SCHEMA_VERSION = 4;
+export const STORE_SCHEMA_VERSION = 5;
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -117,6 +117,12 @@ export const MIGRATIONS: readonly StoreMigration[] = [
     from: 3,
     describe:
       "Adds the `http` origin (a job submitted over the execution API) and the optional job field correlationId, the caller's own reference for the job. A version 3 job came from the CLI or MCP and carries no correlation id, so its ops stay as they are.",
+    up: (ops) => ops,
+  },
+  {
+    from: 4,
+    describe:
+      "Adds the optional job field caller, the submitting application's opaque context (application, correlation id, external project reference). A version 4 job was submitted without one, so its ops stay as they are.",
     up: (ops) => ops,
   },
 ];
@@ -201,8 +207,14 @@ export interface Job {
   policy?: PolicyDecision | null;
   /** The workflow run and step that submitted the job. Absent on a job no workflow submitted. */
   workflow?: JobWorkflowTag;
-  /** The caller's own reference for the job, returned as given. Not part of the request, so not of its hash. */
+  /**
+   * The caller's own reference for the job, returned as given: the top-level
+   * correlation id it was submitted with, else its caller context's. Not
+   * part of the request, so not of its hash. Listing filters on it.
+   */
   correlationId?: string;
+  /** The caller context the job was submitted with, stored verbatim and never interpreted. Not part of the request's hash. */
+  caller?: CallerContext;
   createdAt: string;
   updatedAt: string;
 }
@@ -277,6 +289,8 @@ export interface NewJob {
   workflow?: JobWorkflowTag;
   /** The caller's own reference for the job. */
   correlationId?: string;
+  /** The caller context, stored as given. */
+  caller?: CallerContext;
 }
 
 /**
@@ -553,6 +567,13 @@ function replaceFile(dir: string, file: string, content: string): void {
   fsyncDir(dir);
 }
 
+/** Which jobs `listJobs` returns; every given condition must hold. */
+export interface JobFilter {
+  state?: JobState | readonly JobState[];
+  /** Only jobs whose effective correlation id (`Job.correlationId`) equals this, compared as plain strings. */
+  correlationId?: string;
+}
+
 export interface OpenJobStoreOptions {
   /** Never write: no directory, no header, no truncation, no migration on disk. */
   readOnly?: boolean;
@@ -584,7 +605,7 @@ export interface JobStore {
    */
   recordCharge(jobId: string, usd: string, data?: Record<string, unknown>): JobEvent;
   getJob(jobId: string): Job | undefined;
-  listJobs(filter?: { state?: JobState | readonly JobState[] }): Job[];
+  listJobs(filter?: JobFilter): Job[];
   events(jobId: string, options?: { after?: number }): JobEvent[];
   findByIdempotencyKey(key: string): Job | undefined;
   countsByState(): Record<JobState, number>;
@@ -950,6 +971,7 @@ class JournalJobStore implements JobStore {
     if (input.policy !== undefined) job.policy = clone(input.policy);
     if (input.workflow) job.workflow = { runId: input.workflow.runId, stepId: input.workflow.stepId };
     if (input.correlationId !== undefined) job.correlationId = input.correlationId;
+    if (input.caller !== undefined) job.caller = { ...input.caller };
     const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
     const step = input.reserve
       ? this.budgetStep(job, at, { reserve: input.reserve }, 2)
@@ -1047,10 +1069,12 @@ class JournalJobStore implements JobStore {
     return job ? clone(job) : undefined;
   }
 
-  listJobs(filter: { state?: JobState | readonly JobState[] } = {}): Job[] {
+  listJobs(filter: JobFilter = {}): Job[] {
     const states = filter.state === undefined ? undefined : ([] as JobState[]).concat(filter.state);
+    const correlationId = filter.correlationId;
     return [...this.jobs.values()]
       .filter((job) => !states || states.includes(job.state))
+      .filter((job) => correlationId === undefined || job.correlationId === correlationId)
       .map(clone);
   }
 

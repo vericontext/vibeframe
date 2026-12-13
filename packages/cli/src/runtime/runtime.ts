@@ -28,7 +28,7 @@ import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/confi
 import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
-import { resolveStateDir } from "../jobs/paths.js";
+import { ensureRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
 import { collectSecrets, createRedactor } from "../utils/redact.js";
 import { createWorkflowOrchestrator, type WorkflowOrchestrator } from "../workflow/orchestrator.js";
@@ -69,6 +69,8 @@ export interface RuntimeApiHandle {
 
 export interface RuntimeHandle {
   readonly stateDir: string;
+  /** The state directory's stable runtime id (`<stateDir>/runtime-id`): the same after a restart, different for another state directory. Not a credential. */
+  readonly runtimeId: string;
   readonly pid: number;
   readonly host: string;
   readonly port: number;
@@ -208,6 +210,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   let api: ApiServer | undefined;
   let orchestrator: WorkflowOrchestrator | undefined;
   try {
+    const runtimeId = ensureRuntimeId(stateDir);
     store = openJobStore(stateDir);
     const engine = createJobEngine({
       store,
@@ -220,6 +223,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       log,
       onJobChange: () => void orchestrator?.advance(),
       allowedRoots: apiOptions.allowedRoots,
+      runtimeId,
     });
     const workflows = createWorkflowOrchestrator({ store, engine, stateDir, now: options.now, log });
     orchestrator = workflows;
@@ -231,7 +235,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     const apiConfig = resolveApiConfig(stateDir, apiOptions);
     if (apiConfig.token !== null) tokens.push(apiConfig.token);
     if (apiConfig.approvalToken !== null) tokens.push(apiConfig.approvalToken);
-    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, log, redact });
+    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, runtimeId, log, redact });
     await lock.publishEndpoint({ port: server.port, token, api: { host: api.host, port: api.port } });
 
     let timer: NodeJS.Timeout | undefined;
@@ -255,6 +259,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     const http = api;
     return {
       stateDir,
+      runtimeId,
       pid: process.pid,
       host: listener.host,
       port: listener.port,

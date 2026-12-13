@@ -24,7 +24,7 @@ import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { runtimeLiveness } from "../jobs/lock.js";
-import { policyPath, resolveStateDir } from "../jobs/paths.js";
+import { policyPath, readRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
 import { openJobStore, type Job, type JobEvent, type JobStore, type JobVia } from "../jobs/store.js";
 import type { BudgetSnapshot } from "../policy/accounting.js";
@@ -517,6 +517,8 @@ export interface RuntimeStatusResult {
   /** The base URL of the runtime's HTTP execution API, when its lock records one. */
   apiUrl?: string;
   stateDir: string;
+  /** The state directory's runtime id, once a runtime has started on it (also while none is running). */
+  runtimeId?: string;
   counts: Record<JobState, number>;
   /** How to start a runtime on this directory, when none is running. */
   startHint?: string;
@@ -526,6 +528,7 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
   const stateDir = resolveStateDir(options.stateDir);
   const liveness = await runtimeLiveness(stateDir, probeNonce);
   const counts = readStore(stateDir, (store) => store.countsByState());
+  const runtimeId = readRuntimeId(stateDir);
   return {
     success: true,
     running: liveness.running,
@@ -533,6 +536,7 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
     ...(liveness.port !== undefined ? { port: liveness.port } : {}),
     ...(liveness.api !== undefined ? { apiUrl: apiUrlOf(liveness.api.host, liveness.api.port) } : {}),
     stateDir,
+    ...(runtimeId !== undefined ? { runtimeId } : {}),
     counts,
     ...(liveness.running ? {} : { startHint: runtimeStartHint(stateDir) }),
   };

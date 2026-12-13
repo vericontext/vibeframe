@@ -2,7 +2,8 @@
  * `GET /v1/jobs/{id}/events` as Server-Sent Events.
  *
  * Every frame is one committed job event: `id: <seq>`, `event: <type>`,
- * `data: <the JobEvent as JSON>`. A client that lost the stream reconnects
+ * `data: <the JobEvent as JSON>`, with the job's caller context (when it
+ * has one) attached as `caller` on every frame, replayed or live. A client that lost the stream reconnects
  * with the last seq it saw (`Last-Event-ID`, or `?lastEventId=`) and gets
  * exactly the events after it: the stream subscribes to the store first and
  * replays the stored events after that seq in the same synchronous block,
@@ -21,6 +22,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { isTerminalState } from "../jobs/states.js";
+import type { CallerContext } from "../execution/contract.js";
 import type { JobEvent, JobStore } from "../jobs/store.js";
 
 export const HEARTBEAT_INTERVAL_MS = 15_000;
@@ -30,9 +32,9 @@ export interface EventStream {
   end(): void;
 }
 
-/** One SSE frame for a job event. */
-export function eventFrame(event: JobEvent): string {
-  return `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+/** One SSE frame for a job event, with the job's caller context attached when given. */
+export function eventFrame(event: JobEvent, caller?: CallerContext): string {
+  return `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(caller ? { ...event, caller } : event)}\n\n`;
 }
 
 /** The seq a client resumes after, from `Last-Event-ID` or `lastEventId`; undefined for none, null for a malformed value. */
@@ -49,6 +51,8 @@ export interface StreamOptions {
   jobId: string;
   /** Replay only events with a seq above this one. */
   after?: number;
+  /** The job's caller context, attached to every frame. */
+  caller?: CallerContext;
   /** Headers every response carries (the schema version). */
   headers: Record<string, string>;
   heartbeatMs?: number;
@@ -77,7 +81,7 @@ export function streamJobEvents(res: ServerResponse, options: StreamOptions): Ev
   const write = (event: JobEvent) => {
     if (ended || event.jobId !== jobId || event.seq <= last) return;
     last = event.seq;
-    res.write(redact(eventFrame(event)));
+    res.write(redact(eventFrame(event, options.caller)));
   };
 
   const heartbeat = setInterval(() => {

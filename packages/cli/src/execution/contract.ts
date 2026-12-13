@@ -149,6 +149,26 @@ export interface ValidationCheck {
   actual?: string;
 }
 
+/** The fields a caller context may carry. */
+export const CALLER_FIELDS = ["application", "correlationId", "externalProjectRef"] as const;
+export type CallerField = (typeof CALLER_FIELDS)[number];
+/** The longest value a caller context field may hold, in characters. */
+export const MAX_CALLER_FIELD_LENGTH = 256;
+
+/**
+ * The submitting application's own context for a job: which application
+ * sent it, its correlation id, and its reference to the project the job
+ * belongs to. Opaque to VibeFrame: stored and returned as given, compared
+ * only for equality (the correlation id, when listing), and never used to
+ * decide anything or to build a path, a URL or a provider parameter.
+ */
+export type CallerContext = Partial<Record<CallerField, string>>;
+
+/** The runtime that ran a job, by its stable id (see `jobs/paths.ts`); an identifier, never a credential. */
+export interface RuntimeIdentity {
+  id: string;
+}
+
 export interface Receipt {
   schemaVersion: typeof CONTRACT_VERSION;
   executionId: string;
@@ -172,6 +192,10 @@ export interface Receipt {
   takeId?: string;
   /** The durable job that ran this execution, when it ran as one. */
   jobId?: string;
+  /** The caller context the job was submitted with, as given. Absent when it had none. */
+  caller?: CallerContext;
+  /** The runtime that ran the job. Absent on an execution outside a runtime. */
+  runtime?: RuntimeIdentity;
   /** What the policy decided, what the budget held, and where the cost ended up. */
   accounting?: ReceiptAccounting;
   error?: { code: string; message: string; kind?: string };

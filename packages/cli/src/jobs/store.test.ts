@@ -496,7 +496,7 @@ describe("schema 4", () => {
   const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
 
   it("is reached from 3 by an identity migration that names the http origin and the correlation id", () => {
-    expect(STORE_SCHEMA_VERSION).toBe(4);
+    expect(STORE_SCHEMA_VERSION).toBe(5);
     const step = MIGRATIONS.find((m) => m.from === 3);
     expect(step).toBeDefined();
     expect(step!.describe).toMatch(/http/);
@@ -505,7 +505,7 @@ describe("schema 4", () => {
     expect(step!.up(ops)).toEqual(ops);
   });
 
-  it("migrates a hand-written schema version 3 journal to version 4 on open, its jobs unchanged", () => {
+  it("migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged", () => {
     const at = "2026-12-05T00:00:00.000Z";
     const req = request();
     const m4Job = {
@@ -545,13 +545,106 @@ describe("schema 4", () => {
     expect(header().schemaVersion).toBe(3);
 
     const s = store();
-    expect(header()).toEqual({ type: "header", schemaVersion: 4 });
+    expect(header()).toEqual({ type: "header", schemaVersion: 5 });
     expect(s.getJob("job_m4")).toEqual(m4Job);
     expect(s.getJob("job_m4")!.correlationId).toBeUndefined();
     expect(s.findByIdempotencyKey("m4-key")?.id).toBe("job_m4");
     expect(s.events("job_m4")).toEqual([created]);
     s.close();
     expect(store({ readOnly: true }).getJob("job_m4")).toEqual(m4Job);
+  });
+});
+
+describe("schema 5", () => {
+  const header = () => JSON.parse(journalLines()[0]) as { type: string; schemaVersion: number };
+
+  it("is reached from 4 by an identity migration that names the caller context", () => {
+    expect(STORE_SCHEMA_VERSION).toBe(5);
+    const step = MIGRATIONS.find((m) => m.from === 4);
+    expect(step).toBeDefined();
+    expect(step!.describe).toMatch(/caller/);
+    const ops = [{ op: "budget" as const, kind: "reserve" as const, jobId: "job_x", usd: "0.10" }];
+    expect(step!.up(ops)).toEqual(ops);
+  });
+
+  it("opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to version 5", () => {
+    const at = "2026-12-10T00:00:00.000Z";
+    const req: JobRequest = { ...request(), via: "http" };
+    const m5Job = {
+      id: "job_m5",
+      operation: req.operation,
+      request: req,
+      requestHash: hashJobRequest(req),
+      provider: "mock",
+      model: null,
+      state: "completed",
+      history: [
+        { from: null, to: "queued", at, reason: "submitted", attempt: 1 },
+        { from: "queued", to: "running", at, reason: "started", attempt: 1 },
+        { from: "running", to: "completed", at, reason: "the operation completed", attempt: 1 },
+      ],
+      attempts: 1,
+      external: null,
+      takeId: null,
+      artifacts: [],
+      error: null,
+      cancelError: null,
+      idempotencyKey: "m5-key",
+      cost: null,
+      receipt: null,
+      policy: { outcome: "allowed", rules: [] },
+      correlationId: "order-7",
+      createdAt: at,
+      updatedAt: at,
+    };
+    const created = { seq: 1, jobId: "job_m5", at, type: "created", state: "queued", data: { operation: req.operation, attempt: 1 } };
+    const ops = [
+      { op: "put", job: m5Job },
+      { op: "event", event: created },
+    ];
+    const tx = { seq: 1, at, ops, crc: crc32(Buffer.from(JSON.stringify(ops), "utf-8")) };
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${JSON.stringify({ type: "header", schemaVersion: 4 })}\n${JSON.stringify(tx)}\n`, { mode: 0o600 });
+
+    const ro = store({ readOnly: true });
+    expect(ro.getJob("job_m5")).toEqual(m5Job);
+    expect(header().schemaVersion).toBe(4);
+
+    const s = store();
+    expect(header()).toEqual({ type: "header", schemaVersion: 5 });
+    expect(s.getJob("job_m5")).toEqual(m5Job);
+    expect(s.getJob("job_m5")!.caller).toBeUndefined();
+    expect(s.listJobs({ correlationId: "order-7" }).map((job) => job.id)).toEqual(["job_m5"]);
+    expect(s.findByIdempotencyKey("m5-key")?.id).toBe("job_m5");
+    expect(s.events("job_m5")).toEqual([created]);
+    s.close();
+    expect(store({ readOnly: true }).getJob("job_m5")).toEqual(m5Job);
+  });
+});
+
+describe("caller context", () => {
+  it("keeps a job's caller context verbatim through close and reopen, outside the request hash, and lists by correlation id", () => {
+    const s = store();
+    const req: JobRequest = { ...request(), via: "http" };
+    const caller = { application: "Studio app", correlationId: "run/../42", externalProjectRef: "https://example.test/p?id=1" };
+    const job = s.createJob({ request: req, caller, correlationId: caller.correlationId });
+    const other = s.createJob({ request: request("other"), correlationId: "order-8" });
+    const plain = s.createJob({ request: request("plain") });
+    expect(job.caller).toEqual(caller);
+    expect(job.requestHash).toBe(hashJobRequest(req));
+    expect(other.caller).toBeUndefined();
+    s.close();
+
+    const reopened = store();
+    expect(reopened.getJob(job.id)!.caller).toEqual(caller);
+    expect(reopened.listJobs({ correlationId: "run/../42" }).map((j) => j.id)).toEqual([job.id]);
+    expect(reopened.listJobs({ correlationId: "order-8" }).map((j) => j.id)).toEqual([other.id]);
+    expect(reopened.listJobs({ correlationId: "unknown" })).toEqual([]);
+    expect(reopened.listJobs({ correlationId: "order-8", state: "completed" })).toEqual([]);
+    expect(reopened.listJobs({ correlationId: "order-8", state: "queued" }).map((j) => j.id)).toEqual([other.id]);
+    expect(reopened.listJobs()).toHaveLength(3);
+    expect(reopened.getJob(plain.id)!.caller).toBeUndefined();
+    reopened.close();
   });
 });
 

@@ -6,7 +6,8 @@
  * base64url-encoded and opaque to the caller, and the next page holds the
  * jobs after it. A job created while a caller walks the pages appears on
  * a later page or not at all, never twice. `nextCursor` is null on the
- * last page.
+ * last page. Filters (state, correlation id) apply before paging, so a
+ * cursor walks the filtered list.
  */
 
 import { usageError, type StructuredError } from "../commands/output.js";
@@ -26,6 +27,8 @@ export interface JobsQuery {
   after: CursorKey | null;
   /** The states to list; null for every state. */
   states: JobState[] | null;
+  /** Only jobs with this correlation id (exact equality); null for any. */
+  correlationId: string | null;
 }
 
 export interface JobsPage {
@@ -55,7 +58,7 @@ function decodeCursor(raw: string): CursorKey | undefined {
   return undefined;
 }
 
-/** Read `limit`, `cursor` and `state` (one state, or several separated by commas) from a query string. */
+/** Read `limit`, `cursor`, `state` (one state, or several separated by commas) and `correlationId` from a query string. */
 export function parseJobsQuery(query: URLSearchParams): { ok: true; query: JobsQuery } | { ok: false; failure: StructuredError } {
   let limit = DEFAULT_PAGE_LIMIT;
   const rawLimit = query.get("limit");
@@ -80,7 +83,9 @@ export function parseJobsQuery(query: URLSearchParams): { ok: true; query: JobsQ
     if (unknown.length > 0) return { ok: false, failure: usageError(`Unknown job state "${unknown[0]}"; states are ${JOB_STATES.join(", ")}.`) };
     states = names as JobState[];
   }
-  return { ok: true, query: { limit, after, states } };
+  const rawCorrelation = query.get("correlationId");
+  const correlationId = rawCorrelation !== null && rawCorrelation !== "" ? rawCorrelation : null;
+  return { ok: true, query: { limit, after, states, correlationId } };
 }
 
 /** One page of `jobs` (in any order) for `query`. */

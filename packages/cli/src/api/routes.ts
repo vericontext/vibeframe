@@ -16,6 +16,12 @@
  * same request, else random). A caller may name another `cwd` only inside
  * one of the runtime's allowed roots.
  *
+ * A job may carry the submitting application's caller context
+ * (`caller`: application, correlation id, external project reference).
+ * It is checked for shape and length only, stored as given, returned on
+ * the job, its events and its receipt, and compared by equality when a
+ * list filters on the correlation id; nothing here reads it otherwise.
+ *
  * `POST /v1/artifacts/import` puts a file into the artifact store from a
  * local path inside an allowed root (checked with symlinks followed, and
  * again right before the file is opened) or from a remote URL fetched
@@ -33,11 +39,11 @@ import pkg from "../../package.json" with { type: "json" };
 import { httpApiError, jobError, usageError, workflowError, type StructuredError } from "../commands/output.js";
 import { detectFileMime } from "../execution/artifacts.js";
 import { listCapabilities } from "../execution/capabilities.js";
-import { CONTRACT_VERSION, type CapabilityDescriptor } from "../execution/contract.js";
+import { CALLER_FIELDS, CONTRACT_VERSION, MAX_CALLER_FIELD_LENGTH, type CallerContext, type CapabilityDescriptor } from "../execution/contract.js";
 import { estimateOperation, validateOperation } from "../execution/execute.js";
 import { ArtifactIntegrityError, artifactPath, putArtifact } from "../jobs/artifact-store.js";
 import { workspacesDir } from "../jobs/paths.js";
-import type { Job, JobStore } from "../jobs/store.js";
+import type { Job, JobEvent, JobStore } from "../jobs/store.js";
 import type { JobEngine } from "../runtime/engine.js";
 import { isInside, realPathOf, staysInside } from "../utils/path-confine.js";
 import { estimateWorkflow } from "../workflow/estimate.js";
@@ -57,6 +63,8 @@ export interface RouteContext {
   store: JobStore;
   orchestrator: WorkflowOrchestrator;
   stateDir: string;
+  /** The runtime's stable id. */
+  runtimeId: string;
   config: ApiConfig;
   /** Path parameters, decoded. */
   params: Record<string, string>;
@@ -125,6 +133,15 @@ const RECEIPT_SCHEMA = { $ref: "../execution/receipt.schema.json" };
 const WORKFLOW_SCHEMA = { $ref: "../workflow/workflow.schema.json" };
 const WORKFLOW_RECEIPT_SCHEMA = { $ref: "../workflow/receipt.schema.json" };
 
+/** The caller context, inline wherever it appears so each schema names its fields. */
+const CALLER_SCHEMA: JsonSchema = {
+  type: "object",
+  description:
+    "The submitting application's own context, opaque to the runtime: stored and returned as given, compared only by equality (the correlation id, when listing), never used to decide anything.",
+  additionalProperties: false,
+  properties: Object.fromEntries(CALLER_FIELDS.map((field) => [field, { type: "string", minLength: 1, maxLength: MAX_CALLER_FIELD_LENGTH }])),
+};
+
 const envelope = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema => ({
   type: "object",
   required: ["schemaVersion", ...required],
@@ -171,7 +188,8 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       error: { type: ["object", "null"] },
       idempotencyKey: { type: ["string", "null"] },
-      correlationId: { type: "string" },
+      correlationId: { type: "string", description: "The top-level correlation id the job was submitted with, else its caller context's." },
+      caller: CALLER_SCHEMA,
       receipt: { oneOf: [RECEIPT_SCHEMA, { type: "null" }] },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
@@ -188,6 +206,7 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       type: { type: "string" },
       state: { type: "string" },
       data: { type: "object" },
+      caller: { ...CALLER_SCHEMA, description: "The job's caller context, attached as each event is served; absent when the job has none." },
     },
   },
   WorkflowRun: {
@@ -244,6 +263,28 @@ const fail = (error: StructuredError): RouteResult => ({ error });
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const MAX_KEY_LENGTH = 256;
+
+/**
+ * The caller context of a submission: absent, or an object whose members
+ * are the known fields, each a non-empty string of bounded length. Its
+ * members are copied in the order given and never read otherwise.
+ */
+function callerContext(body: Record<string, unknown>): { value?: CallerContext } | { failure: StructuredError } {
+  const given = body.caller;
+  if (given === undefined) return {};
+  if (!isObject(given)) return { failure: usageError("caller must be a JSON object.", `Its fields are ${CALLER_FIELDS.join(", ")}.`) };
+  const value: CallerContext = {};
+  for (const [name, member] of Object.entries(given)) {
+    if (!(CALLER_FIELDS as readonly string[]).includes(name)) {
+      return { failure: usageError(`caller has an unknown field "${name}".`, `Its fields are ${CALLER_FIELDS.join(", ")}.`) };
+    }
+    if (typeof member !== "string" || member.length === 0 || member.length > MAX_CALLER_FIELD_LENGTH) {
+      return { failure: usageError(`caller.${name} must be a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.`) };
+    }
+    value[name as keyof CallerContext] = member;
+  }
+  return { value };
+}
 
 function optionalString(body: Record<string, unknown>, name: string): { value?: string } | { failure: StructuredError } {
   const value = body[name];
@@ -385,6 +426,12 @@ async function submitJob(ctx: RouteContext): Promise<RouteResult> {
   const key = fromHeader ?? fromBody.value;
   const correlation = optionalString(ctx.body, "correlationId");
   if ("failure" in correlation) return fail(correlation.failure);
+  const caller = callerContext(ctx.body);
+  if ("failure" in caller) return fail(caller.failure);
+  // The top-level correlationId is an alias of caller.correlationId: both may be sent only when they agree.
+  if (correlation.value !== undefined && caller.value?.correlationId !== undefined && correlation.value !== caller.value.correlationId) {
+    return fail(usageError("correlationId and caller.correlationId differ; send one of them, or the same value in both."));
+  }
   const where = workingDirectory(ctx, key);
   if ("failure" in where) return fail(where.failure);
   const result = await ctx.engine.submit({
@@ -394,6 +441,7 @@ async function submitJob(ctx: RouteContext): Promise<RouteResult> {
     via: "http",
     ...(key !== undefined ? { idempotencyKey: key } : {}),
     ...(correlation.value !== undefined ? { correlationId: correlation.value } : {}),
+    ...(caller.value !== undefined ? { caller: caller.value } : {}),
   });
   if (!result.ok) return fail(result.failure);
   return ok(result.replay ? 200 : 201, { job: result.job, replay: result.replay });
@@ -448,10 +496,23 @@ function jobEvents(ctx: RouteContext): RouteResult {
   if (!job) return fail(jobNotFound(id));
   const after = resumeSeqOf(ctx.req, ctx.query);
   if (after === null) return fail(usageError("Last-Event-ID (or lastEventId) must be the non-negative integer seq of an event."));
-  if (wantsJson(ctx.req)) return ok(200, { jobId: id, state: job.state, events: ctx.store.events(id, after !== undefined ? { after } : {}) });
+  const caller = job.caller;
+  if (wantsJson(ctx.req)) {
+    const events = ctx.store.events(id, after !== undefined ? { after } : {});
+    return ok(200, { jobId: id, state: job.state, events: caller ? events.map((event): JobEvent & { caller: CallerContext } => ({ ...event, caller })) : events });
+  }
   return {
     send(res) {
-      ctx.track(streamJobEvents(res, { store: ctx.store, jobId: id, ...(after !== undefined ? { after } : {}), headers: ctx.headers, redact: ctx.redact }));
+      ctx.track(
+        streamJobEvents(res, {
+          store: ctx.store,
+          jobId: id,
+          ...(after !== undefined ? { after } : {}),
+          ...(caller ? { caller } : {}),
+          headers: ctx.headers,
+          redact: ctx.redact,
+        }),
+      );
     },
   };
 }
@@ -654,7 +715,7 @@ export const routes: readonly Route[] = [
     method: "GET",
     path: "/v1/health",
     operationId: "getHealth",
-    summary: "The runtime's health: its version, pid, state directory and job counts by state.",
+    summary: "The runtime's health: its version, its stable runtime id (an identifier, not a credential), pid, state directory and job counts by state.",
     auth: "bearer",
     body: "none",
     responses: {
@@ -664,15 +725,16 @@ export const routes: readonly Route[] = [
           {
             status: { const: "ok" },
             version: { type: "string" },
+            runtimeId: { type: "string", pattern: "^rt_[0-9a-f]{32}$", description: "The state directory's stable runtime id; receipts carry it as runtime.id." },
             pid: { type: "integer" },
             stateDir: { type: "string" },
             counts: { type: "object", additionalProperties: { type: "integer" } },
           },
-          ["status", "version", "pid", "stateDir", "counts"],
+          ["status", "version", "runtimeId", "pid", "stateDir", "counts"],
         ),
       },
     },
-    handler: (ctx) => ok(200, { status: "ok", version: pkg.version, pid: process.pid, stateDir: ctx.stateDir, counts: ctx.store.countsByState() }),
+    handler: (ctx) => ok(200, { status: "ok", version: pkg.version, runtimeId: ctx.runtimeId, pid: process.pid, stateDir: ctx.stateDir, counts: ctx.store.countsByState() }),
   },
   {
     method: "GET",
@@ -786,11 +848,13 @@ export const routes: readonly Route[] = [
     method: "POST",
     path: "/v1/jobs",
     operationId: "submitJob",
-    summary: "Submit a durable job. The same idempotency key with the same request returns the same job (200, `replay: true`).",
+    summary:
+      "Submit a durable job, optionally with the caller's context. The same idempotency key with the same request returns the same job (200, `replay: true`), with the caller context it was first submitted with.",
     auth: "bearer",
     body: "json",
     request: {
-      description: "The operation, its params, and optionally an idempotency key, a correlation id and a cwd inside an allowed root.",
+      description:
+        "The operation, its params, and optionally an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
       required: true,
       schema: {
         type: "object",
@@ -801,6 +865,7 @@ export const routes: readonly Route[] = [
           params: { type: "object" },
           idempotencyKey: { type: "string", maxLength: MAX_KEY_LENGTH },
           correlationId: { type: "string", maxLength: MAX_KEY_LENGTH },
+          caller: CALLER_SCHEMA,
           cwd: { type: "string", description: "An absolute directory inside one of the runtime's allowed roots. Default: a runtime-owned workspace." },
         },
       },
@@ -809,7 +874,7 @@ export const routes: readonly Route[] = [
     responses: {
       201: { description: "The job was created.", schema: envelope({ job: ref("Job"), replay: { const: false } }, ["job", "replay"]) },
       200: { description: "The key already named this request's job; nothing new was submitted.", schema: envelope({ job: ref("Job"), replay: { const: true } }, ["job", "replay"]) },
-      400: { description: "The request is malformed or its parameters are invalid." },
+      400: { description: "The request is malformed, its parameters are invalid, or its caller context is (`USAGE_ERROR`); no job was created." },
       402: { description: "The shared budget cannot hold the job's estimate (`BUDGET_EXCEEDED`)." },
       403: { description: "The policy (`POLICY_DENIED`) or the path rules (`PATH_NOT_ALLOWED`) refuse it." },
       409: { description: "The idempotency key names a different request (`IDEMPOTENCY_CONFLICT`)." },
@@ -827,6 +892,12 @@ export const routes: readonly Route[] = [
       { name: "limit", in: "query", description: "Jobs per page (default 50, at most 200).", schema: { type: "integer", minimum: 1, maximum: 200 } },
       { name: "cursor", in: "query", description: "The `nextCursor` of the previous page.", schema: { type: "string" } },
       { name: "state", in: "query", description: "Only jobs in this state (several separated by commas).", schema: { type: "string" } },
+      {
+        name: "correlationId",
+        in: "query",
+        description: "Only jobs whose correlation id (the top-level one, else the caller context's) equals this value exactly.",
+        schema: { type: "string" },
+      },
     ],
     responses: {
       200: { description: "One page of jobs.", schema: envelope({ jobs: { type: "array", items: ref("Job") }, nextCursor: { type: ["string", "null"] } }, ["jobs", "nextCursor"]) },
@@ -835,7 +906,8 @@ export const routes: readonly Route[] = [
     handler: (ctx) => {
       const parsed = parseJobsQuery(ctx.query);
       if (!parsed.ok) return fail(parsed.failure);
-      const jobs = ctx.store.listJobs(parsed.query.states ? { state: parsed.query.states } : {});
+      const { states, correlationId } = parsed.query;
+      const jobs = ctx.store.listJobs({ ...(states ? { state: states } : {}), ...(correlationId !== null ? { correlationId } : {}) });
       const page = pageOfJobs(jobs, parsed.query);
       return ok(200, { jobs: page.jobs, nextCursor: page.nextCursor });
     },
