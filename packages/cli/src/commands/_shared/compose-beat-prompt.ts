@@ -204,11 +204,13 @@ ${finalDurationBullet}
   phase B in, on the same timeline.
 - If \`assets/video-${ctx.beat.id}.mp4\` exists, it is an AI-generated clip for
   this beat — use it as the FULL-FRAME visual and prefer it over any backdrop
-  image or CSS. Put one full-bleed \`<video>\` inside a full-window \`.clip\`:
-  \`<video src="assets/video-${ctx.beat.id}.mp4" data-start="0" data-duration="${BEAT_DURATION}" data-media-start="0" muted playsinline style="width:100%;height:100%;object-fit:cover"></video>\`
+  image or CSS. Put the \`<video>\` line from the reference shape below as a
+  DIRECT child of the composition root, before the overlay \`.clip\` - not
+  inside another timed element, which \`vibe scene lint\` rejects - with its
+  own \`id\`, \`class="clip"\`, and \`data-track-index="0"\`.
   Use the exact path (no \`./\` or \`../\`). The framework seeks the clip to each
-  timeline frame, so do NOT add transform tweens to the \`<video>\` or its
-  ancestors; layer text/motion graphics on top instead.
+  timeline frame, so do NOT add transform tweens to the \`<video>\`; layer
+  text/motion graphics on top of it in the overlay \`.clip\` instead.
 - If \`assets/backdrop-${ctx.beat.id}.png\` exists (and no video clip above),
   use that local file as the
   full-frame visual backdrop. The exact path string is
@@ -246,8 +248,11 @@ ${finalDurationBullet}
   \`.clip\` collapses to its content size and any flex-centering inside
   it breaks. THIS IS THE #1 SOURCE OF "TEXT NOT RENDERING / WRONG
   POSITION" BUGS — do not skip the rule.
-- Composition root must declare its absolute size in CSS:
-  \`[data-composition-id="${compositionId}"] { position: relative; width: 1920px; height: 1080px; }\`.
+- The composition root carries \`id="${compositionId}-root"\` and declares its
+  absolute size in CSS through that id:
+  \`#${compositionId}-root { position: relative; width: 1920px; height: 1080px; }\`.
+  Style through the root id, not \`[data-composition-id=...]\` selectors, and
+  give every timed element a stable \`id\` (\`vibe scene lint\` warns otherwise).
 - No \`Math.random()\`, \`Date.now()\`, \`repeat: -1\`, or \`<br>\` in content.
 - Layout-before-animation: position elements at hero-frame state in CSS,
   animate FROM that position.
@@ -258,9 +263,9 @@ Reference shape (verbatim — match this skeleton exactly, no DOCTYPE / html / b
 
 \`\`\`
 <template id="${compositionId}-template">
-  <div data-composition-id="${compositionId}" data-start="0" data-duration="${SEC}" data-width="1920" data-height="1080">
+  <div id="${compositionId}-root" data-composition-id="${compositionId}" data-start="0" data-duration="${SEC}" data-width="1920" data-height="1080">
     <style>
-      [data-composition-id="${compositionId}"] {
+      #${compositionId}-root {
         position: relative;
         width: 1920px;
         height: 1080px;
@@ -269,14 +274,22 @@ Reference shape (verbatim — match this skeleton exactly, no DOCTYPE / html / b
       }
       /* Critical: .clip elements get framework visibility control but NOT
          sizing — give them explicit fill or content centering breaks. */
-      [data-composition-id="${compositionId}"] .clip {
+      #${compositionId}-root .clip {
         position: absolute;
         inset: 0;
+      }
+      #${compositionId}-root video.clip {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
       /* …per-element styles… */
     </style>
 
-    <div class="clip" data-start="0" data-duration="${SEC}" data-track-index="0">
+    <!-- Only when assets/video-${ctx.beat.id}.mp4 exists; otherwise delete this line. -->
+    <video id="${ctx.beat.id}-video" class="clip" src="assets/video-${ctx.beat.id}.mp4" data-start="0" data-duration="${SEC}" data-track-index="0" data-media-start="0" muted playsinline></video>
+
+    <div class="clip" id="${ctx.beat.id}-content" data-start="0" data-duration="${SEC}" data-track-index="1">
       <!-- content; can use display:flex etc. since .clip now fills the scene -->
     </div>
 
@@ -284,11 +297,10 @@ Reference shape (verbatim — match this skeleton exactly, no DOCTYPE / html / b
     <script>
       window.__timelines = window.__timelines || {};
       const tl = gsap.timeline({ paused: true });
-      // Idle motion spanning full beat duration — required to keep timeline
-      // length aligned with data-duration (otherwise hold phase goes black).
-      // Keep continuous motion on the background/media layer so live text does
-      // not shimmer from subpixel resampling.
-      tl.fromTo(".backdrop", { scale: 1.0 }, { scale: 1.015, duration: ${SEC}, ease: "none" }, 0);
+      // Anchor the timeline to the full beat duration, or the hold phase goes
+      // black: drift a backdrop image across the whole beat (never live text
+      // or the <video>), or set a value at the very end, as here.
+      tl.set("#${ctx.beat.id}-content", { opacity: 1 }, ${BEAT_END});
       // entry tweens
       window.__timelines["${compositionId}"] = tl;
     </script>
