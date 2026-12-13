@@ -20,6 +20,7 @@ Every claim below carries exactly one tag:
 - **MOCK-VERIFIED**: covered by tests that run the real code path against the fake provider network (`packages/cli/src/testing/fake-provider-network.ts`), which replaces `fetch` and answers like the provider; no real host is contacted.
 - **LOCAL-INTEGRATION-VERIFIED**: covered by tests or runs that execute real local tools (FFmpeg, ffprobe) or the built CLI process on this machine.
 - **REMOTE-HOST-VERIFIED**: checked by hand in a recorded run with the runtime on a second machine reached over a real network; the test suite does not repeat it.
+- **LIVE-VERIFIED**: checked by hand in a recorded run against a live, paid provider; the test suite does not repeat it. See [the live acceptance run](#live-acceptance-run-2026-12-14).
 - **UNVERIFIED**: built but not exercised by any test or run recorded here.
 
 Nothing tagged MOCK-VERIFIED has been run against a live provider.
@@ -1907,3 +1908,31 @@ The later rows came from running the example client against a runtime on another
 | The example client reports a job it cannot cancel (one the runtime already runs on its own machine) and follows it to its end, instead of failing the flow. | LOCAL-INTEGRATION-VERIFIED | Same process test |
 | `operation execute` refuses a contract allowing more than one attempt with `USAGE_ERROR` before it checks for FFmpeg, so a machine without FFmpeg hears what is wrong with the request. | UNIT-VERIFIED | `execution/outcome.test.ts`: "operation execute refuses more than one attempt and names vibe job submit", run with FFmpeg off the PATH |
 | Every test that needs FFmpeg skips where it is absent: the suite passes with FFmpeg off the PATH, as on the CI runner. | LOCAL-INTEGRATION-VERIFIED | `VIBE_TEST_INTEGRATION=1 vitest run` in `packages/cli` with a PATH holding every tool but ffmpeg and ffprobe |
+
+## Live acceptance run, 2026-12-14
+
+The first run of the execution layer against a live, paid provider, following the specification's long-term acceptance scenario.
+One machine, the built CLI at `main` after 0.118.2, an isolated home directory, only `GOOGLE_API_KEY` and `XAI_API_KEY` passed to the runtime, and a runtime policy of `--max-spend 2.00`.
+It billed $0.13 in all: $0.02 for the still (Grok's image charge is not reported, so this is the catalog estimate) and $0.11 for the clip (reported by xAI).
+
+### What it checked
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A request that names no provider is routed by `--routing-policy cheapest --max-cost-usd 0.05` among the providers with a key, with the reason for every candidate. | LIVE-VERIFIED | `vibe operation estimate image.generate`: OpenAI ineligible (`missing_key`), Gemini and Grok eligible, mock `named_only`; winner `grok/grok-imagine-image` at $0.02. |
+| An image job submitted without `--wait` completes after the submitting client has exited, and a later client reads it. | LIVE-VERIFIED | `vibe job submit` returned at once; a separate `vibe job inspect` saw `completed`. |
+| The image is validated against an outcome contract with four verdicts. | LIVE-VERIFIED | Execution, integrity, technical and compliance passed: a 1280x720 PNG, `format` image/png, `aspect_ratio` 16:9; stop reason `outcome_met`, 1 attempt. |
+| The receipt records the routing decision, the caller context, the cost and its basis, and the outputs by sha256. | LIVE-VERIFIED | Receipt of the image job; caller `acceptance-scenario`, correlation id `live-1`. |
+| A workflow uses that image to generate a video, validated against its duration and format, then transcodes it locally. | LIVE-VERIFIED | `vibe run` of a two-step workflow with an `image` input: Grok 1.5 Lite 480p, 5.042 s, `video/mp4`, verdicts all passed, then `media.transcode`; workflow budget $0.50, $0.11 settled. |
+| The provider's reported charge settles the reservation. | LIVE-VERIFIED | Reservation $0.10, settled at $0.11 `reported`. The reservation was below the charge: fixed in #485, which prices a Grok clip at the length xAI returns and rounds up to the cent. |
+| Over the HTTP API, a client finds the job by correlation id, reads its receipt, downloads the artifact by hash, and reads the workflow run; without a token it gets 401. | LIVE-VERIFIED | `GET /v1/jobs?correlationId=live-1`, `/v1/jobs/{id}/receipt`, `/v1/artifacts/{sha256}` (bytes matched the receipt hash), `/v1/workflows/runs/{runId}`. |
+| The runtime refuses an API allowed root that contains its state directory. | LIVE-VERIFIED | `--api-allow-root` around the state directory: `USAGE_ERROR` before start. |
+
+### What it did not check
+
+- Any provider other than Grok, and any paid run on another machine.
+- A retry: both contracts were met on the first attempt, so the bounded improvement loop did not run.
+- Approval: the policy had no approval threshold, so no job waited for a person.
+- The TypeScript SDK and the MCP tools: the API was called with `curl` and the CLI.
+- Grok's clips carry an extra cover-art video stream (mjpeg); the integrity check counts it and passes, and the transcode drops it.
+

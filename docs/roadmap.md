@@ -25,7 +25,8 @@ What it has, with the tests behind each part in [the implementation status](deve
 - Routing by cost, preference, and placement, with fallback on retryable provider errors.
 - Outcome contracts that measure the artifact (format, resolution, aspect ratio, duration, audio, count), a `partial` receipt status, and a bounded improvement loop.
 
-"Now" means running it against live providers and a real remote host, and fixing what that finds, before any of it is called dependable.
+The first run against a live provider passed end to end on 2026-12-14 (Grok, $0.13) and found one estimate that sat below the charge, now fixed ([the record](development/implementation-status.md#live-acceptance-run-2026-12-14)).
+"Now" means more of that: the other providers, a retry and an approval on a live run, the SDK, and a real remote host, fixing what each finds before any of it is called dependable.
 
 ## Next
 

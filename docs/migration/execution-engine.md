@@ -17,7 +17,7 @@ Every command, flag, JSON envelope and MCP tool you use keeps working as before,
 
 The execution layer is experimental.
 It is built in this repository and covered by tests, but it is verified only on the keyless `mock` providers, a fake provider network that answers like a provider without contacting one, and local integration on one machine (FFmpeg, ffprobe, the built CLI, loopback sockets).
-It has not been run against a live paid provider or a real remote host, and it is not production-ready.
+It has run once against a live provider (Grok, [the live acceptance run](../development/implementation-status.md#live-acceptance-run-2026-12-14)), never on a real remote host with a paid job, and it is not production-ready.
 A released package may not include all of it yet; build from a checkout to try it (`pnpm install && pnpm build`).
 What was verified, and by which test, is in [the implementation status](../development/implementation-status.md).
 
