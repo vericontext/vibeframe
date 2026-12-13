@@ -36,6 +36,7 @@ const COST_REPORTING: Record<string, { reporting: Reporting; how: string }> = {
   "scene add": { reporting: "estimate", how: "metered narration plus the backdrop image's catalog price" },
   "build": { reporting: "estimate", how: "the build's own total: provider-reported charges, metered usage, and catalog prices per asset" },
   "run": { reporting: "estimate", how: "the sum of its steps' costs (pipelineCost)" },
+  "operation execute": { reporting: "estimate", how: "the receipt's cost: image.generate reads the take's catalog-price estimate; mock and local media operations report 0" },
   "generate narration": { reporting: "metered", how: "TTS characters or Gemini audio seconds; gpt-4o-mini-tts is unpriced" },
   "generate sound-effect": { reporting: "metered", how: "requested seconds, else the measured MP3 length" },
   "generate music": { reporting: "metered", how: "requested seconds; Replicate MusicGen is unpriced" },

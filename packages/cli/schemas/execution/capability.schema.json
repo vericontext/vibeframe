@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vibeframe.ai/schemas/execution/capability.schema.json",
+  "title": "VibeFrame capability descriptor",
+  "description": "One operation a caller can run through the execution contract: its inputs, outputs, parameters, providers, execution mode, cost, and location.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "operation",
+    "capabilityVersion",
+    "description",
+    "inputMediaTypes",
+    "outputMediaTypes",
+    "parameters",
+    "providers",
+    "executionMode",
+    "cost",
+    "location"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect"] },
+    "capabilityVersion": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "inputMediaTypes": { "type": "array", "items": { "type": "string" } },
+    "outputMediaTypes": { "type": "array", "items": { "type": "string" } },
+    "parameters": { "$ref": "#/$defs/parameters" },
+    "providers": { "type": "array", "items": { "$ref": "#/$defs/provider" } },
+    "executionMode": { "const": "sync" },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "basis", "unit"],
+      "properties": {
+        "kind": { "enum": ["free", "paid"] },
+        "basis": { "type": "string" },
+        "unit": { "type": "string" }
+      }
+    },
+    "location": { "enum": ["local", "remote"] }
+  },
+  "$defs": {
+    "parameters": {
+      "description": "A JSON Schema object describing the request params; unknown parameters are refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "additionalProperties", "required", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "additionalProperties": { "const": false },
+        "required": { "type": "array", "items": { "type": "string" } },
+        "properties": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/parameter" }
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "description"],
+      "properties": {
+        "type": { "enum": ["string", "integer", "number"] },
+        "description": { "type": "string" },
+        "enum": { "type": "array", "items": { "type": "string" } },
+        "pattern": { "type": "string" },
+        "minLength": { "type": "integer", "minimum": 0 },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "mock", "location", "cost", "models", "defaultModel", "parameters"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "mock": { "type": "boolean" },
+        "location": { "enum": ["local", "remote"] },
+        "cost": { "enum": ["free", "paid"] },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "aliases", "status"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "label": { "type": "string" },
+              "aliases": { "type": "array", "items": { "type": "string" } },
+              "status": { "type": "string" }
+            }
+          }
+        },
+        "defaultModel": { "type": ["string", "null"] },
+        "parameters": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

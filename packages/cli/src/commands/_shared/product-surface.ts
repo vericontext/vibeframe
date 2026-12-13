@@ -25,6 +25,9 @@ const EXPLICIT_COMMAND_METADATA: Record<string, ProductSurfaceMetadata> = {
   schema: { surface: "agent", note: "Machine-readable command discovery." },
   completion: { surface: "advanced", note: "Shell ergonomics helper." },
 
+  "capability.list": { surface: "agent", note: "Execution contract capability discovery." },
+  "operation.execute": { surface: "agent", note: "Execution contract entrypoint; returns a versioned receipt." },
+
   "design.validate": { surface: "public", note: "Validate the DESIGN.md visual contract." },
 
   "generate.image": { surface: "public" },

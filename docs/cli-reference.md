@@ -120,7 +120,7 @@ surface, and inspect `replacement` on legacy commands before using them.
 | Surface      | Count | Examples                                                                                                                                                                                                                |
 | ------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Public**   |    38 | `generate.image` · `generate.video` · `generate.narration` · `generate.sound-effect` · `generate.music` · `generate.thumbnail` · `edit.silence-cut` · `edit.caption` · `edit.noise-reduce` · `edit.jump-cut` · +28 more |
-| **Agent**    |     8 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `scene.lint` · `scene.repair` · `context`                                                                                         |
+| **Agent**    |    10 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `scene.lint` · `scene.repair` · `context`                                               |
 | **Advanced** |    33 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +23 more   |
 | **Legacy**   |     0 | -                                                                                                                                                                                                                       |
 | **Internal** |     2 | `scene.install-skill` · `scene.compose-prompts`                                                                                                                                                                         |
@@ -133,9 +133,9 @@ listed in their command sections for compatibility.
 
 | Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
 | ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| **Free**      |    47 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +39 more                | local, no API call                              |
+| **Free**      |    48 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +40 more                | local, no API call                              |
 | **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
-| **High**      |     9 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `edit.image` · `generate.motion` · +1 more     | about $0.01-$2 per call                         |
+| **High**      |    10 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `operation.execute` · `edit.image` · +2 more   | about $0.01-$2 per call                         |
 | **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
 
 > **Tip:** Run `<paid command> --dry-run --json` first - the response
@@ -1741,3 +1741,34 @@ Cost tier: `free`
 - `write` _(boolean)_ - Write config files instead of printing snippets only
 - `dryRun` _(boolean)_ - Show file actions without writing
 - `force` _(boolean)_ - Replace an existing vibeframe MCP entry
+
+### `capability`
+
+#### `vibe capability list`
+
+List capability descriptors for every operation, or one
+
+Product surface: `agent`
+Note: Execution contract capability discovery.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `operation` _(string)_ - Only this operation, e.g. image.generate
+
+### `operation`
+
+#### `vibe operation execute`
+
+Execute an operation with JSON parameters and print its receipt
+
+Product surface: `agent`
+Note: Execution contract entrypoint; returns a versioned receipt.
+
+Cost tier: `high`
+
+**Parameters:**
+
+- `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
+- `params` _(string)_ - Operation parameters as a JSON object

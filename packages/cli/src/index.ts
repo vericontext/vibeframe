@@ -40,6 +40,8 @@ import { contextCommand } from "./commands/context.js";
 import { runCommand } from "./commands/run.js";
 import { guideCommand, legacyGuideAliasCommand } from "./commands/walkthrough.js";
 import { completionCommand } from "./commands/completion.js";
+import { capabilityCommand } from "./commands/capability.js";
+import { operationCommand } from "./commands/operation.js";
 import { ApiKeyError } from "./utils/api-key.js";
 import { isFirstRun, showFirstRunBanner, markBannerShown } from "./utils/first-run.js";
 import { exitWithError, failureFromError, isJsonMode, isQuietMode, usageError } from "./commands/output.js";
@@ -314,6 +316,8 @@ program.addCommand(doctorCommand);
 program.addCommand(hostCommand);
 program.addCommand(demoCommand, { hidden: true });
 program.addCommand(runCommand);
+program.addCommand(capabilityCommand);
+program.addCommand(operationCommand);
 
 // Workflow commands
 //
