@@ -19,8 +19,8 @@
  * before it downloads, with the key as a header, never in the URL.
  *
  * Edits and extensions chain with `previous_interaction_id`, so an Omni job
- * handle is also its session handle. Omni picks the clip length itself
- * (3-10 s); there is no duration field.
+ * handle is also its session handle. VibeFrame sends no duration, so Omni
+ * makes its default 10 s clip (1.2 accepts 3-15 s when asked).
  */
 
 import type { ProviderConfig } from "../interface/index.js";

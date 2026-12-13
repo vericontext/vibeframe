@@ -19,7 +19,8 @@ export interface VideoModelFlags {
   runwayModel?: string;
 }
 
-const VIDEO_MODEL_FLAG: Record<string, keyof VideoModelFlags> = {
+/** The `generate video` option that picks each provider's model (`klingModel` is `--kling-model`). */
+export const VIDEO_MODEL_FLAG: Record<string, keyof VideoModelFlags> = {
   seedance: "seedanceModel",
   grok: "grokModel",
   kling: "klingModel",
