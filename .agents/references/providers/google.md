@@ -1,6 +1,6 @@
 ---
 provider: google
-checked: 2026-11-02
+checked: 2026-12-13
 env: [GOOGLE_API_KEY]
 models_endpoint: gemini
 models_in_use:
@@ -12,14 +12,16 @@ models_in_use:
   - gemini-2.5-flash            # `flash-2.5` alias; restricted for new projects since 2026-09-18
   - gemini-2.5-pro              # `pro-2.5` alias; no longer a suggested motion choice
   - gemini-3-flash-preview      # `flash-3` alias
-  - gemini-nano-banana-2.1      # image default (`flash`, `latest`, `2.1`)
+  - gemini-nano-banana-3        # image `3`, `latest`; GA 2026-12-08
+  - gemini-nano-banana-2.1      # image default (`flash`, `2.1`)
   - gemini-3.1-flash-image      # image `3.1-flash`; deprecated 2026-10-06, no shutdown date
   - gemini-3.1-flash-lite-image # image `lite`
   - gemini-3-pro-image          # image `pro`
   - gemini-2.5-flash-image      # explicit pass-through only; shuts down 2027-03-15
   - gemini-3.1-flash-image-preview  # explicit pass-through only; past its 2026-06-25 shutdown date
   - gemini-3-pro-image-preview  # explicit pass-through only; past its 2026-06-25 shutdown date
-  - gemini-omni-1.1-flash       # Google video default (`-p omni`, auto-resolved)
+  - gemini-omni-1.2-flash       # Google video default (`-p omni`, auto-resolved); GA 2026-11-05
+  - gemini-omni-1.1-flash       # catalog `legacy`; Google routes it to 1.2 from 2026-12-10
   - gemini-3.8-flash-tts        # narration default (`--tts gemini`, `-m flash`)
   - gemini-3.8-flash-lite-tts   # narration `-m lite`
 models_recommended: []
@@ -57,6 +59,7 @@ All 3.x text models: 1,048,576 input and 65,536 output tokens (docs).
 
 | ID | Status | Price | Notes |
 |---|---|---|---|
+| `gemini-nano-banana-3` (Nano Banana 3) | GA 2026-12-08, paid tier only (changelog) | $0.0336 1K, $0.0504 2K, $0.113 4K, $0.3402 8K (docs) | `--model 3` or `latest`. Adds 8K (v1beta only; not offered by our size list), alpha transparency, layers and segmentation; drops PDF input; up to 14 reference images; 65,536 output tokens (docs, 2026-12-13). Not yet probed. |
 | `gemini-nano-banana-2.1` (Nano Banana 2.1) | GA 2026-10-06; replaces 3.1 Flash Image (changelog) | $0.0336 1K, $0.0504 2K, $0.113 4K (docs) | Our image default. Sizes `1K` `2K` `4K`, no 512px; thinking `minimal` `medium` (default) `high`; web and Image Search grounding; up to 14 reference images; 131,072 input / 32,768 output tokens (docs). Works on `generateContent` with our payload (probe 2026-10-17, one 1K image). |
 | `gemini-3.1-flash-image` (Nano Banana 2) | GA 2026-05-28, deprecated 2026-10-06 with no shutdown date (changelog) | $0.045 at 512px, $0.067 1K, $0.101 2K, $0.151 4K (docs) | Sizes `512px` `1K` `2K` `4K`; 14 aspect ratios including `1:4` `4:1` `1:8` `8:1`; thinking `minimal` (default) or `high`; Image Search grounding; accepts video input (docs). |
 | `gemini-3.1-flash-lite-image` (Nano Banana 2 Lite) | GA 2026-06-30 (docs) | $0.0336 per 1K image (docs) | 1K only, 2K/4K unsupported; no Search grounding; thinking `minimal` or `high` (docs). |
@@ -74,7 +77,8 @@ Image sizes must use an uppercase `K`; lowercase such as `1k` is rejected (docs)
 
 | ID | Status | Price | Notes |
 |---|---|---|---|
-| `gemini-omni-1.1-flash` | GA 2026-08-27, no shutdown date (docs) | $1.50 in, $17.50 per 1M video out, about $0.10/s at 720p (docs) | Interactions API only. 3-10 s clips, 24 fps, `360p` `720p` (default) `1080p` `4k`; 1080p and 4K are upscaled (docs). Paid tier only (docs). |
+| `gemini-omni-1.2-flash` | GA 2026-11-05, paid tier only (changelog) | $1.50 in, $12 per 1M video out, about $0.07/s at 720p (docs) | **Our video default since 2026-12-13.** Interactions API, `response_format` with `aspect_ratio` (16:9, 9:16), `resolution` (360p, 720p default, 1080p and 4k upscaled), `duration` 3-15 s (default 10); up to 6 reference images; `previous_interaction_id` for edits and extensions (docs). |
+| `gemini-omni-1.1-flash` | GA 2026-08-27; deprecated, Google routes requests to 1.2 from 2026-12-10, no shutdown date (docs) | was $17.50 per 1M video out | Kept in the catalog as `legacy`, priced as 1.2. | Interactions API only. 3-10 s clips, 24 fps, `360p` `720p` (default) `1080p` `4k`; 1080p and 4K are upscaled (docs). Paid tier only (docs). |
 | `gemini-omni-flash-preview` | changelog says deprecated 2026-09-30 (docs) | same as GA (docs) | Not in the deprecations table, still listed (probe 2026-11-02). Not called; `-p omni` uses `gemini-omni-1.1-flash`. |
 | `veo-3.1-*` | shut down 2026-10-22, replacement Omni 1.1 Flash (docs) | - | Gone from `/models` by 2026-10-24 (probe). VibeFrame removed Veo in 0.116.0. |
 | `veo-3.0-*`, `veo-2.0-*` | shut down (previews 2025-11-12, GA 2026-06-30) (docs) | - | `veo-3.0-generate-preview` returns 404 (probe). |

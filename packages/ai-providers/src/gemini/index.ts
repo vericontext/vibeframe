@@ -23,7 +23,7 @@ defineProvider({
   ],
 });
 
-// Gemini Omni 1.1 Flash, the Google video default on the same GOOGLE_API_KEY.
+// Gemini Omni 1.2 Flash, the Google video default on the same GOOGLE_API_KEY.
 defineProvider({
   id: "omni",
   label: "Gemini Omni",

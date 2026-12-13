@@ -33,6 +33,7 @@ import {
 import {
   SPEECH_GENERATOR_PROVIDERS,
   estimateSeedanceVideoCostUsd,
+  resolveSeedanceVariant,
   speechAudioExtension,
   type SpeechGeneratorProvider,
 } from "@vibeframe/ai-providers";
@@ -203,14 +204,6 @@ export interface CreateBuildPlanOptions {
 }
 
 /**
- * Honest per-image estimate for backdrop generation at 1536x1024.
- * OpenAI GPT Image 1.5/2 (mid-2026 pricing): "standard" maps to the API's
- * medium tier (~$0.04/image) and "hd" to high (~$0.13–0.17/image); values
- * below add ~20% headroom for retries. The previous flat $3/image
- * overstated real spend 15–70x and scared users away from backdrops
- * (e.g. 7 beats quoted as ~$21 when the real cost is ~$0.35–1.40).
- */
-/**
  * One build image (backdrop, keyframe, character sheet) at the catalog price
  * for its provider, model, and size: what the build reserves against the
  * cost cap and what its take records when the provider meters nothing.
@@ -244,8 +237,7 @@ export async function buildVideoCostUsd(
       durationSec: clip.durationSec,
       resolution: clip.resolution ?? "720p",
       aspectRatio,
-      fast: clip.model === "seedance-2.0-fast",
-      v25: clip.model === "seedance-2.5",
+      variant: clip.model ? resolveSeedanceVariant(clip.model) : undefined,
     });
   }
   try {

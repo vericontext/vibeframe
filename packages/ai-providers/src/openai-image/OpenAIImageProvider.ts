@@ -15,19 +15,20 @@ import { imageMimeOf } from "../image/image-mime.js";
  * - gpt-image-2.5-sunburst: Default. OpenAI's most capable image model
  *   (2026-09-08); same token prices as gpt-image-2.
  * - gpt-image-2.5-flare: Fast, high-quality everyday tier (2026-09-08).
- * - gpt-image-2: Previous default.
- * - gpt-image-1.5: Shuts down 2026-12-01.
+ * - gpt-image-2.6-sunburst / gpt-image-2.6-flare: 2026-11-04, same prices
+ *   as 2.5, adds SVG, animated GIF, and a complexity setting.
+ * - gpt-image-2: Previous default; shuts down 2027-02-10.
  */
 export type GPTImageModel =
+  | "gpt-image-2.6-sunburst"
+  | "gpt-image-2.6-flare"
   | "gpt-image-2.5-sunburst"
   | "gpt-image-2.5-flare"
-  | "gpt-image-2"
-  | "gpt-image-1.5";
+  | "gpt-image-2";
 
 /**
- * GPT Image quality tiers. Prices are per 1024x1024 image: GPT Image 1.5
- * high is $0.133 and GPT Image 2 / 2.5 high is $0.211 (OpenAI pricing,
- * 2026-10-04).
+ * GPT Image quality tiers. GPT Image 2, 2.5, and 2.6 high is $0.211 per
+ * 1024x1024 image (OpenAI pricing, 2026-10-04; 2.6 unchanged 2026-11-04).
  */
 export type GPTImageQuality = "low" | "medium" | "high";
 
@@ -51,12 +52,12 @@ export interface ImageOptions {
 export const OPENAI_IMAGE_DEFAULT_MODEL = defaultModel("openai", "image").id as GPTImageModel;
 
 /**
- * OpenAI Image provider (GPT Image 1.5 / GPT Image 2 / DALL-E)
+ * OpenAI Image provider (GPT Image 2.5 default, 2.6, and 2)
  */
 export class OpenAIImageProvider implements AIProvider, ImageGenerator {
   id = "openai-image";
   name = "OpenAI GPT Image";
-  description = "AI image generation with GPT Image 1.5 (default) and GPT Image 2 (opt-in)";
+  description = "AI image generation with GPT Image 2.5 Sunburst (default), 2.6, and 2";
   capabilities: AICapability[] = ["text-to-image", "background-removal", "image-editing"];
   iconUrl = "/icons/openai.svg";
   isAvailable = true;

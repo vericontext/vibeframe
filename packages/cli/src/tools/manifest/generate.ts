@@ -317,7 +317,7 @@ export const generateVideoTool = defineTool({
       .enum(["seedance", "grok", "kling", "runway", "omni"])
       .optional()
       .describe(
-        "Video provider (default: seedance when FAL_API_KEY is configured, otherwise first configured provider). `omni` = Gemini Omni 1.1 Flash, uses GOOGLE_API_KEY."
+        "Video provider (default: seedance when FAL_API_KEY is configured, otherwise first configured provider). `omni` = Gemini Omni 1.2 Flash, uses GOOGLE_API_KEY."
       ),
     image: z.string().optional().describe("Reference image path for image-to-video"),
     endImage: z.string().optional().describe("Ending frame image path for image-to-video (Seedance, Kling 4.0)"),

@@ -97,6 +97,12 @@ describe("FalProvider (Seedance) requests", () => {
     expect(input()).not.toHaveProperty("seed");
 
     net.requests.length = 0;
+    await fal.submitVideo({ prompt: "p", model: "2.5-flash", durationSec: 99, seed: 7 });
+    expect(submitted().path).toBe("/bytedance/seedance-2.5/flash/text-to-video");
+    expect(input().duration).toBe("30");
+    expect(input()).not.toHaveProperty("seed");
+
+    net.requests.length = 0;
     await fal.submitVideo({ prompt: "p", durationSec: 1, aspectRatio: "5:3" as "16:9" });
     expect(input()).toMatchObject({ duration: "4", aspect_ratio: "auto" });
   });
@@ -185,11 +191,11 @@ describe("estimateSeedanceVideoCostUsd", () => {
 
   it("applies the fast-tier 0.8x factor (and only up to 720p)", () => {
     expect(
-      estimateSeedanceVideoCostUsd({ durationSec: 5, resolution: "720p", aspectRatio: "16:9", fast: true })
+      estimateSeedanceVideoCostUsd({ durationSec: 5, resolution: "720p", aspectRatio: "16:9", variant: "seedance-2.0-fast" })
     ).toBe(1.21);
     // 1080p has no fast tier — the factor must not apply.
     expect(
-      estimateSeedanceVideoCostUsd({ durationSec: 10, resolution: "1080p", aspectRatio: "16:9", fast: true })
+      estimateSeedanceVideoCostUsd({ durationSec: 10, resolution: "1080p", aspectRatio: "16:9", variant: "seedance-2.0-fast" })
     ).toBe(6.8);
   });
 
@@ -208,9 +214,15 @@ describe("estimateSeedanceVideoCostUsd", () => {
     expect(withVideo).toBeCloseTo(base * 0.6, 2);
   });
 
+  it("prices Seedance 2.5 Flash at fal's published per-second rates", () => {
+    // fal, 2026-12-13: "about" $0.1345/s at 480p and $0.3024/s at 720p, the 2.0 token rate.
+    expect(estimateSeedanceVideoCostUsd({ durationSec: 10, resolution: "480p", aspectRatio: "16:9", variant: "seedance-2.5-flash" })).toBe(1.34);
+    expect(estimateSeedanceVideoCostUsd({ durationSec: 10, resolution: "720p", aspectRatio: "16:9", variant: "seedance-2.5-flash" })).toBe(3.02);
+  });
+
   it("prices Seedance 2.5 at its own per-token rates", () => {
-    expect(estimateSeedanceVideoCostUsd({ durationSec: 5, resolution: "720p", aspectRatio: "16:9", v25: true })).toBe(2.31);
-    expect(estimateSeedanceVideoCostUsd({ durationSec: 4, resolution: "1080p", aspectRatio: "16:9", v25: true })).toBe(4.55);
+    expect(estimateSeedanceVideoCostUsd({ durationSec: 5, resolution: "720p", aspectRatio: "16:9", variant: "seedance-2.5" })).toBe(2.31);
+    expect(estimateSeedanceVideoCostUsd({ durationSec: 4, resolution: "1080p", aspectRatio: "16:9", variant: "seedance-2.5" })).toBe(4.55);
   });
 
   it("defaults to 720p 16:9 when resolution/ratio are omitted", () => {

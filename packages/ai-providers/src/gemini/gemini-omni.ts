@@ -1,7 +1,7 @@
 /**
  * @module gemini/gemini-omni
  *
- * Google Gemini Omni 1.1 Flash (`gemini-omni-1.1-flash`) text- and
+ * Google Gemini Omni 1.2 Flash (`gemini-omni-1.2-flash`) text- and
  * image-to-video, plus multi-turn edits and extensions. GA since 2026-08-27
  * and Google's replacement for the Veo 3.1 previews, which shut down on
  * 2026-10-22.
@@ -112,7 +112,7 @@ export class OmniProvider implements VideoGenerator {
   continuations(job: VideoJob): readonly VideoContinuation[] {
     return job.provider === this.id ? ["extend", "edit"] : [];
   }
-  label = "Gemini Omni 1.1 Flash";
+  label = "Gemini Omni 1.2 Flash";
   private apiKey?: string;
 
   async initialize(config: ProviderConfig): Promise<void> {

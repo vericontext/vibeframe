@@ -34,9 +34,11 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 |---|---|---|---|---|---|---|
 | openai | **GPT Image 2.5 Sunburst** (default) | `gpt-image-2.5-sunburst` | `2.5`, `sunburst` | GA | $0.211 / image (high, 1024x1024) |  |
 | openai | GPT Image 2.5 Flare | `gpt-image-2.5-flare` | `flare`, `2.5-flare` | GA | $0.211 / image (high, 1024x1024) |  |
-| openai | GPT Image 2 | `gpt-image-2` | `2` | GA | $0.211 / image (high, 1024x1024) |  |
-| openai | GPT Image 1.5 | `gpt-image-1.5` | `1.5` | Deprecated, shuts down 2026-12-01; use `--model flare` (GPT Image 2.5 Flare) | $0.133 / image (high, 1024x1024) |  |
-| gemini | **Nano Banana 2.1** (default) | `gemini-nano-banana-2.1` | `flash`, `2.1`, `latest` | GA | $0.0336 / image (1K; 2K $0.0504, 4K $0.113) | 1K, 2K, 4K; thinking defaults to medium |
+| openai | GPT Image 2.6 Sunburst | `gpt-image-2.6-sunburst` | `2.6`, `2.6-sunburst` | GA | $0.211 / image (high, 1024x1024) | 2026-11-04; same token prices as 2.5 |
+| openai | GPT Image 2.6 Flare | `gpt-image-2.6-flare` | `2.6-flare` | GA | $0.211 / image (high, 1024x1024) | 2026-11-04; same token prices as 2.5 |
+| openai | GPT Image 2 | `gpt-image-2` | `2` | Deprecated, shuts down 2027-02-10; use `--model 2.6` (GPT Image 2.6 Sunburst) | $0.211 / image (high, 1024x1024) |  |
+| gemini | Nano Banana 3 | `gemini-nano-banana-3` | `3`, `latest` | GA | $0.0336 / image (1K; 2K $0.0504, 4K $0.113) | 2026-12-08; 1K, 2K, 4K (8K not offered here); up to 14 reference images |
+| gemini | **Nano Banana 2.1** (default) | `gemini-nano-banana-2.1` | `flash`, `2.1` | GA | $0.0336 / image (1K; 2K $0.0504, 4K $0.113) | 1K, 2K, 4K; thinking defaults to medium |
 | gemini | Nano Banana 2 | `gemini-3.1-flash-image` | `3.1-flash` | Legacy | $0.067 / image (1K; 512px $0.045, 2K $0.101, 4K $0.151) | Deprecated 2026-10-06 with no shutdown date; the only Gemini image model with 512px |
 | gemini | Nano Banana 2 Lite | `gemini-3.1-flash-lite-image` | `lite` | GA | $0.034 / image (1K) |  |
 | gemini | Nano Banana Pro | `gemini-3-pro-image` | `pro` | GA | $0.134 / image (1K-2K; 4K $0.24) |  |
@@ -52,9 +54,11 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 |---|---|---|---|---|---|---|
 | seedance | **Seedance 2.0** (default) | `seedance-2.0` | `quality`, `2.0` | GA | $0.3034 / second (720p 16:9) | 4-15 s, native audio |
 | seedance | Seedance 2.0 Fast | `seedance-2.0-fast` | `fast` | GA | $0.2419 / second (720p 16:9) | 4-15 s, up to 720p, native audio |
+| seedance | Seedance 2.5 Flash | `seedance-2.5-flash` | `2.5-flash`, `flash` | GA | $0.3024 / second (720p; 480p $0.1345) | Opt-in; the fast tier of 2.5, 4-30 s, up to 720p, native audio |
 | seedance | Seedance 2.5 | `seedance-2.5` | `2.5` | GA | $0.473 / second (720p 16:9) | Opt-in; 4-30 s, native audio |
-| omni | **Gemini Omni 1.1 Flash** (default) | `gemini-omni-1.1-flash` |  | GA | $1.5 in / $17.5 out per 1M tokens (video out about $0.10/s at 720p) | Google video default; the model picks 3-10 s; native audio; billed in tokens, metered from the interaction |
-| grok | **Grok Imagine Video 1.5** (default) | `grok-imagine-video-1.5` | `1.5` | GA | $0.14 / second (720p; 480p $0.08) | 1-15 s, native audio; 720p unless `--resolution` says otherwise |
+| omni | **Gemini Omni 1.2 Flash** (default) | `gemini-omni-1.2-flash` | `1.2` | GA | $1.5 in / $12 out per 1M tokens (video out about $0.07/s at 720p) | Google video default since 2026-11-05; 10 s unless asked, up to 15 s; native audio; billed in tokens, metered from the interaction |
+| omni | Gemini Omni 1.1 Flash | `gemini-omni-1.1-flash` | `1.1` | Legacy | $1.5 in / $12 out per 1M tokens (billed as 1.2) | Deprecated with no shutdown date; Google routes it to gemini-omni-1.2-flash from 2026-12-10 |
+| grok | **Grok Imagine Video 1.5** (default) | `grok-imagine-video-1.5` | `1.5` | GA | $0.14 / second (720p; 480p $0.08, 1080p $0.25) | 1-15 s, native audio; 720p unless `--resolution` says otherwise |
 | grok | Grok Imagine Video 1.5 Lite | `grok-imagine-video-1.5-lite` | `lite`, `1.5-lite` | GA | $0.03 / second (720p; 480p $0.02) | 1-15 s, native audio |
 | grok | Grok Imagine Video | `grok-imagine-video` | `classic` | Legacy | $0.085 / second (720p, from billed edits and extensions; 480p $0.05) | Previous generation; the only Grok model that edits and extends videos |
 | kling | **Kling v3** (default) | `kling-v3` | `v3` | GA | $0.084 / second (`std` 720p, silent; 1080p $0.112) | 3-15 s, multi-shot; `std` 720p, `pro` 1080p |
@@ -177,7 +181,7 @@ Provider keys: Seedance `FAL_API_KEY`, Grok `XAI_API_KEY`, Kling `KLING_API_KEY`
 > `vibe generate video "<motion>" -p runway -i keyframe.png` directly.
 > Observed 2026-07-26 on `seedance-2.0`.
 
-> **Veo 3.1 shut down on 2026-10-22, and VibeFrame removed it in 0.116.0.** Gemini Omni 1.1 Flash, Google's named replacement, is the Google video provider (`-p omni`, or auto-selected when `GOOGLE_API_KEY` is the only video key). `-p veo` and `video: veo` in a project now fail before any request and point to Omni.
+> **Veo 3.1 shut down on 2026-10-22, and VibeFrame removed it in 0.116.0.** Gemini Omni, Google's named replacement (now 1.2 Flash), is the Google video provider (`-p omni`, or auto-selected when `GOOGLE_API_KEY` is the only video key). `-p veo` and `video: veo` in a project now fail before any request and point to Omni.
 
 ### Image-to-Video
 
@@ -190,17 +194,18 @@ All text-to-video providers also support image-to-video. Key differences per pro
 | Kling | all v2.5+ models, 4.0, 3.0 Turbo | Yes | **URL only** | Auto-uploads via ImgBB (`IMGBB_API_KEY`). `--end-image` sets a last frame on 4.0 only; 4.0 and 3.0 Turbo follow the first frame's aspect ratio |
 | Runway | `gen4.5` | Yes | URL or data URI | Text+image-to-video |
 | Runway | `gen4_turbo` | **I2V only** | URL or data URI | Cannot do text-only generation |
-| Gemini Omni | `gemini-omni-1.1-flash` | Yes | base64 (first frame; `--last-frame` adds an end frame) | Sent as typed `image` inputs before the text prompt |
+| Gemini Omni | `gemini-omni-1.2-flash` | Yes | base64 (first frame; `--last-frame` adds an end frame) | Sent as typed `image` inputs before the text prompt |
 
 ### Gemini Omni
 
-Gemini Omni 1.1 Flash (`gemini-omni-1.1-flash`) is Google's GA video model on the Generative Language API and the replacement for the Veo 3.1 previews.
+Gemini Omni 1.2 Flash (`gemini-omni-1.2-flash`, GA 2026-11-05) is Google's video model on the Generative Language API and the replacement for the Veo 3.1 previews.
+Google routes requests for 1.1 Flash to 1.2 from 2026-12-10.
 
 Reference: <https://ai.google.dev/gemini-api/docs/omni>
 
 | Property | Value |
 |----------|-------|
-| Model ID | `gemini-omni-1.1-flash` |
+| Model ID | `gemini-omni-1.2-flash` |
 | Endpoint | `POST /v1beta/interactions` |
 | Auth | `GOOGLE_API_KEY` (same key as Gemini) |
 | Input | text, or typed `image` items (first and last frame) followed by the text |
@@ -261,7 +266,7 @@ export REPLICATE_API_TOKEN="..."      # Replicate (music)
 | `vibe generate video -p grok` | `XAI_API_KEY` | Grok Imagine Video 1.5 |
 | `vibe generate video -p kling` | `KLING_API_KEY` | Kling v3 |
 | `vibe generate image -p grok` | `XAI_API_KEY` | Grok Imagine |
-| `vibe generate video -p omni` | `GOOGLE_API_KEY` | Gemini Omni 1.1 Flash |
+| `vibe generate video -p omni` | `GOOGLE_API_KEY` | Gemini Omni 1.2 Flash |
 
 ---
 

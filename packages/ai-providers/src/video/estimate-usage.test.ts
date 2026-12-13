@@ -12,7 +12,7 @@ import type { VideoJob, VideoRequest } from "./contract.js";
 
 const price = (usage: ReturnType<NonNullable<GrokProvider["estimateUsage"]>>) => priceRecord({ ...usage, at: 0 });
 const grokJob: VideoJob = { provider: "grok", id: "job-1", model: "grok-imagine-video-1.5-lite", submittedAt: "" };
-const omniJob: VideoJob = { provider: "omni", id: "int-1", model: "gemini-omni-1.1-flash", submittedAt: "" };
+const omniJob: VideoJob = { provider: "omni", id: "int-1", model: "gemini-omni-1.2-flash", submittedAt: "" };
 const ask = (rest: Partial<VideoRequest> = {}): VideoRequest => ({ prompt: "a paper boat", ...rest });
 
 describe("Grok estimateUsage", () => {
@@ -23,8 +23,9 @@ describe("Grok estimateUsage", () => {
     expect(price(grok.estimateUsage(ask({ model: "grok-imagine-video-1.5-lite", durationSec: 3, resolution: "480p" })))).toBeCloseTo(0.06, 6);
   });
 
-  it("leaves a resolution the catalog does not price unpriced", () => {
-    expect(price(grok.estimateUsage(ask({ durationSec: 5, resolution: "1080p" })))).toBeUndefined();
+  it("prices 1080p at what xAI billed for it", () => {
+    // xAI billed $0.25 for 1 s of grok-imagine-video-1.5 at 1080p (probe, 2026-12-13).
+    expect(price(grok.estimateUsage(ask({ durationSec: 4, resolution: "1080p" })))).toBeCloseTo(1, 6);
   });
 
   it("prices an extension by the seconds added and an edit by the longest output, on the continuation model", () => {
@@ -41,11 +42,11 @@ describe("Grok estimateUsage", () => {
 describe("Omni estimateUsage", () => {
   const omni = new OmniProvider();
 
-  it("takes the 10 s clip ceiling, at about $0.10 a second", () => {
+  it("takes the 10 s clip ceiling, at about $0.07 a second on Omni 1.2", () => {
     const usd = price(omni.estimateUsage(ask()))!;
-    // A real 10 s clip billed 57,920 video and 432 thought tokens: about $1.02.
-    expect(usd).toBeGreaterThanOrEqual(1.02);
-    expect(usd).toBeLessThan(1.1);
+    // A real 10 s clip was 57,920 video and 432 thought tokens; at 1.2's $12 per 1M out, about $0.70.
+    expect(usd).toBeGreaterThanOrEqual(0.7);
+    expect(usd).toBeLessThan(0.76);
   });
 
   it("counts the earlier clip as input for a continuation", () => {

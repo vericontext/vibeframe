@@ -1,14 +1,15 @@
 ---
 provider: openai
-checked: 2026-10-25
+checked: 2026-12-13
 env: [OPENAI_API_KEY]
 models_endpoint: openai
 models_in_use:
   - gpt-5.4-mini                # text default: storyboard, translate-srt
   - gpt-image-2.5-sunburst      # image default
   - gpt-image-2.5-flare         # image `flare`
-  - gpt-image-2                 # image `2`
-  - gpt-image-1.5               # image `1.5` alias; shuts down 2026-12-01
+  - gpt-image-2.6-sunburst      # image `2.6`
+  - gpt-image-2.6-flare         # image `2.6-flare`
+  - gpt-image-2                 # image `2`; shuts down 2027-02-10
   - gpt-4o-mini-tts             # TTS default; shuts down 2027-01-06
   - whisper-1                   # transcription with word timestamps; shuts down 2027-02-26
   - tts-1                       # TTS option; shuts down 2027-01-06
@@ -37,8 +38,9 @@ Prices are USD per 1M input / output tokens on Standard processing unless noted.
 | `gpt-5-mini` | text+image, reasoning | **Shuts down 2026-12-11** | $0.25 / $2 | No longer used; every text call reads `defaultModel("openai", "llm")`. Alias resolves to `gpt-5-mini-2025-08-07`, which is on the deprecation list (docs) |
 | `gpt-image-2.5-sunburst` | image gen/edit | GA, newest | $8 in / $30 out (image tokens) | **In use, our default.** Quality `low`..`max`, `auto`; best for edit precision (docs) |
 | `gpt-image-2.5-flare` | image gen/edit | GA, newest | $8 / $30 (image tokens) | Fastest everyday generation (docs) |
-| `gpt-image-2` | image gen/edit | GA | $8 / $30 (image tokens) | **In use** (`--model 2`). 1024x1024: $0.006 low, $0.053 medium, $0.211 high (docs) |
-| `gpt-image-1.5` | image gen/edit | **Shuts down 2026-12-01** | $8 / $32 (image tokens) | **In use** (`--model 1.5`). 1024x1024: $0.009 / $0.034 / $0.133 (docs) |
+| `gpt-image-2.6-sunburst` / `-2.6-flare` | image gen/edit | GA 2026-11-04 | $8 / $30 (image tokens), same as 2.5 | **In use** (`--model 2.6`, `2.6-flare`). Adds SVG, animated GIF, and `complexity` (low/medium/high, default high); alias only, no dated snapshot; per-image prices not stated (docs, 2026-12-13) |
+| `gpt-image-2` | image gen/edit | **Shuts down 2027-02-10**, replacement 2.6 | $8 / $30 (image tokens) | **In use** (`--model 2`). 1024x1024: $0.006 low, $0.053 medium, $0.211 high (docs) |
+| `gpt-image-1.5` | image gen/edit | **Shut down 2026-12-01** | - | Removed from the catalog 2026-12-13; absent from `/v1/models` (probe) |
 | `dall-e-3`, `dall-e-2` | image | **Shut down 2026-05-12** | - | No longer referenced. Absent from `/v1/models` (probe, docs) |
 | `gpt-4o-mini-tts` | TTS | **Snapshots shut down 2027-01-06** | $0.60 text in, $12 audio out | **In use, default.** Max 2000 input tokens (docs) |
 | `tts-1` / `tts-1-hd` | TTS | **Shut down 2027-01-06** | $15 / $30 per 1M chars | **In use** (opt-in) (docs) |
@@ -98,7 +100,7 @@ Every model ID comes from the catalog (`packages/ai-providers/src/catalog/catalo
 
 ## Recommended changes
 
-1. `gpt-image-1.5` (`--model 1.5`) shuts down 2026-12-01; the catalog points it at `--model flare`, so the CLI warns until then and refuses after. Widen the quality type to the 2.5 models' `xhigh`/`max` and custom `WxH` sizes.
+1. Widen the quality type to the 2.5 and 2.6 models' `xhigh`/`max` and custom `WxH` sizes, and consider 2.6 Sunburst as the default before `gpt-image-2` shuts down on 2027-02-10.
 2. Plan the TTS exit before 2027-01-06: no documented model will serve `/audio/speech`. Decided 2026-10-28: Gemini TTS (`--tts gemini`) was added and `--tts auto` now tries it before OpenAI; OpenAI TTS stays until the shutdown and is removed then.
 3. Remove Whisper before 2027-02-26, since `whisper-1` is the only documented word-timestamp model. ElevenLabs Scribe v2 is the word-timing source now (first choice of `--stt auto`, see `elevenlabs.md`); check `gpt-transcribe` live for `verbose_json` support before keeping an OpenAI option.
 4. Move narration script and storyboard drafts from Chat Completions `json_object` to the Responses text contract with `json_schema` (`strict: true`), as `storyboard revise` already does, and drop the `segments` wrapper prompt.
@@ -111,7 +113,7 @@ All opened 2026-10-04.
 - https://developers.openai.com/api/docs/deprecations (and `.md`)
 - https://developers.openai.com/api/docs/pricing (and `.md`)
 - https://developers.openai.com/api/docs/models/gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-6.1-sol, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5-mini, gpt-5.4, gpt-5.4-mini
-- https://developers.openai.com/api/docs/models/gpt-image-2, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-1.5
+- https://developers.openai.com/api/docs/models/gpt-image-2, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2.6-sunburst, gpt-image-2.6-flare
 - https://developers.openai.com/api/docs/models/gpt-4o-mini-tts, gpt-realtime-2.1-mini, gpt-transcribe, gpt-4o-transcribe, whisper-1, gpt-live-transcribe
 - https://developers.openai.com/api/docs/guides/latest-model
 - https://developers.openai.com/api/docs/guides/reasoning
