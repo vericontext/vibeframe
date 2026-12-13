@@ -70,6 +70,17 @@ describe("the committed schemas", () => {
     expect(validateCapability({ ...descriptors[0], executionMode: "batch" })).toBe(false);
   });
 
+  it("describe file parameters and a provider's own execution mode, and reject other values", () => {
+    const video = listCapabilities().find((d) => d.operation === "video.generate")!;
+    expectValid(validateCapability, video);
+    expect(video.parameters.properties.image.file).toBe("input");
+    expect(video.providers.find((p) => p.id === "mock")?.executionMode).toBe("sync");
+    const image = video.parameters.properties.image;
+    const withFile = (file: string) => ({ ...video, parameters: { ...video.parameters, properties: { ...video.parameters.properties, image: { ...image, file } } } });
+    expect(validateCapability(withFile("both"))).toBe(false);
+    expect(validateCapability({ ...video, providers: video.providers.map((p) => ({ ...p, executionMode: "batch" })) })).toBe(false);
+  });
+
   it("validate requests", () => {
     expectValid(validateRequest, { operation: "media.inspect", params: { input: "a.png" } });
     expectValid(validateRequest, { schemaVersion: CONTRACT_VERSION, operation: "media.inspect", params: {} });
@@ -149,5 +160,15 @@ describe("the committed schemas", () => {
     expectValid(validateReceipt, await receipt("media.resize", { input: "in.png", width: 32, height: 32, output: "out.png" }));
     expectValid(validateReceipt, await receipt("media.thumbnail", { input: "in.png", width: 16, height: 9, output: "thumb.jpg" }));
     expectValid(validateReceipt, await receipt("media.inspect", { input: "in.png" }));
+  });
+
+  it.skipIf(!ffmpegToolsAvailable())("validate the mock video and media.transcode receipts", async () => {
+    await receipt("image.generate", { provider: "mock", prompt: "schema", width: 64, height: 36, output: "frame.png" });
+    const clip = await receipt("video.generate", { provider: "mock", prompt: "schema", image: "frame.png", output: "clip.mp4", duration: 1 });
+    expect(clip).toMatchObject({ status: "completed", provider: "mock" });
+    expectValid(validateReceipt, clip);
+    const transcoded = await receipt("media.transcode", { input: "clip.mp4", output: "clip.mov" });
+    expect(transcoded).toMatchObject({ status: "completed", operation: "media.transcode" });
+    expectValid(validateReceipt, transcoded);
   });
 });

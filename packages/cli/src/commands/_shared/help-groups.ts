@@ -73,6 +73,7 @@ export const COMMAND_GROUPS: ReadonlyArray<{
       "context",
       "guide",
       "run",
+      "workflow",
       "capability",
       "operation",
       "job",

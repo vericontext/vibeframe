@@ -1,5 +1,6 @@
 /**
- * video.generate: one text-to-video clip from a catalog video provider.
+ * video.generate: one clip from a catalog video provider, from a text
+ * prompt and optionally a first-frame image.
  *
  * The operation is asynchronous: the provider accepts the request, works
  * for minutes, and is polled until the clip can be downloaded. It runs only
@@ -11,26 +12,30 @@
  *
  * Nothing here names a provider or a model: providers come from
  * VIDEO_GENERATOR_PROVIDERS, models and their limits from the catalog, keys
- * from VIDEO_PROVIDER_ENV.
+ * from VIDEO_PROVIDER_ENV. The built-in mock provider is not one of them:
+ * it runs locally and synchronously (execute.ts and mock-video.ts).
  */
+
+import { existsSync } from "node:fs";
 
 import { VIDEO_GENERATOR_PROVIDERS, defaultModel, findModel, listModels, modelLifecycle, type VideoRequest } from "@vibeframe/ai-providers";
 
 import type { VideoGenerateOptions } from "../commands/ai-video.js";
 import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS, expectedVideoCostUsd } from "../commands/_shared/video-jobs.js";
-import { failureFromError, usageError, type StructuredError } from "../commands/output.js";
+import { failureFromError, notFoundError, usageError, type StructuredError } from "../commands/output.js";
 import { resolveWorkspaceApiKey } from "../utils/api-key.js";
 import { videoModelFlagsFor, videoRequestProblem } from "../utils/model-lifecycle.js";
 import { resolveProvider } from "../utils/provider-resolver.js";
-import { mimeForExtension } from "./artifacts.js";
+import { detectFileMime, mimeForExtension } from "./artifacts.js";
+import { IMAGE_OUTPUT_TYPES } from "./capabilities.js";
 import type { ExecutionContext, ParameterSchema, ProviderDescriptor } from "./contract.js";
 import { existingOutput, resolveFileParam } from "./execute.js";
 
 /** The video types video.generate writes. */
 export const VIDEO_OUTPUT_TYPES = ["video/mp4", "video/quicktime"];
 
-/** The request parameters every video provider takes for a text-to-video clip. */
-export const VIDEO_PARAMETERS = ["provider", "model", "prompt", "output", "duration", "ratio", "resolution", "seed", "negative"];
+/** The request parameters every catalog video provider takes: a text-to-video clip, or image-to-video with `image`. */
+export const VIDEO_PARAMETERS = ["provider", "model", "prompt", "output", "duration", "ratio", "resolution", "seed", "negative", "image"];
 
 /** The aspect ratios the video job contract carries (VideoRequest.aspectRatio). */
 const VIDEO_RATIOS: Array<NonNullable<VideoRequest["aspectRatio"]>> = ["16:9", "9:16", "1:1", "4:5"];
@@ -61,20 +66,33 @@ export function videoParameters(providers: ProviderDescriptor[]): Record<string,
     provider: {
       type: "string",
       enum: providers.map((p) => p.id),
-      description: "Video provider. Default: the configured or first available video provider with a key.",
+      description: "Video provider. Default: the configured or first available video provider with a key. The mock provider is used only when named.",
     },
     model: { type: "string", minLength: 1, description: "Catalog model id or alias for the provider. Default: the provider's catalog default." },
     prompt: { type: "string", minLength: 1, description: "What the clip shows." },
     output: {
       type: "string",
       minLength: 1,
-      description: "Also copy the finished clip here (.mp4 or .mov); must not exist yet. The job's artifact store keeps it either way.",
+      file: "output",
+      description:
+        "Also copy the finished clip here (.mp4 or .mov); must not exist yet. The job's artifact store keeps it either way. Required with the mock provider.",
     },
-    duration: { type: "integer", minimum: 1, maximum: 60, description: `Clip length in seconds, within the model's limits. Default ${DEFAULT_DURATION_SEC}.` },
+    duration: {
+      type: "integer",
+      minimum: 1,
+      maximum: 60,
+      description: `Clip length in seconds, within the model's limits. Default ${DEFAULT_DURATION_SEC} (the mock provider: 2).`,
+    },
     ratio: { type: "string", enum: [...VIDEO_RATIOS], description: `Aspect ratio. Default ${DEFAULT_RATIO}.` },
     resolution: { type: "string", minLength: 1, description: "Output resolution where the model offers a choice, e.g. 720p." },
     seed: { type: "integer", minimum: 0, maximum: 4294967295, description: "Seed where the provider takes one." },
     negative: { type: "string", minLength: 1, description: "What the clip should avoid, where the provider takes a negative prompt." },
+    image: {
+      type: "string",
+      minLength: 1,
+      file: "input",
+      description: "First-frame image (PNG, JPEG, or WebP by its content) for image-to-video. Required with the mock provider.",
+    },
   };
 }
 
@@ -145,7 +163,12 @@ export function resolveVideoTarget(descriptor: { providers: ProviderDescriptor[]
   return { target: { provider, model: spec.id, flags } };
 }
 
-/** The provider request a video.generate request makes on `model`, with the defaults executeVideoGenerate applies. */
+/**
+ * The provider request a video.generate request makes on `model`, with the
+ * defaults executeVideoGenerate applies. `image` is the file as the request
+ * names it (executeVideoGenerate uploads or inlines it); an estimate reads
+ * only whether there is one.
+ */
 export function videoRequestFor(model: string, params: Params): VideoRequest {
   return {
     prompt: params.prompt as string,
@@ -155,7 +178,29 @@ export function videoRequestFor(model: string, params: Params): VideoRequest {
     resolution: params.resolution as string | undefined,
     seed: params.seed as number | undefined,
     negativePrompt: params.negative as string | undefined,
+    ...(params.image !== undefined ? { image: params.image as string } : {}),
   };
+}
+
+/**
+ * Check the `image` of a video.generate request: within the caller's
+ * bounds, present, and an image type the operation reads by its magic
+ * bytes (not its name). Returns its absolute path.
+ */
+export async function checkVideoImage(raw: string, ctx: ExecutionContext): Promise<{ path: string } | { failure: StructuredError }> {
+  const resolved = resolveFileParam("image", raw, ctx, "input");
+  if ("failure" in resolved) return resolved;
+  if (!existsSync(resolved.path)) return { failure: notFoundError(raw) };
+  const mime = await detectFileMime(resolved.path);
+  if (!IMAGE_OUTPUT_TYPES.includes(mime)) {
+    return {
+      failure: usageError(
+        `video.generate cannot read ${raw} as its image: its content is ${mime}, not one of ${IMAGE_OUTPUT_TYPES.join(", ")}.`,
+        "The type comes from the file's leading bytes, not its name.",
+      ),
+    };
+  }
+  return { path: resolved.path };
 }
 
 /**
@@ -177,8 +222,9 @@ export async function prepareVideoGenerate(
 
 /**
  * Plan the job of a request whose target `resolveVideoTarget` resolved:
- * check the output path (in bounds, a video type, not taken) and resolve
- * the workspace's API key, or say why it is refused.
+ * check the image (in bounds, present, an image by its content), the
+ * output path (in bounds, a video type, not taken) and resolve the
+ * workspace's API key, or say why it is refused.
  */
 export async function planVideoGenerate(
   target: VideoTarget,
@@ -186,6 +232,13 @@ export async function planVideoGenerate(
   ctx: ExecutionContext,
 ): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
   const { provider, flags } = target;
+
+  let image: string | undefined;
+  if (params.image !== undefined) {
+    const checked = await checkVideoImage(params.image as string, ctx);
+    if ("failure" in checked) return checked;
+    image = checked.path;
+  }
 
   let output: string | undefined;
   let outputMimeType: string | undefined;
@@ -230,6 +283,7 @@ export async function planVideoGenerate(
         resolution: request.resolution,
         seed: request.seed,
         negative: request.negativePrompt,
+        ...(image ? { image } : {}),
         wait: false,
         take: { via: ctx.via, command: ctx.via === "mcp" ? "job_submit" : "job submit", cwd: ctx.cwd },
         ...(apiKey ? { apiKey } : {}),

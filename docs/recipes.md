@@ -198,6 +198,8 @@ vibe run promo.yaml --resume
 Checkpoints are written next to the YAML file. Use `--resume` after fixing a
 failed provider key, network issue, or invalid step input.
 
+For steps that run as durable jobs on the local runtime, under a workflow budget, with approval steps and receipts, write a workflow file instead (see recipe 8).
+
 ## 6. Add A Lottie Animation Overlay
 
 Use this when you have a Lottie animation (`.json` or `.lottie` from
@@ -317,6 +319,37 @@ Three sharp edges, all hit in the validation run:
 **4. Render upstream** (`npx hyperframes lint && npx hyperframes render`)
 and you get the hybrid: your generated footage under their word-synced
 captions and design system.
+
+## 8. Run A Declarative Media Workflow
+
+Use a workflow file (`version: 1`, steps that name an `operation:`) when you want each step to run as a durable job on the local runtime: validated and priced before anything runs, stopped before a step that would cross its budget, paused for your approval, and resumable without paying again for the steps that already succeeded.
+The format, references, conditions, retry, approval, budget, statuses and error codes are on [the workflow page](./workflows.md).
+
+Requires:
+
+- FFmpeg (the keyless example below transcodes its clip locally)
+- no API key: the example uses the mock image and video providers
+
+Check, plan and price the committed example, with no runtime and no request:
+
+```bash
+vibe workflow validate docs/examples/workflows/mock-image-to-video.yaml
+vibe workflow plan docs/examples/workflows/mock-image-to-video.yaml
+vibe workflow estimate docs/examples/workflows/mock-image-to-video.yaml
+vibe run docs/examples/workflows/mock-image-to-video.yaml --dry-run
+```
+
+Run it on the local runtime (start it in a second terminal first), then inspect the run:
+
+```bash
+vibe runtime start
+vibe run docs/examples/workflows/mock-image-to-video.yaml --json
+vibe workflow inspect <runId>
+```
+
+Outputs are written under `workflow-output/` in the directory you run from.
+If a run fails or stops, fix the cause and continue it with `vibe run <file> --resume`.
+A run waiting for approval continues after `vibe workflow approve <runId>`.
 
 ## Tips
 

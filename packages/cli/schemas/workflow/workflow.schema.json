@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vibeframe.ai/schemas/workflow/workflow.schema.json",
+  "title": "VibeFrame workflow definition",
+  "description": "A versioned, declarative media workflow: typed inputs and steps that run execution-contract operations (or pause for approval), with references between steps, simple conditions, per-step retry and a budget. References are written ${{ inputs.<name> }}, ${{ steps.<id>.output }} and ${{ steps.<id>.result.<key> }}; nothing else is substituted. This schema fixes the shape; `vibe workflow validate` also checks parameters against each operation's capability descriptor, references, cycles, artifact types and inputs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "steps"],
+  "properties": {
+    "version": {
+      "description": "The workflow format version, written as the number 1 or the string \"1\".",
+      "enum": [1, "1"]
+    },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "inputs": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/input" }
+    },
+    "budget": {
+      "description": "The most the run may spend, as a decimal string of USD.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["usd"],
+      "properties": {
+        "usd": { "type": "string", "pattern": "^\\d+(\\.\\d{1,6})?$" }
+      }
+    },
+    "parallelism": {
+      "description": "The most steps that run at once. Default 2; the runtime's concurrency caps it too.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    },
+    "scalar": {
+      "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }, { "type": "null" }]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["string", "number", "integer", "boolean", "image", "video", "audio"] },
+        "description": { "type": "string" },
+        "required": { "type": "boolean", "description": "Default: true when the input has no default." },
+        "default": { "$ref": "#/$defs/scalar" }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "operation"],
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "operation": {
+          "description": "A contract operation id (vibe capability list), or approval: a gate that pauses the run until the user approves it.",
+          "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate", "approval"]
+        },
+        "description": { "type": "string" },
+        "params": {
+          "description": "The operation's parameters. A value may be a reference, or text with references in it.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
+        },
+        "needs": {
+          "description": "Steps to wait for beyond the ones the params and the condition reference.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/name" },
+          "uniqueItems": true
+        },
+        "when": { "$ref": "#/$defs/when" },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxAttempts"],
+          "properties": {
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        }
+      }
+    },
+    "when": {
+      "description": "Run the step only when ref (inputs.<name>, steps.<id>.status or steps.<id>.result.<key>) compares true; otherwise it is skipped. Exactly one of equals, notEquals and in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "properties": {
+        "ref": { "type": "string", "minLength": 1 },
+        "equals": { "$ref": "#/$defs/scalar" },
+        "notEquals": { "$ref": "#/$defs/scalar" },
+        "in": { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+      }
+    }
+  }
+}

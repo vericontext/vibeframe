@@ -42,6 +42,13 @@ const EXPLICIT_COMMAND_METADATA: Record<string, ProductSurfaceMetadata> = {
   "budget.show": { surface: "agent", note: "The shared budget: limit, reserved, settled, remaining." },
   "runtime.start": { surface: "agent", note: "Foreground local runtime that runs durable jobs." },
   "runtime.status": { surface: "agent", note: "Local runtime liveness and job counts." },
+  "workflow.validate": { surface: "agent", note: "Workflow file check (schema, references, cycles, artifact types, paths) without running anything." },
+  "workflow.plan": { surface: "agent", note: "Workflow step dependencies and run groups without running anything." },
+  "workflow.estimate": { surface: "agent", note: "Per-step catalog cost estimate and total for a workflow without running anything." },
+  "workflow.inspect": { surface: "agent", note: "Workflow run state step by step, with its receipt; no runtime needed." },
+  "workflow.list": { surface: "agent", note: "Workflow run listing; no runtime needed." },
+  "workflow.approve": { surface: "agent", note: "Approve a workflow run waiting for approval; CLI only, no MCP tool approves." },
+  "workflow.reject": { surface: "agent", note: "Reject a workflow run waiting for approval through the runtime." },
 
   "design.validate": { surface: "public", note: "Validate the DESIGN.md visual contract." },
 

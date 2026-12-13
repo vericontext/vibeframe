@@ -1,7 +1,7 @@
 /**
  * `vibe capability list` and `vibe operation execute|validate|estimate` from
  * the built CLI, with no provider keys, no .env, and an empty config home:
- * discovery lists the five operations, the mock image provider writes a
+ * discovery lists the six operations, the mock image provider writes a
  * file and prints a completed receipt, and a refused request (unknown
  * operation, unknown parameter, an async operation) exits non-zero with the
  * JSON error envelope on stderr and writes nothing. validate and estimate
@@ -55,7 +55,7 @@ function run(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<Run> {
 const files = () => readdirSync(cwd).filter((name) => name !== ".config");
 
 describe("vibe capability list", () => {
-  it("lists the five operations as JSON without keys, video.generate as async", async () => {
+  it("lists the six operations as JSON without keys, video.generate as async", async () => {
     const result = await run(["capability", "list"]);
     expect(result.code).toBe(0);
     const envelope = JSON.parse(result.stdout) as {
@@ -64,8 +64,8 @@ describe("vibe capability list", () => {
     };
     expect(envelope.command).toBe("capability list");
     expect(envelope.data.contractVersion).toBe("1");
-    expect(envelope.data.capabilities.map((c) => c.operation)).toEqual(["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"]);
-    expect(envelope.data.capabilities.map((c) => c.executionMode)).toEqual(["sync", "sync", "sync", "sync", "async"]);
+    expect(envelope.data.capabilities.map((c) => c.operation)).toEqual(["image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate"]);
+    expect(envelope.data.capabilities.map((c) => c.executionMode)).toEqual(["sync", "sync", "sync", "sync", "sync", "async"]);
   });
 
   it("filters to one operation", async () => {

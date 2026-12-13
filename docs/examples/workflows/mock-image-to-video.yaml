@@ -1,0 +1,43 @@
+# A keyless workflow: a mock still, a mock image-to-video clip made from it,
+# and a local FFmpeg transcode of the clip.
+# No provider key is needed and nothing is billed: every step costs $0.00.
+#
+# Outputs are relative to the directory you run it from.
+#
+#   vibe workflow validate docs/examples/workflows/mock-image-to-video.yaml
+#   vibe run docs/examples/workflows/mock-image-to-video.yaml --dry-run
+#   vibe runtime start            # in another terminal
+#   vibe run docs/examples/workflows/mock-image-to-video.yaml --json
+version: 1
+name: mock-image-to-video
+description: Mock image generate, mock image-to-video, local transcode. No keys, no spend.
+inputs:
+  prompt:
+    type: string
+    default: a paper boat drifting on a calm lake at dawn
+budget:
+  usd: "0.10"
+steps:
+  - id: still
+    operation: image.generate
+    params:
+      provider: mock
+      prompt: ${{ inputs.prompt }}
+      width: 640
+      height: 360
+      output: workflow-output/still.png
+
+  - id: clip
+    operation: video.generate
+    params:
+      provider: mock
+      prompt: ${{ inputs.prompt }}
+      image: ${{ steps.still.output }}
+      duration: 2
+      output: workflow-output/clip.mp4
+
+  - id: final
+    operation: media.transcode
+    params:
+      input: ${{ steps.clip.output }}
+      output: workflow-output/final.mp4

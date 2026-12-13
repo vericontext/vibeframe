@@ -28,7 +28,7 @@ export const capabilityListTool = defineTool({
   title: "List Capabilities",
   annotations: { readOnly: true, openWorld: false },
   description:
-    "List the execution contract's capability descriptors: for each operation (image.generate, media.resize, media.thumbnail, media.inspect, video.generate) its input and output media types, a JSON Schema for its parameters, execution mode (sync runs through operation_execute, async runs only as a durable job), cost characteristics, local or remote, and for image.generate and video.generate the providers and catalog models. Read this before operation_execute.",
+    "List the execution contract's capability descriptors: for each operation (image.generate, media.resize, media.thumbnail, media.inspect, media.transcode, video.generate) its input and output media types, a JSON Schema for its parameters (file parameters marked input or output), execution mode (sync runs through operation_execute, async runs only as a durable job), cost characteristics, local or remote, and for image.generate and video.generate the providers and catalog models. Read this before operation_execute.",
   schema: z.object({
     operation: z.string().optional().describe("Only this operation, e.g. image.generate."),
   }),
@@ -57,9 +57,9 @@ export const operationExecuteTool = defineTool({
   title: "Execute Operation",
   annotations: { readOnly: false, destructive: false, openWorld: true },
   description:
-    "Run one operation through the execution contract and return its receipt: what ran, input and output artifacts by sha256 with MIME and dimensions, cost with its basis and take id for paid runs, and technical validation. Unknown operations, parameters, providers, or models are refused before anything runs. Paths must stay inside the workspace, inputs must be real media by their content, and an output that already exists is refused (nothing is overwritten). image.generate with a real provider is paid; provider mock and the media.* operations are free and local. An async operation (video.generate) is refused here: it runs only as a durable job. Parameters per operation: capability_list.",
+    "Run one operation through the execution contract and return its receipt: what ran, input and output artifacts by sha256 with MIME and dimensions, cost with its basis and take id for paid runs, and technical validation. Unknown operations, parameters, providers, or models are refused before anything runs. Paths must stay inside the workspace, inputs must be real media by their content, and an output that already exists is refused (nothing is overwritten). image.generate with a real provider is paid; provider mock and the media.* operations are free and local. An async operation (video.generate with a catalog provider) is refused here: it runs only as a durable job; video.generate with provider mock (the image held still as a short clip) runs here, free and local. Parameters per operation: capability_list.",
   schema: z.object({
-    operation: z.string().describe("Operation id of a sync operation, e.g. image.generate, media.resize, media.thumbnail, media.inspect."),
+    operation: z.string().describe("Operation id of a sync operation, e.g. image.generate, media.resize, media.thumbnail, media.inspect, media.transcode."),
     params: z.record(z.unknown()).optional().describe("Operation parameters as a JSON object; see capability_list for each operation's schema."),
   }),
   async execute(args, ctx) {

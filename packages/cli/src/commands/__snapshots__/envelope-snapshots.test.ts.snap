@@ -3413,6 +3413,10 @@ exports[`CLI --describe schemas (drift detection) > vibe run --describe 1`] = `
         "description": "Stop on first failed step (default: continue)",
         "type": "boolean",
       },
+      "input": {
+        "description": "Workflow files: an input as name=value (repeatable), coerced to its declared type",
+        "type": "string",
+      },
       "json": {
         "description": "Output results as JSON",
         "type": "boolean",
@@ -3432,6 +3436,14 @@ exports[`CLI --describe schemas (drift detection) > vibe run --describe 1`] = `
       "resume": {
         "description": "Resume from last checkpoint (skip completed steps)",
         "type": "boolean",
+      },
+      "runId": {
+        "description": "Workflow files: the run --resume continues (default: the newest run of the file in this directory)",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Workflow files: Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
       },
     },
     "required": [
@@ -4414,6 +4426,213 @@ exports[`CLI --describe schemas (drift detection) > vibe take show --describe 1`
     "type": "object",
   },
   "surface": "advanced",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow approve --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Approve the steps of a run waiting for approval (CLI only); the runtime then runs what follows",
+  "name": "workflow.approve",
+  "note": "Approve a workflow run waiting for approval; CLI only, no MCP tool approves.",
+  "parameters": {
+    "properties": {
+      "runId": {
+        "description": "Workflow run id (wf_...)",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+      "step": {
+        "description": "Approve only this step",
+        "type": "string",
+      },
+      "wait": {
+        "description": "Wait until the run ends or waits for approval again, and print its receipt",
+        "type": "boolean",
+      },
+    },
+    "required": [
+      "runId",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow estimate --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Estimate each step's cost and the total from the model catalog; no request, no job, no file",
+  "name": "workflow.estimate",
+  "note": "Per-step catalog cost estimate and total for a workflow without running anything.",
+  "parameters": {
+    "properties": {
+      "file": {
+        "description": "Workflow YAML file",
+        "type": "string",
+      },
+      "input": {
+        "description": "Workflow input as name=value (repeatable); text is coerced to the input's declared type",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "file",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow inspect --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show a workflow run step by step: status, job, outputs, errors and its receipt; no runtime needed",
+  "name": "workflow.inspect",
+  "note": "Workflow run state step by step, with its receipt; no runtime needed.",
+  "parameters": {
+    "properties": {
+      "runId": {
+        "description": "Workflow run id (wf_...)",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "runId",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow list --describe 1`] = `
+{
+  "cost": "free",
+  "description": "List workflow runs, optionally only those in one status; no runtime needed",
+  "name": "workflow.list",
+  "note": "Workflow run listing; no runtime needed.",
+  "parameters": {
+    "properties": {
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+      "status": {
+        "description": "Only runs in this status: running, waiting_approval, completed, failed, budget_stopped, rejected",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow plan --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show each step's dependencies and the groups the steps run in",
+  "name": "workflow.plan",
+  "note": "Workflow step dependencies and run groups without running anything.",
+  "parameters": {
+    "properties": {
+      "file": {
+        "description": "Workflow YAML file",
+        "type": "string",
+      },
+      "input": {
+        "description": "Workflow input as name=value (repeatable); text is coerced to the input's declared type",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "file",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow reject --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Reject the steps of a run waiting for approval; the run ends rejected without running what follows",
+  "name": "workflow.reject",
+  "note": "Reject a workflow run waiting for approval through the runtime.",
+  "parameters": {
+    "properties": {
+      "reason": {
+        "description": "Why the run is rejected; recorded on the step",
+        "type": "string",
+      },
+      "runId": {
+        "description": "Workflow run id (wf_...)",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+      "step": {
+        "description": "Reject only this step",
+        "type": "string",
+      },
+    },
+    "required": [
+      "runId",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe workflow validate --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Check a workflow file and its inputs (schema, references, cycles, artifact types, paths), and its first steps as their jobs would be checked (policy, files, key), before anything runs",
+  "name": "workflow.validate",
+  "note": "Workflow file check (schema, references, cycles, artifact types, paths) without running anything.",
+  "parameters": {
+    "properties": {
+      "file": {
+        "description": "Workflow YAML file",
+        "type": "string",
+      },
+      "input": {
+        "description": "Workflow input as name=value (repeatable); text is coerced to the input's declared type",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "file",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
 }
 `;
 

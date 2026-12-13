@@ -218,9 +218,12 @@ export interface SimulateAsyncVideoOptions {
    * submit as received and then fails it with an Error named
    * `TimeoutError`, as a request that timed out after the provider took it.
    * `network-error-after-accept` does the same with a plain network error,
-   * which `providerRequest` would otherwise retry.
+   * which `providerRequest` would otherwise retry. `rate-limited` answers
+   * 429 (a retryable `rate-limit` refusal) and `invalid-request` answers
+   * 400 (a non-retryable `invalid-request` refusal); both are recorded as
+   * submits and start no job.
    */
-  submit?: "accept" | "timeout-after-accept" | "network-error-after-accept";
+  submit?: "accept" | "timeout-after-accept" | "network-error-after-accept" | "rate-limited" | "invalid-request";
   /** `ok` cancels the job (Runway `DELETE` answers 204); `refuse` answers 400 and the job keeps running. */
   cancel?: "ok" | "refuse";
   /**
@@ -235,6 +238,11 @@ export interface SimulateAsyncVideoOptions {
    * no video and no charge.
    */
   outcome?: "done" | "failed";
+  /**
+   * The first N jobs submitted to a provider end as `outcome: "failed"`
+   * does, whatever `outcome` says; later jobs end as `outcome` says.
+   */
+  failFirst?: Partial<Record<SimulatedVideoProvider, number>>;
   /**
    * False: a finished job reports no charge (no Runway `cost`, no Grok
    * `usage`), as a provider that does not report what it billed. Default
@@ -268,13 +276,14 @@ const COUNT_OF: Record<SimulatedRequestKind, keyof SimulatedRequestCounts> = {
   download: "downloads",
 };
 
-/** Per-provider request counts from a request log file; zeros when it does not exist. */
+/** Per-provider request counts from a request log file; zeros when it does not exist. Marker lines (a runtime fixture's start) are skipped. */
 export function countRequestLog(path: string): Record<SimulatedVideoProvider, SimulatedRequestCounts> {
   const counts = { runway: zeroCounts(), grok: zeroCounts() };
   if (!existsSync(path)) return counts;
   for (const line of readFileSync(path, "utf-8").split("\n")) {
     if (!line.trim()) continue;
-    const entry = JSON.parse(line) as SimulatedRequestLogEntry;
+    const entry = JSON.parse(line) as SimulatedRequestLogEntry | { marker: string };
+    if ("marker" in entry) continue;
     counts[entry.provider][COUNT_OF[entry.kind]] += 1;
   }
   return counts;
@@ -303,6 +312,9 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
   const counts = { runway: zeroCounts(), grok: zeroCounts() };
   const polled = new Map<string, number>();
   const cancelled = new Set<string>();
+  /** Jobs that end failed because of `failFirst`, and how many jobs each provider accepted. */
+  const failing = new Set<string>();
+  const accepted = { runway: 0, grok: 0 };
   let released = !options.held;
   const video = FAKE_MP4;
   const digest = sha256Of(video);
@@ -316,7 +328,8 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
     }
   };
 
-  const submit = (provider: SimulatedVideoProvider, req: { method: string; path: string }): string => {
+  /** A submit: the new job's id, or the refusal to answer with. */
+  const submit = (provider: SimulatedVideoProvider, req: { method: string; path: string }): string | Response => {
     record(provider, "submit", req);
     if (options.submit === "timeout-after-accept") {
       const error = new Error("The operation was aborted due to timeout");
@@ -324,8 +337,14 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
       throw error;
     }
     if (options.submit === "network-error-after-accept") throw new TypeError("fetch failed: socket hang up");
-    return `sim-${provider}-${++submitted}-${randomBytes(4).toString("hex")}`;
+    if (options.submit === "rate-limited") return jsonResponse({ error: "Rate limit exceeded: too many requests." }, 429);
+    if (options.submit === "invalid-request") return jsonResponse({ error: "The request is not valid for this model." }, 400);
+    const id = `sim-${provider}-${++submitted}-${randomBytes(4).toString("hex")}`;
+    accepted[provider] += 1;
+    if (accepted[provider] <= (options.failFirst?.[provider] ?? 0)) failing.add(id);
+    return id;
   };
+  const failsAt = (id: string) => failed || failing.has(id);
 
   /** Where a polled job stands: cancelled, still running, or done. */
   const advance = (jobId: string): "cancelled" | "running" | "done" => {
@@ -339,14 +358,17 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
   const videoUrl = (provider: SimulatedVideoProvider, jobId: string) => `https://fake.media/sim/${provider}/${jobId}.mp4`;
 
   net
-    .on("POST", "api.dev.runwayml.com", /^\/v1\/(image|text)_to_video$/, (req) => jsonResponse({ id: submit("runway", req) }))
+    .on("POST", "api.dev.runwayml.com", /^\/v1\/(image|text)_to_video$/, (req) => {
+      const id = submit("runway", req);
+      return typeof id === "string" ? jsonResponse({ id }) : id;
+    })
     .on("GET", "api.dev.runwayml.com", /^\/v1\/tasks\/[^/]+$/, (req) => {
       const id = req.path.split("/").at(-1) ?? "";
       record("runway", "poll", req, id);
       const state = advance(id);
       if (state === "cancelled") return jsonResponse({ id, status: "CANCELLED" });
       if (state === "running") return jsonResponse({ id, status: "RUNNING", progress: 0.5 });
-      if (failed) return jsonResponse({ id, status: "FAILED", failure: "The simulated generation failed." });
+      if (failsAt(id)) return jsonResponse({ id, status: "FAILED", failure: "The simulated generation failed." });
       return jsonResponse({ id, status: "SUCCEEDED", output: [videoUrl("runway", id)], ...(reportUsage ? { cost: { credits: FAKE_RUNWAY_CREDITS } } : {}) });
     })
     .on("DELETE", "api.dev.runwayml.com", /^\/v1\/tasks\/[^/]+$/, (req) => {
@@ -356,12 +378,15 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
       cancelled.add(id);
       return new Response(null, { status: 204 });
     })
-    .on("POST", "api.x.ai", /^\/v1\/videos\/generations$/, (req) => jsonResponse({ request_id: submit("grok", req) }))
+    .on("POST", "api.x.ai", /^\/v1\/videos\/generations$/, (req) => {
+      const id = submit("grok", req);
+      return typeof id === "string" ? jsonResponse({ request_id: id }) : id;
+    })
     .on("GET", "api.x.ai", /^\/v1\/videos\/[^/]+$/, (req) => {
       const id = req.path.split("/").at(-1) ?? "";
       record("grok", "poll", req, id);
       if (advance(id) !== "done") return jsonResponse({ status: "pending", progress: 50 });
-      if (failed) return jsonResponse({ status: "failed", error: { code: "generation_failed", message: "The simulated generation failed." } });
+      if (failsAt(id)) return jsonResponse({ status: "failed", error: { code: "generation_failed", message: "The simulated generation failed." } });
       return jsonResponse({ status: "done", video: { url: videoUrl("grok", id), duration: 5 }, ...(reportUsage ? { usage: { cost_in_usd_ticks: FAKE_GROK_TICKS } } : {}) });
     })
     .on("GET", "fake.media", /^\/sim\/(runway|grok)\/[^/]+\.mp4$/, (req) => {

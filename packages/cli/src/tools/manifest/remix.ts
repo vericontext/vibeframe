@@ -12,8 +12,9 @@
  */
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { defineTool, type AnyTool, failedTool } from "../define-tool.js";
 import {
@@ -21,6 +22,8 @@ import {
   executeAutoShorts,
 } from "../../commands/ai-highlights.js";
 import { loadPipeline, executePipeline, pipelineCost } from "../../pipeline/index.js";
+import { usageError } from "../../commands/output.js";
+import { loadWorkflow } from "../../workflow/load.js";
 import { STT_KEYS_TEXT, sttSchema } from "./_stt.js";
 
 export const pipelineHighlightsTool = defineTool({
@@ -141,6 +144,19 @@ export const pipelineRunTool = defineTool({
     }
 
     try {
+      // A workflow file (steps that name an operation) runs through workflow_run, not here.
+      const workflow = existsSync(resolve(process.cwd(), resolvedPath!)) ? await loadWorkflow(resolvedPath!) : undefined;
+      if (workflow && !workflow.ok) return { success: false, error: workflow.failure.error, failure: workflow.failure };
+      if (workflow?.format === "workflow") {
+        const failure = {
+          ...usageError(
+            "This is a workflow file (its steps name an operation); the run tool runs legacy action: pipelines.",
+            "Use workflow_run to run it, workflow_estimate to price it first, or workflow_validate to check it.",
+          ),
+          data: { tool: "workflow_run" },
+        };
+        return { success: false, error: failure.error, failure };
+      }
       const manifest = await loadPipeline(resolvedPath!);
       if (args.effort) manifest.effort = args.effort;
 

@@ -4,20 +4,174 @@
  * Video as Code: define reproducible, shareable video workflows in YAML.
  * Each step maps to an existing CLI command's execute function.
  *
+ * The same command runs a workflow file (`version: 1`, steps that name a
+ * contract `operation`): the file is told apart before the legacy loader
+ * reads it, and a workflow goes to the local runtime as durable jobs
+ * (see `workflow/`). A legacy `action:` pipeline goes down the legacy path
+ * unchanged, whatever its `version` says.
+ *
  * Usage:
  *   vibe run pipeline.yaml
  *   vibe run pipeline.yaml --dry-run
  *   vibe run pipeline.yaml --resume
  *   vibe run pipeline.yaml -o ./output/
+ *   vibe run workflow.yaml --input prompt="a red kite" --json
  */
 
+import { existsSync } from "node:fs";
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { loadPipeline, executePipeline, pipelineCost } from "../pipeline/index.js";
 import type { PipelineBudget } from "../pipeline/types.js";
-import { outputSuccess, exitWithError, generalError, usageError } from "./output.js";
+import { outputSuccess, exitWithError, generalError, usageError, type StructuredError } from "./output.js";
 import { loadEnv } from "../utils/api-key.js";
+import { executeWorkflowEstimate, executeWorkflowRun, loadWorkflow, type WorkflowReceipt } from "../workflow/index.js";
+import {
+  STATE_DIR_HELP,
+  approvalActions,
+  collectInput,
+  parseInputs,
+  printEstimate,
+  printReceiptSummary,
+  printRunSteps,
+  receiptCostUsd,
+} from "./workflow.js";
+
+/** Options only a workflow file takes; with a legacy pipeline they are a usage error. */
+const WORKFLOW_ONLY_OPTIONS: Array<[key: string, flag: string]> = [
+  ["input", "--input"],
+  ["runId", "--run-id"],
+  ["stateDir", "--state-dir"],
+];
+
+/** Options only a legacy pipeline takes; a workflow file states these in the file, or has no use for them. */
+const LEGACY_ONLY_OPTIONS: Array<[key: string, flag: string, why: string]> = [
+  ["output", "--output", "a workflow step writes where its output parameter says, relative to the working directory"],
+  ["failFast", "--fail-fast", "a workflow stops at the first step that fails"],
+  ["budgetUsd", "--budget-usd", "a workflow sets its budget in the file: budget: { usd: \"<amount>\" }"],
+  ["budgetTokens", "--budget-tokens", "a workflow budget is in USD, set in the file"],
+  ["maxErrors", "--max-errors", "a workflow stops at the first step that fails"],
+  ["effort", "--effort", "workflow steps are contract operations with no LLM effort level"],
+];
+
+type FileFormat = { format: "legacy" } | { format: "workflow" } | { format: "refused"; failure: StructuredError };
+
+/**
+ * Tell a workflow file from a legacy pipeline. A missing or unreadable
+ * file, YAML that does not parse and a file with no steps are left to the
+ * legacy loader, so its errors stay what they were.
+ */
+async function fileFormat(path: string): Promise<FileFormat> {
+  if (!existsSync(path)) return { format: "legacy" };
+  try {
+    const loaded = await loadWorkflow(path);
+    if (!loaded.ok) return { format: "refused", failure: loaded.failure };
+    return { format: loaded.format };
+  } catch {
+    return { format: "legacy" };
+  }
+}
+
+/** Run (or dry-run) a workflow file through the runtime; legacy-only options are refused. */
+async function runWorkflowFile(path: string, options: Record<string, unknown>, startedAt: number, isJson: boolean): Promise<void> {
+  for (const [key, flag, why] of LEGACY_ONLY_OPTIONS) {
+    if (options[key] !== undefined) exitWithError(usageError(`${flag} applies to legacy pipelines, not to a workflow file: ${why}.`, `Run the workflow without ${flag}.`));
+  }
+  if (options.runId !== undefined && !options.resume) {
+    exitWithError(usageError("--run-id picks the run --resume continues.", `Add --resume, or drop --run-id: vibe run ${path} --resume --run-id ${String(options.runId)}`));
+  }
+  const inputs = parseInputs(options.input as string[] | undefined);
+  const base = {
+    file: path,
+    cwd: process.cwd(),
+    via: "cli" as const,
+    inputs,
+    ...(typeof options.stateDir === "string" ? { stateDir: options.stateDir } : {}),
+  };
+
+  if (options.dryRun) {
+    const result = await executeWorkflowEstimate(base);
+    if (!result.success) exitWithError(result.failure);
+    const { estimate, plan, sourcePath } = result;
+    if (isJson) {
+      outputSuccess({
+        command: "run",
+        startedAt,
+        dryRun: true,
+        costUsd: Number(estimate.totalUsd),
+        data: {
+          format: "workflow",
+          name: estimate.name,
+          sourcePath,
+          steps: estimate.steps,
+          totalUsd: estimate.totalUsd,
+          lowerBound: estimate.lowerBound,
+          unknownSteps: estimate.unknownSteps,
+          budget: estimate.budget,
+          plan,
+        },
+      });
+      return;
+    }
+    console.log();
+    printEstimate(estimate);
+    console.log();
+    plan.groups.forEach((group, index) => console.log(chalk.dim(`  group ${index + 1}: ${group.join(", ")}`)));
+    console.log();
+    console.log(chalk.dim("  Run without --dry-run to execute (the local runtime must be running: vibe runtime start)."));
+    return;
+  }
+
+  const spinner = !isJson ? ora(options.resume ? "Resuming workflow..." : "Running workflow...").start() : null;
+  const result = await executeWorkflowRun({
+    ...base,
+    ...(options.resume ? { resume: true } : {}),
+    ...(typeof options.runId === "string" ? { runId: options.runId } : {}),
+  });
+  spinner?.stop();
+  if (!result.success) {
+    const receipt = result.failure.data?.receipt as WorkflowReceipt | undefined;
+    if (!isJson && receipt) {
+      console.log();
+      printRunSteps(receipt, undefined, result.failure.data?.reusedSteps as string[] | undefined);
+      printReceiptSummary(receipt);
+      console.log();
+    }
+    exitWithError(result.failure);
+  }
+  const { run, resumed, reusedSteps, stateDir, receipt, note, waitTimedOut } = result;
+  const nextActions = approvalActions(run);
+  if (isJson) {
+    outputSuccess({
+      command: "run",
+      startedAt,
+      costUsd: receiptCostUsd(receipt),
+      data: {
+        format: "workflow",
+        runId: run.id,
+        name: run.name,
+        status: run.status,
+        resumed,
+        ...(reusedSteps ? { reusedSteps } : {}),
+        stateDir,
+        ...(receipt ? { receipt } : {}),
+        run,
+        ...(note ? { note } : {}),
+        ...(nextActions.length > 0 ? { nextActions } : {}),
+        ...(waitTimedOut ? { waitTimedOut } : {}),
+      },
+    });
+    return;
+  }
+  console.log();
+  console.log(chalk.bold.cyan(`  Workflow: ${run.name}`) + chalk.dim(`  ${run.id}${resumed ? " (resumed)" : ""}`));
+  console.log(chalk.dim("  " + "─".repeat(50)));
+  printRunSteps(receipt, run, reusedSteps);
+  if (receipt) printReceiptSummary(receipt);
+  if (note) console.log(chalk.magenta(`\n  ${note}`));
+  console.log();
+}
 
 export const runCommand = new Command("run")
   .description("Execute a YAML video pipeline (Video as Code)")
@@ -30,6 +184,9 @@ export const runCommand = new Command("run")
   .option("--budget-tokens <n>", "Abort if provider token usage exceeds this count", parseInt)
   .option("--max-errors <n>", "Abort if failed step count exceeds this", parseInt)
   .option("--effort <level>", "LLM effort level: low|medium|high|xhigh (Opus 4.7)")
+  .option("--input <name=value>", "Workflow files: an input as name=value (repeatable), coerced to its declared type", collectInput)
+  .option("--run-id <id>", "Workflow files: the run --resume continues (default: the newest run of the file in this directory)")
+  .option("--state-dir <dir>", `Workflow files: ${STATE_DIR_HELP}`)
   .option("--json", "Output results as JSON")
   .addHelpText("after", `
 Examples:
@@ -60,11 +217,52 @@ Pipeline YAML format:
 
 Variable references: $step_id.output, $step_id.data.field, \${ENV_VAR}
 
+Workflow files (version: 1, steps that name an operation):
+  A file whose steps name a contract operation (vibe capability list) is a
+  workflow. It runs on the local runtime as durable jobs, so start it first:
+  vibe runtime start. --dry-run needs no runtime and makes no request.
+
+  version: 1
+  name: mock-image-to-video
+  inputs:
+    prompt: { type: string, default: "a paper boat at dawn" }
+  budget: { usd: "0.50" }
+  steps:
+    - id: still
+      operation: image.generate
+      params: { provider: mock, prompt: "\${{ inputs.prompt }}", output: still.png }
+    - id: clip
+      operation: video.generate
+      params: { provider: mock, prompt: "\${{ inputs.prompt }}", image: "\${{ steps.still.output }}", output: clip.mp4 }
+    - id: final
+      operation: media.transcode
+      params: { input: "\${{ steps.clip.output }}", output: final.mp4 }
+
+  References: \${{ inputs.<name> }}, \${{ steps.<id>.output }}, \${{ steps.<id>.result.<key> }}
+  (environment variables are never read). A step with operation: approval
+  pauses the run until: vibe workflow approve <runId>.
+
+  $ vibe run docs/examples/workflows/mock-image-to-video.yaml --dry-run
+  $ vibe run docs/examples/workflows/mock-image-to-video.yaml --input prompt="a red kite" --json
+  $ vibe run docs/examples/workflows/mock-image-to-video.yaml --resume --run-id wf_abc123
+  $ vibe workflow inspect wf_abc123
+
 Cost: Depends on steps. Use --dry-run to preview before executing.
 Run 'vibe schema run' for structured parameter info.
 `)
   .action(async (pipelinePath: string, options) => {
     const startedAt = Date.now();
+    const detected = await fileFormat(pipelinePath);
+    if (detected.format === "refused") exitWithError(detected.failure);
+    if (detected.format === "workflow") {
+      await runWorkflowFile(pipelinePath, options, startedAt, Boolean(options.json || process.env.VIBE_JSON_OUTPUT === "1"));
+      return;
+    }
+    for (const [key, flag] of WORKFLOW_ONLY_OPTIONS) {
+      if (options[key] !== undefined) {
+        exitWithError(usageError(`${flag} applies to workflow files (steps that name an operation), not to a legacy pipeline.`, `Run the pipeline without ${flag}.`));
+      }
+    }
     // Pipeline steps call execute*() functions directly (not CLI actions),
     // so we must ensure .env is loaded before executor dispatches steps.
     loadEnv();

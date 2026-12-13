@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2 and M3 sections, which record what those milestones built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3 and M4 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -141,6 +141,77 @@ This section was added at commit `9f68cbc` and describes what was built; the dec
 
 M3 delivers the budget reservations named in the third item of the later direction, using the catalog through the descriptors' providers and models rather than a separate cost table.
 It covers the contract and durable jobs only; bringing the legacy paid commands under the policy and the shared budget is a separate decision, made when they move behind the contract.
+
+## The M4 slice
+
+M4 adds declarative media workflows on top of the contract, the durable jobs and the budget ledger.
+This section was added at commit `e5c0944` and describes what was built; the decisions and their reasons are in [ADR 0005](../adr/0005-declarative-workflows.md), and the user guide is [the workflow page](../workflows.md).
+
+### What moved in M4
+
+- **A versioned workflow format.**
+  A YAML file with `version: 1`, typed `inputs`, a `budget`, a `parallelism` and steps that each name a contract operation (or `approval`), with `${{ inputs.<name> }}` and `${{ steps.<id>.output }}` references, `when` conditions and per-step `retry`.
+  Its JSON Schema is `packages/cli/schemas/workflow/workflow.schema.json`, and the workflow receipt's is `packages/cli/schemas/workflow/receipt.schema.json`.
+- **`vibe run` reads both formats.**
+  A file whose steps name an `operation` runs as a workflow; a file whose steps name an `action` runs down the legacy path, unchanged; a file that mixes them is refused with `WORKFLOW_MIXED_FORMAT`.
+- **Workflows check, plan and price before they run.**
+  `vibe workflow validate|plan|estimate` and `vibe run <file> --dry-run` check each step against its capability descriptor, the references, the dependency graph, artifact media types, inputs and path bounds, and price each step with `estimateOperation`, with no runtime, no request, no job and no file.
+  `vibe workflow validate`, and the runtime when it starts a run, also run the contract's own checks (`prepareOperation`) on the steps that depend on no other step, so a missing input file, a policy refusal or a missing video provider key is refused before a run starts.
+- **Steps are durable jobs, and the runtime drives the run.**
+  A workflow run is a record in the job journal (`STORE_SCHEMA_VERSION` 3, with an identity `from: 2` migration), each operation step is a durable job tagged with its run and step, and the runtime's orchestrator (`packages/cli/src/workflow/orchestrator.ts`) advances runs, so a client exit or a runtime restart loses nothing.
+  `vibe workflow inspect|list` read runs with or without a runtime, and `vibe run <file> --resume` reruns only what failed and what follows.
+- **The workflow budget is a group reservation in the M3 ledger.**
+  The store's reservation check gains an optional per-run ceiling, checked in the same commit as each reservation, so a run stops before the step that would cross its budget and parallel steps cannot jointly cross it.
+- **Approval steps.**
+  An `approval` step, or a step job the policy holds, pauses the run until the user runs `vibe workflow approve`; `vibe workflow reject` ends it.
+  No MCP tool approves or rejects a workflow.
+- **MCP tools.**
+  `workflow_validate`, `workflow_estimate`, `workflow_inspect` and `workflow_run` call the same executors as the CLI, scoped to the agent's workspace.
+- **The contract gained what the keyless example needs.**
+  `media.transcode` (local FFmpeg), an `image` parameter on `video.generate`, and a mock video provider that is local, free and absent from every provider registry, the resolver, `vibe doctor`, `vibe setup` and the catalog.
+
+### From legacy `action:` pipelines to `operation:` workflows
+
+Legacy pipelines keep working unchanged: they load, dry-run and run through `packages/cli/src/pipeline/` with their own `--budget-usd`, `--resume` checkpoint file (`.pipeline-state.yaml`) and output directory, whatever `version` field they carry.
+Nothing converts them automatically, and the two formats are not mixed in one file.
+
+A legacy step can move to a workflow step only when a contract operation does its work.
+At `e5c0944` that is true of two of the 33 legacy actions, and only in part:
+
+| Legacy action | Contract operation | What does not carry over yet |
+| --- | --- | --- |
+| `generate-image` | `image.generate` | `count` (one image per step), and providers the operation does not list in `vibe capability list` |
+| `generate-video` | `video.generate` (with `image` for image-to-video) | `mode`, `runwayModel` and `seedanceModel` (the catalog `model` replaces them), and providers the operation does not list |
+
+The other 31 actions (`generate-tts`, `generate-sfx`, `generate-music`, `generate-storyboard`, `generate-motion`, every `edit-*`, `audio-*`, `detect-*`, `analyze-*` and `review-video` action, and `scene-build` and `scene-render`) have no contract operation yet, so a pipeline that uses them stays a legacy pipeline.
+`media.resize`, `media.thumbnail`, `media.inspect` and `media.transcode` are operations that no legacy action offers.
+
+For the steps that do map, the conversion is mechanical:
+
+| Legacy pipeline | Workflow |
+| --- | --- |
+| `action: generate-image` and parameters beside it | `operation: image.generate` and parameters under `params:` |
+| `$image.output` | `${{ steps.image.output }}` |
+| `${ENV_VAR}` | no counterpart: a workflow never reads the environment, so pass the value as an input |
+| `budget: { costUsd: 5 }` (a float) and `--budget-usd` | `budget: { usd: "5.00" }` (a decimal string) in the file, reserved in the job store ledger |
+| `maxToolErrors`, `--fail-fast`, `--max-errors` | no new step starts once a step fails; `retry: { maxAttempts }` per step for retryable provider failures |
+| outputs relative to `-o <dir>` | outputs relative to the working directory, which must contain them |
+| `--resume` from the checkpoint file | `vibe run <file> --resume`, from the run record in the job journal |
+
+`vibe workflow validate` refuses a legacy pipeline with `WORKFLOW_INVALID` and points at `vibe run <file> --dry-run`, and `vibe run` refuses the legacy-only flags on a workflow file and the workflow-only flags on a legacy pipeline.
+Each further action moves when its executor moves behind the contract (see the steps below); the pipeline format follows the operations, not the other way round.
+
+### What stays in M4
+
+- Legacy pipelines, their 33 actions, their flags, their JSON output, their checkpoint file and the MCP `run` tool behave as before; the `run` tool refuses a workflow file with a pointer to `workflow_run`.
+- Legacy pipelines are not gated by the policy and do not reserve against the shared budget, as in M3.
+- `vibe operation execute` and `vibe job submit` behave as in M3; a workflow step is an ordinary job to them.
+- The take graph is still the only record of what was billed, the catalog the only source of model ids, and the tool manifest the only place MCP tools are defined.
+
+### Relation to the later direction
+
+M4 delivers the pipeline item of the later direction for operations that are behind the contract: a workflow step's metadata, parameters and cost come from capability descriptors and `estimateOperation`, not from `ACTION_METADATA` and `COST_ESTIMATES`.
+Moving the remaining legacy actions is the same work as moving their executors behind the contract.
 
 ## What stays
 

@@ -120,7 +120,7 @@ surface, and inspect `replacement` on legacy commands before using them.
 | Surface      | Count | Examples                                                                                                                                                                                                                |
 | ------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Public**   |    38 | `generate.image` · `generate.video` · `generate.narration` · `generate.sound-effect` · `generate.music` · `generate.thumbnail` · `edit.silence-cut` · `edit.caption` · `edit.noise-reduce` · `edit.jump-cut` · +28 more |
-| **Agent**    |    25 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `operation.validate` · `operation.estimate` · `job.submit` · +15 more                   |
+| **Agent**    |    32 | `storyboard.list` · `storyboard.get` · `storyboard.set` · `storyboard.move` · `run` · `capability.list` · `operation.execute` · `operation.validate` · `operation.estimate` · `job.submit` · +22 more                   |
 | **Advanced** |    33 | `generate.motion` · `generate.video-cancel` · `generate.video-extend` · `edit.fade` · `edit.translate-srt` · `edit.motion-overlay` · `edit.grade` · `edit.text-overlay` · `edit.speed-ramp` · `edit.image` · +23 more   |
 | **Legacy**   |     0 | -                                                                                                                                                                                                                       |
 | **Internal** |     2 | `scene.install-skill` · `scene.compose-prompts`                                                                                                                                                                         |
@@ -133,7 +133,7 @@ listed in their command sections for compatibility.
 
 | Tier          | Count | Examples                                                                                                                                                           | Per-call cost                                   |
 | ------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| **Free**      |    60 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +52 more                | local, no API call                              |
+| **Free**      |    67 | `audio.duck` · `design.validate` · `detect.beats` · `detect.scenes` · `detect.silence` · `doctor` · `edit.noise-reduce` · `edit.upscale` · +59 more                | local, no API call                              |
 | **Low**       |    19 | `audio.transcribe` · `edit.caption` · `edit.jump-cut` · `edit.silence-cut` · `generate.music` · `generate.narration` · `generate.sound-effect` · `init` · +11 more | about $0.01-$0.50 per call                      |
 | **High**      |    13 | `audio.dub` · `edit.reframe` · `generate.image` · `generate.thumbnail` · `remix.auto-shorts` · `remix.highlights` · `job.approve` · `job.retry` · +5 more          | about $0.01-$2 per call                         |
 | **Very High** |     6 | `build` · `generate.video` · `run` · `generate.video-extend` · `take.edit` · `take.extend`                                                                         | about $0.50-$5 per clip, more for a whole build |
@@ -480,6 +480,9 @@ Cost tier: `very-high`
 - `budgetTokens` _(number)_ - Abort if provider token usage exceeds this count
 - `maxErrors` _(number)_ - Abort if failed step count exceeds this
 - `effort` _(string)_ - LLM effort level: low|medium|high|xhigh (Opus 4.7)
+- `input` _(string)_ - Workflow files: an input as name=value (repeatable), coerced to its declared type
+- `runId` _(string)_ - Workflow files: the run --resume continues (default: the newest run of the file in this directory)
+- `stateDir` _(string)_ - Workflow files: Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 - `json` _(boolean)_ - Output results as JSON
 
 #### `vibe setup`
@@ -2002,4 +2005,111 @@ Cost tier: `free`
 
 **Parameters:**
 
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+### `workflow`
+
+#### `vibe workflow approve`
+
+Approve the steps of a run waiting for approval (CLI only); the runtime then runs what follows
+
+Product surface: `agent`
+Note: Approve a workflow run waiting for approval; CLI only, no MCP tool approves.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `runId` _(string)_ **required** - Workflow run id (wf\_...)
+- `step` _(string)_ - Approve only this step
+- `wait` _(boolean)_ - Wait until the run ends or waits for approval again, and print its receipt
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow estimate`
+
+Estimate each step's cost and the total from the model catalog; no request, no job, no file
+
+Product surface: `agent`
+Note: Per-step catalog cost estimate and total for a workflow without running anything.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `file` _(string)_ **required** - Workflow YAML file
+- `input` _(string)_ - Workflow input as name=value (repeatable); text is coerced to the input's declared type
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow inspect`
+
+Show a workflow run step by step: status, job, outputs, errors and its receipt; no runtime needed
+
+Product surface: `agent`
+Note: Workflow run state step by step, with its receipt; no runtime needed.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `runId` _(string)_ **required** - Workflow run id (wf\_...)
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow list`
+
+List workflow runs, optionally only those in one status; no runtime needed
+
+Product surface: `agent`
+Note: Workflow run listing; no runtime needed.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `status` _(string)_ - Only runs in this status: running, waiting_approval, completed, failed, budget_stopped, rejected
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow plan`
+
+Show each step's dependencies and the groups the steps run in
+
+Product surface: `agent`
+Note: Workflow step dependencies and run groups without running anything.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `file` _(string)_ **required** - Workflow YAML file
+- `input` _(string)_ - Workflow input as name=value (repeatable); text is coerced to the input's declared type
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow reject`
+
+Reject the steps of a run waiting for approval; the run ends rejected without running what follows
+
+Product surface: `agent`
+Note: Reject a workflow run waiting for approval through the runtime.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `runId` _(string)_ **required** - Workflow run id (wf\_...)
+- `step` _(string)_ - Reject only this step
+- `reason` _(string)_ - Why the run is rejected; recorded on the step
+- `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+
+#### `vibe workflow validate`
+
+Check a workflow file and its inputs (schema, references, cycles, artifact types, paths), and its first steps as their jobs would be checked (policy, files, key), before anything runs
+
+Product surface: `agent`
+Note: Workflow file check (schema, references, cycles, artifact types, paths) without running anything.
+
+Cost tier: `free`
+
+**Parameters:**
+
+- `file` _(string)_ **required** - Workflow YAML file
+- `input` _(string)_ - Workflow input as name=value (repeatable); text is coerced to the input's declared type
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
