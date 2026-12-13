@@ -35,6 +35,7 @@ import {
   resolveSkillReference,
 } from "./_shared/install-skill.js";
 import { outputSuccess } from "./output.js";
+import { findChrome } from "../pipeline/renderers/chrome.js";
 
 /**
  * Mapping of env vars to the commands they unlock. Derived from the
@@ -279,28 +280,8 @@ async function runDiagnostics(): Promise<DiagnosticResults> {
         installed = false;
       }
     } else if (toolName === "chrome") {
-      const { existsSync } = await import("node:fs");
-      const { homedir } = await import("node:os");
-      const { join } = await import("node:path");
-      const chromePaths = [
-        process.env.HYPERFRAMES_CHROME_PATH,
-        process.env.CHROME_PATH,
-        join(
-          homedir(),
-          ".cache",
-          "puppeteer",
-          "chrome-headless-shell",
-          "mac_arm-147.0.7727.56",
-          "chrome-headless-shell-mac_arm",
-          "chrome-headless-shell"
-        ),
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-      ];
-      installed = chromePaths.some((p) => p && existsSync(p));
+      // The same browser a render uses (pipeline/renderers/chrome.ts).
+      installed = findChrome() !== undefined;
     } else {
       installed = commandExists(toolName);
     }
