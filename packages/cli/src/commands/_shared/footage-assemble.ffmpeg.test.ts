@@ -41,7 +41,8 @@ beforeAll(() => {
   ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:duration=1", join(projectDir, "assets", "narration-one.mp3"));
   // A steady bed longer than the film.
   ffmpeg("-f", "lavfi", "-i", "sine=frequency=500:duration=20", "-af", "volume=0.3", join(projectDir, "assets", "music.mp3"));
-});
+  // Five FFmpeg encodes: well under a second on a laptop, more than the default 5 s hook timeout on a shared CI runner.
+}, 60_000);
 
 afterAll(() => {
   if (projectDir) rmSync(projectDir, { recursive: true, force: true });

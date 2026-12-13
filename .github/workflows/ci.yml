@@ -49,6 +49,11 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # The local media operations, the artifact checks and their tests need
+      # FFmpeg and ffprobe; without them those tests skip.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Test
         run: pnpm test
         env:
