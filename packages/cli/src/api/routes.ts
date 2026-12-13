@@ -39,7 +39,7 @@ import pkg from "../../package.json" with { type: "json" };
 import { httpApiError, jobError, usageError, workflowError, type StructuredError } from "../commands/output.js";
 import { detectFileMime } from "../execution/artifacts.js";
 import { listCapabilities } from "../execution/capabilities.js";
-import { CALLER_FIELDS, CONTRACT_VERSION, MAX_CALLER_FIELD_LENGTH, type CallerContext, type CapabilityDescriptor } from "../execution/contract.js";
+import { CALLER_FIELDS, CONTRACT_VERSION, MAX_CALLER_FIELD_LENGTH, callerContextProblem, type CallerContext, type CapabilityDescriptor } from "../execution/contract.js";
 import { estimateOperation, validateOperation } from "../execution/execute.js";
 import { ArtifactIntegrityError, artifactPath, putArtifact } from "../jobs/artifact-store.js";
 import { workspacesDir } from "../jobs/paths.js";
@@ -272,18 +272,9 @@ const MAX_KEY_LENGTH = 256;
 function callerContext(body: Record<string, unknown>): { value?: CallerContext } | { failure: StructuredError } {
   const given = body.caller;
   if (given === undefined) return {};
-  if (!isObject(given)) return { failure: usageError("caller must be a JSON object.", `Its fields are ${CALLER_FIELDS.join(", ")}.`) };
-  const value: CallerContext = {};
-  for (const [name, member] of Object.entries(given)) {
-    if (!(CALLER_FIELDS as readonly string[]).includes(name)) {
-      return { failure: usageError(`caller has an unknown field "${name}".`, `Its fields are ${CALLER_FIELDS.join(", ")}.`) };
-    }
-    if (typeof member !== "string" || member.length === 0 || member.length > MAX_CALLER_FIELD_LENGTH) {
-      return { failure: usageError(`caller.${name} must be a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.`) };
-    }
-    value[name as keyof CallerContext] = member;
-  }
-  return { value };
+  const problem = callerContextProblem(given);
+  if (problem) return { failure: usageError(problem.message, problem.suggestion) };
+  return { value: { ...(given as CallerContext) } };
 }
 
 function optionalString(body: Record<string, unknown>, name: string): { value?: string } | { failure: StructuredError } {

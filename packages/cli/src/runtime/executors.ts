@@ -27,7 +27,7 @@
 import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
-import { CALLER_FIELDS, MAX_CALLER_FIELD_LENGTH, type CallerContext } from "../execution/contract.js";
+import { callerContextProblem, type CallerContext } from "../execution/contract.js";
 import { runtimeLiveness } from "../jobs/lock.js";
 import { policyPath, readRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
@@ -217,23 +217,10 @@ export interface JobSubmitResult {
   runtimeUrl?: string;
 }
 
-/** A usage error for a caller context the runtime would refuse, so both paths refuse it the same way. */
-function callerFailure(caller: CallerContext | undefined): ExecutorFailure | undefined {
-  if (caller === undefined) return undefined;
-  for (const [name, value] of Object.entries(caller)) {
-    if (!(CALLER_FIELDS as readonly string[]).includes(name)) {
-      return executorFailure(usageError(`caller has an unknown field "${name}".`, `Its fields are ${CALLER_FIELDS.join(", ")}.`));
-    }
-    if (typeof value !== "string" || value.length === 0 || value.length > MAX_CALLER_FIELD_LENGTH) {
-      return executorFailure(usageError(`caller.${name} must be a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.`));
-    }
-  }
-  return undefined;
-}
-
 export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSubmitResult | ExecutorFailure> {
-  const refused = callerFailure(options.caller);
-  if (refused) return refused;
+  // Refused the same way on both paths, before anything is sent.
+  const problem = options.caller !== undefined ? callerContextProblem(options.caller) : undefined;
+  if (problem) return executorFailure(usageError(problem.message, problem.suggestion));
   if (options.runtime) return submitRemote(options.runtime, options);
   const stateDir = resolveStateDir(options.stateDir);
   const called = await callRuntime(stateDir, "submit", {

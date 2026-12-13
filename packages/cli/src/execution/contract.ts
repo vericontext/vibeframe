@@ -164,6 +164,23 @@ export const MAX_CALLER_FIELD_LENGTH = 256;
  */
 export type CallerContext = Partial<Record<CallerField, string>>;
 
+/**
+ * Why a value is not a caller context (an object of the known fields, each
+ * a non-empty string of bounded length), or undefined when it is one. The
+ * one check behind the API, the loopback transport and `vibe job submit`.
+ */
+export function callerContextProblem(value: unknown): { message: string; suggestion?: string } | undefined {
+  const fields = `Its fields are ${CALLER_FIELDS.join(", ")}.`;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { message: "caller must be a JSON object.", suggestion: fields };
+  for (const [name, member] of Object.entries(value)) {
+    if (!(CALLER_FIELDS as readonly string[]).includes(name)) return { message: `caller has an unknown field "${name}".`, suggestion: fields };
+    if (typeof member !== "string" || member.length === 0 || member.length > MAX_CALLER_FIELD_LENGTH) {
+      return { message: `caller.${name} must be a non-empty string of at most ${MAX_CALLER_FIELD_LENGTH} characters.` };
+    }
+  }
+  return undefined;
+}
+
 /** The runtime that ran a job, by its stable id (see `jobs/paths.ts`); an identifier, never a credential. */
 export interface RuntimeIdentity {
   id: string;
