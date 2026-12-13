@@ -125,6 +125,53 @@ describe("the SDK against a runtime from the built CLI", () => {
     expect(completed.nextCursor).toBeNull();
   });
 
+  it("submits with caller context, reads it back from the job, its events and its receipt, lists by correlation id, and reads the runtime id from health", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const caller = { application: "creative app", correlationId: "shot 12 / take ü", externalProjectRef: "https://example.test/projects/../p 1?x=1" };
+
+    const health = await client.health();
+    expect(health.runtimeId).toMatch(/^rt_[0-9a-f]{32}$/);
+
+    const submitted = await client.jobs.submit({ operation: "image.generate", params: IMAGE, caller });
+    expect(submitted.job.caller).toEqual(caller);
+    expect(submitted.job.correlationId).toBe(caller.correlationId);
+    const other = await client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, prompt: "another" }, caller: { correlationId: "other" } });
+    const legacy = await client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, prompt: "legacy" }, correlationId: "other" });
+    expect(legacy.job.caller).toBeUndefined();
+    const plain = await client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, prompt: "plain" } });
+    expect(plain.job.caller).toBeUndefined();
+
+    const events = [];
+    for await (const event of client.jobs.subscribe(submitted.job.id)) events.push(event);
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) expect(event.caller).toEqual(caller);
+
+    const job = await client.jobs.wait(submitted.job.id, { timeoutMs: 30_000 });
+    expect(job.state).toBe("completed");
+    expect((await client.jobs.get(job.id)).caller).toEqual(caller);
+
+    const receipt = await client.receipts.forJob(job.id);
+    expect(receipt.caller).toEqual(caller);
+    expect(receipt.runtime).toEqual({ id: health.runtimeId });
+    expect(await client.receipts.get(receipt.executionId)).toEqual(receipt);
+
+    const byCaller = await client.jobs.list({ correlationId: caller.correlationId });
+    expect(byCaller.jobs.map((listed) => listed.id)).toEqual([job.id]);
+    expect(byCaller.jobs[0].caller).toEqual(caller);
+    expect((await client.jobs.list({ correlationId: "other" })).jobs.map((listed) => listed.id)).toEqual([other.job.id, legacy.job.id]);
+    const firstPage = await client.jobs.list({ correlationId: "other", limit: 1 });
+    expect(firstPage.jobs.map((listed) => listed.id)).toEqual([other.job.id]);
+    expect(firstPage.nextCursor).not.toBeNull();
+    const secondPage = await client.jobs.list({ correlationId: "other", limit: 1, cursor: firstPage.nextCursor as string });
+    expect(secondPage).toMatchObject({ jobs: [{ id: legacy.job.id }], nextCursor: null });
+    expect((await client.jobs.list({ correlationId: "unknown" })).jobs).toEqual([]);
+    expect((await client.jobs.list({ correlationId: caller.correlationId, state: "completed" })).jobs.map((listed) => listed.id)).toEqual([job.id]);
+    expect((await client.jobs.list({ correlationId: caller.correlationId, state: "failed" })).jobs).toEqual([]);
+    expect((await client.jobs.list()).jobs).toHaveLength(4);
+  });
+
   it("throws a VibeFrameApiError with status 401 and a code for a wrong or missing token", async () => {
     const box = sandbox();
     const runtime = await startRuntime(box);
