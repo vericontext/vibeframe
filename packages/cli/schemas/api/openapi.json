@@ -137,6 +137,252 @@
         ]
       }
     },
+    "/v1/runtime/capabilities": {
+      "get": {
+        "operationId": "getRuntimeCapabilities",
+        "summary": "What the runtime's machine can run locally: FFmpeg and ffprobe, CPU count, memory, free disk under the state directory, the configured local endpoints (by origin) with their reachability, and the local concurrency limit.",
+        "parameters": [
+          {
+            "name": "VibeFrame-Schema-Version",
+            "in": "header",
+            "required": false,
+            "description": "The schema version the client speaks; only \"1\" is supported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runtime's local resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "capabilities"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "string",
+                      "const": "1"
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "description": "What the runtime's machine can run locally. A probe that fails is reported as unavailable, null or unreachable.",
+                      "required": [
+                        "ffmpeg",
+                        "ffprobe",
+                        "cpuCount",
+                        "memory",
+                        "disk",
+                        "localEndpoints",
+                        "localConcurrency"
+                      ],
+                      "properties": {
+                        "ffmpeg": {
+                          "type": "object",
+                          "required": [
+                            "available",
+                            "version"
+                          ],
+                          "properties": {
+                            "available": {
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The version the tool reports; null when unavailable or unstated."
+                            }
+                          }
+                        },
+                        "ffprobe": {
+                          "type": "object",
+                          "required": [
+                            "available",
+                            "version"
+                          ],
+                          "properties": {
+                            "available": {
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The version the tool reports; null when unavailable or unstated."
+                            }
+                          }
+                        },
+                        "cpuCount": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "memory": {
+                          "type": "object",
+                          "required": [
+                            "totalBytes",
+                            "freeBytes"
+                          ],
+                          "properties": {
+                            "totalBytes": {
+                              "type": "integer"
+                            },
+                            "freeBytes": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "disk": {
+                          "type": "object",
+                          "description": "Free space on the file system that holds the runtime's state directory.",
+                          "required": [
+                            "freeBytes"
+                          ],
+                          "properties": {
+                            "freeBytes": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "localEndpoints": {
+                          "type": "array",
+                          "description": "The configured local generation endpoints (loopback http(s) URLs only), each by its origin only.",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "kind",
+                              "source",
+                              "origin",
+                              "valid",
+                              "reachable"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "image"
+                                ]
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "env",
+                                  "config"
+                                ]
+                              },
+                              "origin": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "scheme://host:port; null when the configured value is not an http(s) URL."
+                              },
+                              "valid": {
+                                "type": "boolean",
+                                "description": "False for a value that is not an http(s) URL on a loopback host; such an endpoint is never used or contacted."
+                              },
+                              "reachable": {
+                                "type": "boolean",
+                                "description": "Whether one bounded request got any HTTP answer."
+                              },
+                              "problem": {
+                                "type": "string",
+                                "description": "Why an invalid endpoint is not used."
+                              }
+                            }
+                          }
+                        },
+                        "localConcurrency": {
+                          "type": "object",
+                          "description": "How many local jobs run at once; more wait queued while remote jobs still start.",
+                          "required": [
+                            "limit",
+                            "source"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "derived",
+                                "option"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed request, or a schema version this runtime does not speak (`SCHEMA_VERSION_UNSUPPORTED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "listCapabilities",
@@ -527,7 +773,7 @@
         },
         "responses": {
           "200": {
-            "description": "The request would be accepted.",
+            "description": "The request would be accepted, with its routing decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -542,7 +788,7 @@
                       "const": "1"
                     },
                     "validated": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/ValidatedOperation"
                     }
                   }
                 }
@@ -550,7 +796,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed or its parameters are invalid.",
+            "description": "The request is malformed, or its parameters or routing member are invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -581,6 +827,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason.",
             "content": {
               "application/json": {
                 "schema": {
@@ -638,7 +894,7 @@
         },
         "responses": {
           "200": {
-            "description": "The estimate.",
+            "description": "The estimate, the policy's verdict and the routing decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -653,7 +909,7 @@
                       "const": "1"
                     },
                     "estimate": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/OperationEstimate"
                     }
                   }
                 }
@@ -661,7 +917,7 @@
             }
           },
           "400": {
-            "description": "The request is malformed.",
+            "description": "The request is malformed, or its routing member is.",
             "content": {
               "application/json": {
                 "schema": {
@@ -692,6 +948,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); data.routing has every candidate's reason.",
             "content": {
               "application/json": {
                 "schema": {
@@ -746,7 +1012,7 @@
           }
         ],
         "requestBody": {
-          "description": "The operation, its params, and optionally an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
+          "description": "The operation, its params, and optionally a routing member, an idempotency key, a correlation id, a caller context and a cwd inside an allowed root. The top-level correlationId is an alias of caller.correlationId; sending both with different values is a 400.",
           "required": true,
           "content": {
             "application/json": {
@@ -795,6 +1061,10 @@
                         "maxLength": 256
                       }
                     }
+                  },
+                  "routing": {
+                    "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
+                    "$ref": "../execution/request.schema.json#/$defs/routing"
                   },
                   "cwd": {
                     "type": "string",
@@ -912,6 +1182,16 @@
           },
           "415": {
             "description": "A body that is not sent as `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Routing finds no eligible provider (`NO_ELIGIBLE_PROVIDER`), or the request's own routing excludes the provider it names (`PROVIDER_NOT_ELIGIBLE`); no job was created.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2888,6 +3168,10 @@
                   "mcp",
                   "http"
                 ]
+              },
+              "routing": {
+                "description": "The routing member the job was submitted with; absent when it had none.",
+                "$ref": "../execution/request.schema.json#/$defs/routing"
               }
             }
           },
@@ -2989,6 +3273,10 @@
                 "maxLength": 256
               }
             }
+          },
+          "routing": {
+            "description": "How the job's provider was chosen: every candidate with its eligibility, reason and estimate, the winner and the rule, and any fallback steps after a retryable failure. Equal to what POST /v1/operations/validate returns for the same request until a fallback; copied to the receipt. Absent on jobs written before routing.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
           },
           "receipt": {
             "oneOf": [
@@ -3106,9 +3394,138 @@
           "params": {
             "type": "object"
           },
+          "routing": {
+            "description": "How to choose the provider when params names none: a selection policy (cheapest, or preference with prefer), where the request may run (execution) and the most one run may cost (maxCostUsd). A provider named in params is honoured or refused, never replaced. A malformed member is a 400 (`USAGE_ERROR`).",
+            "$ref": "../execution/request.schema.json#/$defs/routing"
+          },
           "cwd": {
             "type": "string",
             "description": "An absolute directory inside one of the runtime's allowed roots. Default: a runtime-owned workspace."
+          }
+        }
+      },
+      "ValidatedOperation": {
+        "type": "object",
+        "description": "What a request would run on, as every check a submission runs found it.",
+        "required": [
+          "operation",
+          "provider",
+          "model",
+          "location",
+          "executionMode",
+          "decision",
+          "estimate",
+          "routing"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "estimate": {
+            "type": "object",
+            "description": "The catalog estimate: status, decimal-string usd (absent when unknown), basis and source."
+          },
+          "decision": {
+            "type": "object",
+            "description": "The policy's decision: outcome and the rules that decided it."
+          },
+          "routing": {
+            "description": "How the provider was chosen; the same request gets the same decision from the CLI, MCP, a job and its receipt.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
+          }
+        }
+      },
+      "OperationEstimate": {
+        "type": "object",
+        "description": "What a request would cost, from the model catalog, and what the policy would decide on it.",
+        "required": [
+          "operation",
+          "provider",
+          "model",
+          "location",
+          "executionMode",
+          "estimate",
+          "decision",
+          "refusal",
+          "routing"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "async"
+            ]
+          },
+          "estimate": {
+            "type": "object",
+            "description": "The catalog estimate: status, decimal-string usd (absent when unknown), basis and source."
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The policy's decision; null when the policy would refuse the request."
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The structured error the policy would give; null when it would not refuse."
+          },
+          "routing": {
+            "description": "How the provider was chosen; equal to what validate returns for the same request.",
+            "$ref": "../execution/receipt.schema.json#/$defs/routingDecision"
           }
         }
       },

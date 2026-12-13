@@ -8,6 +8,7 @@ import { fromBase64, openAiImageSize, type ImageGenerator, type ImageRequest, ty
 import { ProviderError } from "../shared/errors.js";
 import { providerRequest } from "../shared/http.js";
 import { resolveCatalogModel } from "../video/models.js";
+import { imageMimeOf } from "../image/image-mime.js";
 
 /**
  * GPT Image model types
@@ -134,7 +135,10 @@ export class OpenAIImageProvider implements AIProvider, ImageGenerator {
     const data = (await response.json()) as { data?: Array<{ b64_json?: string; revised_prompt?: string }> };
     const images = (data.data ?? [])
       .filter((img) => img.b64_json)
-      .map((img) => ({ bytes: fromBase64(img.b64_json!), mimeType: "image/png", revisedPrompt: img.revised_prompt }));
+      .map((img) => {
+        const bytes = fromBase64(img.b64_json!);
+        return { bytes, mimeType: imageMimeOf(bytes, "image/png"), revisedPrompt: img.revised_prompt };
+      });
     if (images.length === 0) {
       throw new ProviderError({ kind: "provider", provider: this.imageProvider, message: "OpenAI returned no image." });
     }

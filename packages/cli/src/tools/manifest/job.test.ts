@@ -5,16 +5,22 @@
  * references (no media bytes), job_events reads after a sequence number,
  * job_list and runtime_status count it, job_cancel on a finished job is
  * refused, and job_submit with no runtime is RUNTIME_NOT_RUNNING.
+ *
+ * The routing argument: operation_validate, operation_estimate,
+ * operation_execute and job_submit list an optional routing object with
+ * the request schema's members, pass it through unchanged (the job keeps
+ * it, records the decision validate returns, and copies it to the
+ * receipt), and refuse a malformed one before anything runs.
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startRuntime, type RuntimeHandle } from "../../runtime/runtime.js";
-import { buildMcpDispatcher } from "../adapters/mcp.js";
+import { buildMcpDispatcher, manifestToMcpTools } from "../adapters/mcp.js";
 import { manifest } from "./index.js";
 
 let root: string;
@@ -176,5 +182,68 @@ describe("job tools stay inside the agent's workspace", () => {
     expect(tools.job_retry.cost).toBe("high");
     expect(tools.job_retry.cost).toBe(tools.job_submit.cost);
     expect(tools.job_retry.description).toMatch(/billed again/);
+  });
+});
+
+describe("the routing argument of the operation and job tools", () => {
+  const ROUTED_TOOLS = ["operation_validate", "operation_estimate", "operation_execute", "job_submit"];
+  // The mock provider runs only when a request names it; naming it in prefer is enough.
+  const routedParams = { prompt: "routed job", width: 32, height: 16, output: "routed.png" };
+  const routing = { prefer: ["mock"], execution: "prefer_local" };
+
+  it("is an optional object with the request schema's members on each tool", () => {
+    const tools = Object.fromEntries(manifestToMcpTools(manifest).map((tool) => [tool.name, tool]));
+    for (const name of ROUTED_TOOLS) {
+      const schema = tools[name].inputSchema;
+      expect(schema.required, name).not.toContain("routing");
+      expect(schema.properties.routing, name).toMatchObject({
+        type: "object",
+        properties: {
+          policy: { type: "string", enum: ["cheapest", "preference"] },
+          prefer: { type: "array", items: { type: "string" } },
+          execution: { type: "string", enum: ["local_only", "cloud_only", "prefer_local", "prefer_cloud", "any"] },
+          maxCostUsd: { type: "string" },
+        },
+        required: [],
+      });
+      expect(tools[name].description, name).toMatch(/routing/);
+    }
+  });
+
+  it("passes through job_submit unchanged: the job keeps it and records the decision operation_validate returns, as does its receipt", async () => {
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const validated = await call("operation_validate", { operation: "image.generate", params: routedParams, routing });
+    expect(validated.result).toMatchObject({ success: true, provider: "mock", routing: { policy: "preference", winner: { provider: "mock" } } });
+
+    const submitted = await call("job_submit", { operation: "image.generate", params: routedParams, routing, wait: true });
+    expect(submitted.result).toMatchObject({ success: true, job: { state: "completed", provider: "mock" } });
+    expect((submitted.result.job as { routing: unknown }).routing).toEqual(validated.result.routing);
+
+    const id = (submitted.result.job as ToolJob).id;
+    const inspected = await call("job_inspect", { id });
+    const job = inspected.result.job as ToolJob & { request: { routing?: unknown }; routing?: unknown; receipt?: { routing?: unknown } };
+    expect(job.request.routing).toEqual(routing);
+    expect(job.routing).toEqual(validated.result.routing);
+    expect(job.receipt?.routing).toEqual(validated.result.routing);
+  });
+
+  it("refuses a routing member the schema rejects before anything runs, and one only the contract rejects with its USAGE_ERROR on every tool", async () => {
+    runtime = await startRuntime({ stateDir, pollIntervalMs: 60_000 });
+    const dispatch = buildMcpDispatcher(manifest);
+    for (const name of ROUTED_TOOLS) {
+      const response = await dispatch(name, { operation: "image.generate", params: routedParams, routing: { policy: "fastest" } });
+      expect(response.content[0].text, name).toMatch(new RegExp(`^${name} failed: routing.policy`));
+      const unknown = await dispatch(name, { operation: "image.generate", params: routedParams, routing: { quality: "best" } });
+      expect(unknown.content[0].text, name).toMatch(new RegExp(`^${name} failed: routing`));
+    }
+    // Valid for the schema, refused by the contract's parser: prefer belongs to the preference policy.
+    const refusals = [];
+    for (const name of ROUTED_TOOLS) {
+      const refused = await call(name, { operation: "image.generate", params: routedParams, routing: { policy: "cheapest", prefer: ["mock"] } });
+      refusals.push({ code: refused.result.code, error: refused.result.error });
+    }
+    expect(refusals).toEqual(ROUTED_TOOLS.map(() => ({ code: "USAGE_ERROR", error: "routing.prefer applies to the preference policy, not cheapest." })));
+    expect(runtime.store.listJobs()).toEqual([]);
+    expect(readdirSync(cwd)).toEqual([]);
   });
 });

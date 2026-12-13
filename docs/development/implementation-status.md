@@ -1,13 +1,13 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5) And Integration Readiness (M6)"
-description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, the M5 HTTP execution API and SDK, and the M6 caller context, runtime identity and remote operation actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, integration, remote, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6) And Routing (M7)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, the M5 HTTP execution API and SDK, the M6 caller context, runtime identity and remote operation, and the M7 routing, placement and local resources actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, integration, remote, routing, placement, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5) And Integration Readiness (M6)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6) And Routing (M7)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, and in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation, and in [its M7 section](#m7-routing-placement-and-local-resources), the same for routing, placement and local resources.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -1038,7 +1038,7 @@ Run the route tests with `pnpm -F @vibeframe/cli exec vitest run src/api`.
 | Every command path listed before M5 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path" |
 | The `--describe` schemas of `vibe job submit`, `inspect`, `list`, `cancel`, `retry`, `events` and `vibe runtime start` gain the new options and lose nothing. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates for those commands; their snapshots in `commands/__snapshots__/envelope-snapshots.test.ts.snap` gained lines and none was removed (commit `c1e5c8d`) |
 | An approval over MCP is still refused with `APPROVAL_NOT_ALLOWED`, leaving the job waiting with nothing sent, while the CLI and HTTP may approve (HTTP recorded as `approvedBy.via: "http"`). | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses an approval from an agent (via mcp) with APPROVAL_NOT_ALLOWED, leaving the job waiting with nothing sent"; `runtime/engine.http.test.ts`: "still refuses an approval from an agent over mcp with APPROVAL_NOT_ALLOWED, leaving the job waiting", "approves over http, recording approvedBy.via http, and delivers the result into the allowed root" |
-| A version 3 journal migrates to version 4 by the identity, its jobs unchanged. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 3 by an identity migration that names the http origin and the correlation id", "migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged" (its name said version 4 until M6 moved the store to schema 5) |
+| A version 3 journal migrates to version 4 by the identity, its jobs unchanged. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 3 by an identity migration that names the http origin and the correlation id", "migrates a hand-written schema version 3 journal to the current version on open, its jobs unchanged" (its name said version 4 until M6 moved the store to schema 5, and version 5 until M7 moved it to schema 6) |
 | No M1 to M4 assertion was removed or loosened. | UNVERIFIED | The only M1 to M4 test lines M5 changed are the two `STORE_SCHEMA_VERSION` expectations in `jobs/workflow-store.test.ts` (3 to 4); the tester reads `git diff bf7ec34..HEAD -- '*.test.ts'` and runs the suite |
 
 #### AC-17 to AC-19: project checks, documents and a fresh clone
@@ -1190,7 +1190,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | --- | --- | --- |
 | The receipt schema declares `caller` and `runtime` as optional members and refuses malformed ones; a synchronous receipt carries neither. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate a job receipt carrying caller context and the runtime identity, and reject malformed ones"; the planner's `receipt schema declares caller and runtime as optional` check |
 | A receipt without them (the shape of M1 to M5) still validates. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the current fixtures validate against the committed receipt schema (Ajv 2020, strict)" (`pre-m6.json` is one of them) |
-| A version 4 journal opens with its jobs unchanged and is migrated to version 5 by an identity migration that names the caller context; a version 3 journal reaches version 5. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 4 by an identity migration that names the caller context", "opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to version 5", "migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged" |
+| A version 4 journal opens with its jobs unchanged and is migrated to version 5 by an identity migration that names the caller context; a version 3 journal reaches version 5. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 4 by an identity migration that names the caller context", "opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to the current version", "migrates a hand-written schema version 3 journal to the current version on open, its jobs unchanged" (both names said version 5 until M7 moved the store to schema 6) |
 | The OpenAPI document matches the routes. | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)", "documents only method and path pairs the server serves: none is a route 404 or a 405 with a valid token" |
 | Against a runtime spawned from the built CLI, the SDK submits with `caller`, reads it back from the job, its events and its receipt, lists by correlation id, and reads `runtimeId` from health. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "submits with caller context, reads it back from the job, its events and its receipt, lists by correlation id, and reads the runtime id from health" |
 | `pnpm gen:openapi:check` and `pnpm typecheck` exit 0. | UNVERIFIED | The tester's gate checks; this ledger records no result |
@@ -1320,3 +1320,248 @@ These are out of scope for M6 and are not claimed anywhere above:
 - clients in other languages, a client generated from the OpenAPI document, and publishing the SDK or the example;
 - new MCP tools, signed receipts, provenance standards, and artifact retention and cleanup;
 - verification against a real remote host or a live paid provider.
+
+## M7: Routing, placement and local resources
+
+This section maps every M7 done-when item (AC-1 to AC-15) to the tests that cover it.
+It was written on 2026-12-13 against commit `7090475` (`feat: run image.generate on a configured local endpoint behind the image contract`).
+The design and its reasons are in [ADR 0008](../adr/0008-routing-and-placement.md); the M7 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the API guide is [the execution API page](../execution-api.md#route-by-constraints).
+
+The tags are the ones defined above, used as M5 and M6 used them:
+
+- A test of pure logic (the routing rules, the parser, the store, the state table, the concurrency formula), or of committed files against a schema, with no socket and no external tool is UNIT-VERIFIED.
+- A test that runs the contract, the job engine or the API on a loopback socket in the test process against the fake provider network, the mock provider or a simulated local endpoint (a loopback server in the test process) is MOCK-VERIFIED.
+- A test that runs real FFmpeg, ffprobe or the built CLI as its own process is LOCAL-INTEGRATION-VERIFIED.
+
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep -F` in the file named beside it; for a parameterized test the quoted text is its template or the fixed part of it.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M7, and no real local model server was used.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| Request member | `routing: {policy?, prefer?, execution?, maxCostUsd?}` on every execution request (`request.schema.json` `$defs/routing`, contract version still `"1"`) | `parseRouting()`, `unlistedPreference()` in `execution/routing.ts`, from `checkRequest()` in `execution/execute.ts` |
+| Decision | `routing` on validate and estimate results, `Job.routing`, `Receipt.routing` (`receipt.schema.json` `$defs/routingDecision`), `data.routing` of routing refusals | `decideRouting()` in `execution/routing.ts`, called once from `assess()` in `execution/execute.ts` |
+| Error codes | `NO_ELIGIBLE_PROVIDER` and `PROVIDER_NOT_ELIGIBLE` (HTTP 422), `ROUTING_CHANGED` (job error) | `routingError()` in `commands/output.ts`, `routingRefusal()` in `execution/execute.ts`, `rerouted()` in `runtime/engine.ts`, `api/errors.ts` |
+| CLI options | `vibe operation validate\|estimate\|execute` and `vibe job submit` `--routing <json> --routing-policy <policy> --prefer <providers> --execution <placement> --max-cost-usd <amount>` | `addRoutingOptions()`, `routingFromFlags()`, `routingLines()`, `exitWithRefusal()` in `commands/_shared/routing-options.ts` |
+| MCP tool argument | `routing` on `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` | `routingSchema` in `tools/manifest/operation.ts`, the same executors |
+| Route body member | `routing` on `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs`; `ValidatedOperation` and `OperationEstimate` components | `operationRequest()` in `api/routes.ts` |
+| Route | `GET /v1/runtime/capabilities` (bearer) | `ctx.capabilities()` from `startRuntime()` |
+| Job engine | routed jobs, the `routing_decided` and `routing_fallback` events, the gated `fallback` edge, `localConcurrency` | `recordRouting()`, `fallsBack()`, `fallBack()`, `dispatchCheck()`, `schedule()`, `runsLocally()` in `runtime/engine.ts`; `TRANSITIONS` and `GATED_REASONS` in `jobs/states.ts` |
+| Store | schema 6 (`from: 5` identity migration), `JobRequest.routing`, `Job.routing`, `JobError.data`, the `releaseAndReserve` budget step | `jobs/store.ts` |
+| Runtime options and output | `vibe runtime start --local-concurrency <n>`; `localConcurrency` in the ready line; `capabilities` in `vibe runtime status --json` and the `runtime_status` MCP tool | `resolveLocalConcurrency()`, `deriveLocalConcurrency()`, `detectLocalResources()` in `runtime/local-resources.ts`; `executeRuntimeStatus()` |
+| Local endpoint | `VIBEFRAME_LOCAL_IMAGE_ENDPOINT`, `localEndpoints.image` in the user config; provider `local` of image.generate while configured | `execution/local-endpoints.ts`, `LOCAL_IMAGE_PROVIDER` in `execution/capabilities.ts`, `prepareLocalImage()` in `execution/execute.ts` |
+| Provider adapter | `createLocalImageGenerator()` | `packages/ai-providers/src/local-image/local-image-generator.ts` |
+| SDK | `routing` on `jobs.submit`, `operations.validate` and `operations.estimate`; `routing` on `Job` and `Receipt`; `runtimeCapabilities()` | `packages/sdk/src/client.ts`, `packages/sdk/src/types.ts` |
+| Fixtures | `m7-routing.json` (a routed receipt with a fallback step), `pre-m7.json` (frozen, no `routing`) | `execution/receipt-compat.test.ts` |
+
+- M7 adds one route and no command path and no MCP tool.
+- The OpenAPI document `packages/cli/schemas/api/openapi.json` is regenerated with `pnpm gen:openapi`, and `docs/cli-reference.md` with `pnpm gen:reference`.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/` or `docs/`.
+
+#### AC-1: cheapest selection with a full candidate list
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A constraint-only image.generate request under `cheapest`, with the three catalog image adapters keyed on the fake provider network at three different catalog prices, runs on the cheapest; its receipt lists every candidate with eligibility, reason code, location and catalog estimate, names the winner and the rule, and the only provider host that got a request is the winner's. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "runs a constraint-only request on the cheapest eligible provider and records every candidate on the receipt" |
+| A candidate without a key is skipped with `missing_key` and the next cheapest runs. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "skips a provider with no key and runs the next cheapest" |
+| The rule itself: the lowest estimate wins, a tie goes to the descriptor's order, an unpriced candidate ranks after every priced one, and every candidate keeps its reason. | UNIT-VERIFIED | `execution/routing.test.ts`: "cheapest picks the lowest estimate and lists every candidate with its reason", "cheapest breaks a tie by descriptor order", "cheapest ranks an unpriced candidate after every priced one, and runs it when it is the only one" |
+| A routed receipt with its candidates and a fallback step is committed and validates. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "are all committed: a completed and a failed receipt with caller and runtime, one without them, a routed one, one from before routing, and a newer major" |
+
+#### AC-2: an explicit choice is honored or refused, never replaced
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A named provider runs under `cheapest` even when a cheaper provider is eligible. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "runs the named provider under cheapest even when a cheaper one is eligible" |
+| A named provider that cannot serve the request is refused by execute, validate and prepare alike, with its own error and reason, no provider request and no file: a missing key, an unsupported parameter, an unknown model, a retired model, a placement conflict (`PROVIDER_NOT_ELIGIBLE`), a price above `maxCostUsd` (`PROVIDER_NOT_ELIGIBLE`) and a policy refusal (`POLICY_DENIED` with its rule). | MOCK-VERIFIED | `execution/routing.network.test.ts`: "refuses a named provider with no key (missing_key)", "refuses a parameter the named provider does not take (unsupported_parameter)", "refuses an unknown model (unknown_model)", "refuses a retired model (retired_model)", "refuses a named cloud provider under local_only placement (PROVIDER_NOT_ELIGIBLE, placement)", "refuses a named provider priced above maxCostUsd (PROVIDER_NOT_ELIGIBLE, over_max_cost)", "refuses a named provider the policy does not allow (POLICY_DENIED, policy)" (the retired-model case runs while the catalog has a retired image model, which it does at this commit) |
+| A named local endpoint that is down is refused naming it, and no cloud provider replaces it. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "refuses a request that names local when its endpoint is down, and never replaces it with a cloud provider" |
+| In the routing rules, a named provider is the only candidate considered, and one excluded by routing leaves no winner. | UNIT-VERIFIED | `execution/routing.test.ts`: "a named provider is the only candidate considered, even when a cheaper one is eligible", "a named provider excluded by routing has no winner; it is not replaced" |
+| A job whose request named its provider fails on a retryable error without moving to another provider; the other provider gets no request. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "never moves a job whose request named its provider to another provider after a retryable failure" |
+
+#### AC-3: a request no provider can satisfy
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A request no image provider takes (an exact size and a size class together) is refused by execute, validate, prepare and estimate with `NO_ELIGIBLE_PROVIDER`, one `unsupported_parameter` reason per cloud candidate and `named_only` for the mock, no winner, and zero provider requests. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "is refused with NO_ELIGIBLE_PROVIDER and one reason per candidate, before any provider request" |
+| Over CLI, MCP and HTTP the refusal has the same code and the same candidates and reasons, HTTP answers 422, a job submit is refused with 422 and creates no job, and nothing reaches the network. | MOCK-VERIFIED | `api/routing-parity.network.test.ts`: "refuses a request no candidate can serve with NO_ELIGIBLE_PROVIDER and the same candidates on every surface" |
+| The refusal is observable live with `pnpm vibe operation validate image.generate ... --json`. | UNVERIFIED | The tester runs the planner's `local_only refuses a cloud-only request with per-candidate reasons` check; this ledger records no result |
+
+#### AC-4: local-only is never bypassed
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With every cloud key set, a request placement `local_only` refuses image.generate with `placement` for each cloud candidate and no provider request. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "refuses a cloud-only operation under request placement local_only with every cloud key set" |
+| Under a policy with `localOnly: true`, no request placement (none, `any`, `cloud_only`, `prefer_cloud`, `prefer_local`) loosens it: the effective placement is `local_only` (`none` for `cloud_only`), and a named cloud provider is `PROVIDER_NOT_ELIGIBLE`. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "refuses it under a localOnly policy, and no request placement loosens that" |
+| The stricter-of rule in the routing rules. | UNIT-VERIFIED | `execution/routing.test.ts`: "a local-only policy wins over a looser request placement; a request cannot loosen it" |
+| With a local image endpoint configured but down (a loopback port nothing listens on), a `local_only` request fails with a message naming the unavailable endpoint and zero provider requests. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "fails a local_only request naming the unavailable backend, with zero provider requests" |
+| A durable `local_only` job is refused at submit while the endpoint is down, and a job whose endpoint went down before it ran fails naming it, with zero provider requests. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "refuses a durable local_only job at submit, and fails one whose endpoint went down before it ran, with zero provider requests" |
+| With the endpoint up and cloud keys set, `local_only` and a `localOnly` policy run on `local` and no cloud host gets a request. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "runs on local under local_only with cloud keys set, and no cloud host gets a request", "runs a routed request on local under a localOnly policy" |
+
+#### AC-5: budget-gated fallback
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A routed job whose first provider answers `rate-limit` moves to the next eligible candidate and completes; both steps are on the job and its receipt, each provider got the requests asserted, and the budget ledger settles once. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "moves a rate-limited routed job to the next eligible candidate and completes, with both steps on the job and its receipt and the ledger settled once" |
+| When the remaining budget does not cover the next candidate's estimate, the job fails with `BUDGET_EXCEEDED` naming the candidate, its estimate and the remaining amount, and the candidate gets no request. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "fails with BUDGET_EXCEEDED naming the candidate, its estimate and the remaining amount when the budget does not cover the next candidate, and sends it nothing" |
+| When the request's maximum cost leaves no other candidate, the job fails with the provider's error and a `no_candidate` step. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "fails with the provider's error and a no_candidate step when the request's maximum cost leaves no other candidate" |
+| A non-retryable kind never falls back; an ambiguous kind (the provider may have billed it) does not either, keeps its hold committed and records why. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "does not fall back on a non-retryable kind", "does not fall back on an ambiguous kind, keeps its hold committed and records why" |
+| A fallback candidate over the approval threshold waits in `waiting_approval` and gets no request until approved. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "holds a fallback candidate over the approval threshold in waiting_approval and sends it nothing until approved" |
+| A rate-limited video submit falls back to the next preferred provider and its result is collected. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "falls back from a rate-limited video submit to the next preferred provider and collects its result" |
+| In the store, one commit releases the failed attempt's hold and reserves the candidate's, counting the released hold as gone, and a reservation that does not fit leaves the job and its hold untouched. | UNIT-VERIFIED | `jobs/budget.test.ts`: "releases a failed attempt's hold and reserves the fallback candidate's in one commit, counting the released hold as gone", "leaves the job and its open hold untouched when the fallback candidate's reservation does not fit" |
+| The `fallback` edge moves a running or submitting job only back to `queued` or `waiting_approval`, as a new attempt. | UNIT-VERIFIED | `jobs/states.test.ts`: "moves a running or submitting job back to queued or waiting_approval only as a routing fallback, a new attempt" |
+
+#### AC-6: determinism and parity
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The same inputs give a deep-equal, JSON-identical decision. | UNIT-VERIFIED | `execution/routing.test.ts`: "is deterministic: the same inputs give a deep-equal, JSON-identical decision" |
+| Validate twice, estimate and the receipt of the same request give the same decision. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "returns the same decision from validate, estimate and the receipt, on repeated runs" |
+| `vibe operation validate\|estimate --json` (in process through the command), the MCP tools and HTTP, each asked twice, give a deep-equal decision, and a job submitted over HTTP and its receipt store the same one. | MOCK-VERIFIED | `api/routing-parity.network.test.ts`: "gives a deep-equal decision from validate and estimate on every surface, on repeated runs, and the same on a job and its receipt" |
+| A malformed routing member is the same usage error on every surface and creates no job. | MOCK-VERIFIED | `api/routing-parity.network.test.ts`: "refuses a malformed routing member with the same usage error on every surface" |
+| A routed job stores the decision validate returns and copies it to the receipt; the loopback submit carries the member and refuses a malformed one; a malformed member at submit creates no job. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "stores on a routed job the decision validate returns for the same request, and copies it to the receipt", "carries the routing member over the runtime's loopback submit, and refuses a malformed one there", "refuses a malformed routing member at submit and creates no job" |
+| The MCP `job_submit` tool passes the member through unchanged, and the job and its receipt record the decision `operation_validate` returns. | MOCK-VERIFIED | `tools/manifest/job.test.ts`: "passes through job_submit unchanged: the job keeps it and records the decision operation_validate returns, as does its receipt" |
+| The SDK sends the member with validate, estimate and submit and reads the same decision from each, the job and its receipt. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "sends a routing member with validate, estimate and submit, and reads the same decision back from each, the job and its receipt" |
+
+#### AC-7: bounded local concurrency with backpressure
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| One engine with a concurrency of four and a local limit of two takes six media.transcode jobs and then a cloud image job; observed at every start and release, never more than two local jobs are active, the others wait queued, the cloud job is not held back, and every job completes. | LOCAL-INTEGRATION-VERIFIED | `runtime/local-concurrency.ffmpeg.test.ts`: "never runs more local jobs than the local limit, queues the rest, does not hold back a cloud job, and completes them all" (skipped where FFmpeg is absent, by the existing convention) |
+| The default limit follows the documented formula, an option is taken within the concurrency, and one that is not a positive integer or is above it is refused. | UNIT-VERIFIED | `runtime/local-resources.test.ts`: "%d CPUs, %d GiB, concurrency %d: %d", "takes an option as given within concurrency, and refuses one that is not a positive integer or is above it" |
+| The runtime (`startRuntime`, behind `vibe runtime start`) refuses such a value before anything starts. | MOCK-VERIFIED | `api/runtime-capabilities.test.ts`: "refuses a local concurrency that is not a positive integer or is above the concurrency, before anything starts" |
+
+#### AC-8: placement policies
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `local_only` excludes remote candidates and `cloud_only` local ones; `prefer_local` uses the local side when it has an eligible candidate and the cloud only when it has none, and `prefer_cloud` the reverse, each saying which happened; `any` applies the policy across both. | UNIT-VERIFIED | `execution/routing.test.ts`: "local_only excludes remote candidates", "cloud_only excludes local candidates", "prefer_local uses the local side when it has an eligible candidate, and says so", "prefer_local falls back to the cloud only when no local candidate is eligible", "prefer_cloud uses the cloud side first and falls back to local only when it has none", "any applies the selection policy across both sides" |
+| A preference order picks the first listed eligible provider; the mock runs only when named or listed; a routing member without a policy uses the resolver's order. | UNIT-VERIFIED | `execution/routing.test.ts`: "preference picks the first eligible provider in the stated order and marks the rest not_requested", "the mock provider runs only when named: by the request, or in a preference order", "a routing member without a policy uses the resolver's order among eligible candidates" |
+| With a real local candidate, `prefer_local` picks the local endpoint while it is up and the cloud only when it is down, saying so, and `cheapest` picks the free local endpoint. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "prefer_local picks the local endpoint while it is up and the cloud only when it is down, saying so", "picks the local endpoint as the cheapest eligible candidate" |
+
+#### AC-9: routing metadata in the documented contract
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The request schema accepts the routing member and refuses unknown members and values; the receipt schema describes the decision of a routed receipt and of a refusal and refuses malformed ones. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate the routing member of a request and reject unknown members and values", "validate the routing decision of a routed receipt and of a refusal, and reject malformed ones"; the planner's `request and receipt schemas describe routing` check |
+| The committed fixtures, including the routed `m7-routing.json` and the frozen pre-routing `pre-m7.json`, validate with Ajv 2020 strict, and a receipt produced now has the members of its fixture. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the current fixtures validate against the committed receipt schema (Ajv 2020, strict)", "are all committed: a completed and a failed receipt with caller and runtime, one without them, a routed one, one from before routing, and a newer major" |
+| The fixtures are real output, the routed one with its fallback step. | MOCK-VERIFIED | `execution/receipt-compat.test.ts`: "a receipt produced now has the members of the committed fixture of its kind" |
+| The OpenAPI document describes `routing` on validate, estimate, jobs and receipts and the capabilities route, and equals what the generator renders from the served routes. | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)", "documents only method and path pairs the server serves: none is a route 404 or a 405 with a valid token"; the planner's `openapi describes routing and the runtime capabilities route` check |
+| The MCP tools take `routing` as an optional object with the request schema's members, and refuse a member the schema or the contract rejects. | MOCK-VERIFIED | `tools/manifest/job.test.ts`: "is an optional object with the request schema's members on each tool", "refuses a routing member the schema rejects before anything runs, and one only the contract rejects with its USAGE_ERROR on every tool" |
+| The SDK types expose the member, the decision and the capabilities, and the SDK forwards the member on submit. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "forwards the routing member of a submit in the request body"; the types in `packages/sdk/src/types.ts` |
+| `pnpm gen:openapi:check` and `pnpm typecheck` exit 0. | UNVERIFIED | The tester's gate checks; this ledger records no result |
+
+#### AC-10: the runtime reports its local resources
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `GET /v1/runtime/capabilities`, `vibe runtime status --json` (its executor) and the `runtime_status` MCP tool report the same FFmpeg and ffprobe, CPU count, memory, free disk, configured endpoints with reachability and local concurrency limit, the HTTP answer matches the route's schema, and no token, key or endpoint credential appears in any of them. | MOCK-VERIFIED | `api/runtime-capabilities.test.ts`: "are served over HTTP, by runtime status and by the runtime_status tool, the same and with no secret" |
+| With no runtime running, status detects them itself with the derived limit. | MOCK-VERIFIED | `api/runtime-capabilities.test.ts`: "are detected by runtime status itself, with the derived limit, when no runtime is running" |
+| Detection runs the real `ffmpeg -version` and `ffprobe -version` and reads CPU, memory and free disk. | LOCAL-INTEGRATION-VERIFIED | `runtime/local-resources.test.ts`: "reports the FFmpeg tools, CPU count, memory, free disk, endpoints and local concurrency" |
+| An endpoint that does not answer is reported unreachable within the probe timeout, one that answers (a loopback server in the test) as reachable by its origin only, with no credentials, path or query anywhere, and a non-loopback endpoint as invalid without a probe. | MOCK-VERIFIED | `runtime/local-resources.test.ts`: "reports an unreachable endpoint as unreachable within the probe timeout", "reports an endpoint that answers as reachable, by origin only, with no credentials, path or query anywhere", "rejects a non-loopback endpoint as invalid and never probes it" |
+| The SDK reads the capabilities with the limit the runtime was started with, the same as runtime status, and no token. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "reads the runtime's capabilities with the local concurrency it was started with, the same as runtime status reports, and no token" |
+| Started with `pnpm vibe runtime start --state-dir <scratch> --json`, the route and the CLI give these fields live. | UNVERIFIED | The tester runs the keyless command sequence below; this ledger records no result |
+
+#### AC-11: the local generation adapter
+
+The adapter is built: one `ImageGenerator` for an OpenAI-compatible images endpoint on a loopback URL, provider `local` of image.generate; [ADR 0008](../adr/0008-routing-and-placement.md#the-local-image-adapter) records the decision.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| It passes the shared image contract suite: its `describe.each` over `[...IMAGE_GENERATOR_PROVIDERS, "local"]` generates image bytes on its default model, refuses more input images than its edit limit before sending, classifies a bad key and a request that never got a response. | MOCK-VERIFIED | `packages/ai-providers/src/image/image-contract.test.ts`: "%s meets the image contract", "generates image bytes on its default model", "refuses more input images than its edit limit before sending", "classifies a bad key", "classifies a request that never got a response as network" |
+| Its own request shape: base64 at `/v1/images/generations` with the configured model and an explicit size, a path kept in the endpoint, and a reply with no image or a server failure classified as `provider`. | MOCK-VERIFIED | `packages/ai-providers/src/image/image-contract.test.ts`: "the local generator asks for base64 at /v1/images/generations and sends the configured model and an explicit size", "the local generator keeps a path in its endpoint", "the local generator reports a reply with no image, or a server failure, as provider" |
+| Against a simulated endpoint that is up, a run writes the image with provider `local`, cost zero and the routing decision, the estimate is exactly zero, a failed call is a failed receipt with its kind, an unsupported parameter is refused before any request, and a request without a routing member keeps the resolver's provider. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "writes the image, and the receipt says provider local, cost zero, with the routing decision", "estimates a run on the local endpoint at exactly zero", "gives a failed receipt with the error kind when the endpoint fails the call", "refuses a parameter the local provider does not take, before any request", "keeps the resolver's provider for a request with no routing member and no provider" |
+| As a durable job it runs to a zero-cost receipt carrying the decision validate returns. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "runs a local_only job on local to a zero-cost receipt that carries the decision validate returns" |
+| Against the endpoint down, see AC-4. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "fails a local_only request naming the unavailable backend, with zero provider requests" |
+| The capability listing shows `local` only while a valid endpoint is configured, and only the endpoint's origin reaches the listing, the decision and the receipt. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "lists the local provider only while a valid local image endpoint is configured", "reports only the endpoint's origin in the listing, the decision and the receipt" |
+| Only loopback http(s) URLs are accepted, the environment wins over the config, and a probe of a malformed URL never throws. | UNIT-VERIFIED | `runtime/local-resources.test.ts`: "accepts only http(s) URLs on loopback hosts, and the environment wins over the config", "never throws from a probe of a malformed URL" |
+| `pnpm vibe capability list --json` shows no local generation provider when none is configured. | UNVERIFIED | The tester runs it; the listing test above covers the same rule in process |
+
+#### AC-12: reuse, not duplication
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Availability and default order go through `defaultProviderOrder()` (the order `resolveProvider()` itself now uses, in `utils/provider-resolver.ts`) and `hasWorkspaceApiKey()` (the lookup `resolveWorkspaceApiKey()` itself now uses, in `utils/api-key.ts`); prices through `estimateFor()` and the catalog; policy through `evaluatePolicy()`; money through `policy/money.ts`. `execution/routing.ts` holds no provider list, model id or price, and no rule or message claims quality. | UNVERIFIED | Code review of `git diff bf7ec34..HEAD -- packages/cli/src/execution/routing.ts packages/cli/src/execution/execute.ts packages/cli/src/runtime/engine.ts packages/cli/src/utils`; no test asserts the absence of other sources |
+| The local adapter adds no catalog model, no `*Provider.ts` file and no entry in `IMAGE_GENERATOR_PROVIDERS`. | UNVERIFIED | Code review of `packages/ai-providers/src/local-image/` and `packages/ai-providers/src/index.ts` |
+| `pnpm gen:models:check` and `pnpm providers:check` exit 0. | UNVERIFIED | The tester's gate checks; this ledger records no result |
+
+#### AC-13: earlier milestones keep working
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A request without a routing member runs on the resolver's provider as before, with the decision added; a named provider runs as before and keeps the missing-key refusal it always had. | MOCK-VERIFIED | `execution/routing.network.test.ts`: "runs on the resolver's provider as before, with the decision added", "runs a named provider as before, and keeps the missing-key refusal it always had" |
+| In the routing rules, a request with no routing member keeps the named or resolver's provider whatever its eligibility. | UNIT-VERIFIED | `execution/routing.test.ts`: "with no routing member the named or resolver's provider stays the winner, whatever its eligibility" |
+| A job without a routing member does not fall back and fails on its provider as before. | MOCK-VERIFIED | `runtime/routing-fallback.network.test.ts`: "does not fall back for a job without a routing member: it fails on its provider as before" |
+| A version 5 journal opens with its jobs unchanged and no routing and migrates to version 6 by an identity migration; a request hashes its routing member only when it has one, so earlier idempotency keys keep matching. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 5 by an identity migration that names routing and the release-and-reserve step", "opens a hand-written schema version 5 journal with its jobs unchanged and no routing, and migrates it to version 6", "hashes a routing member only when the request has one, and keeps a job's routing decision through reopen" |
+| Every command path listed before M7 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path"; the planner's `existing commands are still listed` check |
+| The `--describe` schemas of `vibe operation validate`, `estimate`, `execute`, `vibe job submit`, `vibe runtime start` and `vibe runtime status` gain the new options and lose none. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates; their snapshots in `commands/__snapshots__/envelope-snapshots.test.ts.snap` gained the routing and `localConcurrency` options, and the only lines removed are the note of `runtime start` and the description and note of `runtime status`, which now name the local limit and the local capabilities |
+| No M1 to M6 assertion was removed or loosened. | UNVERIFIED | The earlier test lines M7 changed are: the `STORE_SCHEMA_VERSION` and journal header expectations in `jobs/workflow-store.test.ts` and `jobs/store.test.ts` (5 to 6, or the constant), and the two `jobs/store.test.ts` names that said "version 5" (now "the current version"); the image contract suite in `packages/ai-providers/src/image/image-contract.test.ts`, whose "edits with input images, up to its limit, refusing more before sending" became "refuses more input images than its edit limit before sending" for every generator and "edits with input images, up to its limit" for the catalog providers, and whose "rejects an unknown model before sending" moved to the catalog block; the receipt fixture test's name and fixture list in `execution/receipt-compat.test.ts`; an added `routing` expectation in `execution/execute.policy.network.test.ts`; and `localConcurrency: 4` on the workflow engine of `workflow/parallel.network.test.ts`, so its mock steps are bounded by the workflow's parallelism as before. The tester reads `git diff 2990c62..HEAD -- '*.test.ts' '*.snap'` and runs the suite |
+| `pnpm -F @vibeframe/cli test:integration` passes. | UNVERIFIED | The tester runs it; this ledger records no result |
+
+#### AC-14: the documents
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| ADR 0008 records the routing member, the decision and its reason codes, the selection rules and tie-breaks, placement and the stricter-of rule, explicit choices, the fallback kinds and why possibly billed kinds do not fall back, the budget and approval gates, the local concurrency rule, the local adapter and its loopback-only rule, and what is not ranked; the migration plan has an M7 slice; this section maps each done-when item to test names; [the execution API page](../execution-api.md) covers the routing fields, `NO_ELIGIBLE_PROVIDER`, the capabilities route, `vibe runtime status --json`, `--local-concurrency` and the local endpoint configuration. | UNVERIFIED | [ADR 0008](../adr/0008-routing-and-placement.md), [the migration plan](../architecture/migration-plan.md), [the execution API page](../execution-api.md#route-by-constraints); no test covers documents; the planner's `ADR 0008 exists`, `M7 sections exist in the ledger and the migration plan` and `no em dash in ADR 0008` checks |
+| Every test name quoted in this section is found with `grep -F` in the file named beside it. | UNVERIFIED | The judge checks it; no test covers documents |
+
+#### AC-15: project checks
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check`, `pnpm gen:openapi:check`, `pnpm agent-sync:check` and `bash scripts/sync-counts.sh --check` exit 0. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+
+### Keyless command sequence
+
+From the repository root after `pnpm install` and `pnpm build`, with no provider key set, `vibe` as the built CLI (`node packages/cli/dist/index.js`) and `$SCRATCH` an empty directory:
+
+```sh
+# Routing without a runtime: every candidate's reason, nothing runs.
+vibe operation estimate image.generate --params '{"prompt":"a red cube","output":"cube.png"}' --routing-policy cheapest --json
+vibe operation validate image.generate --params '{"prompt":"x","output":"x.png"}' --execution local_only --json
+vibe operation validate image.generate --params '{"prompt":"a boat","width":640,"height":360,"output":"boat.png"}' --prefer openai,mock --json
+
+# A runtime with a local limit, its capabilities over HTTP and the CLI.
+vibe runtime start --state-dir "$SCRATCH/state" --api-port 8787 --local-concurrency 2 --json &
+curl -s -H "Authorization: Bearer $(cat "$SCRATCH/state/api-token")" http://127.0.0.1:8787/v1/runtime/capabilities
+vibe runtime status --state-dir "$SCRATCH/state" --json
+
+# A local endpoint that is configured but down: listed, and refused by name under local_only.
+VIBEFRAME_LOCAL_IMAGE_ENDPOINT=http://127.0.0.1:9 vibe capability list --operation image.generate --json
+VIBEFRAME_LOCAL_IMAGE_ENDPOINT=http://127.0.0.1:9 vibe operation validate image.generate --params '{"prompt":"x","output":"x.png"}' --execution local_only --json
+```
+
+The first two print `NO_ELIGIBLE_PROVIDER` with `data.routing` (`missing_key` with each catalog estimate, then `placement`); the third prints a decision whose winner is `mock` by preference.
+[The execution API page](../execution-api.md#route-by-constraints) walks the same over HTTP, including a routed job and its receipt.
+
+### Not built in M7
+
+These are out of scope for M7 and are not claimed anywhere above:
+
+- quality-, latency- or history-based routing, and any use of past executions to choose a provider;
+- provider health scoring, rate-limit tracking and circuit breakers;
+- GPU or acceleration-backend detection, GPU scheduling, and a new inference engine;
+- more than one local generation adapter, and local adapters for operations other than image.generate;
+- routing in the legacy `vibe generate` and `vibe build` paths, which keep their provider flags;
+- fallback for synchronous `vibe operation execute`;
+- fallback on provider error kinds that may have been billed (`timeout`, `network`, `provider`) on a remote provider (an attempt that ran on this machine falls back, see the fixes below);
+- outcome contracts, evaluation loops and quality-driven retries, and secure remote runtime work;
+- verification against a live paid provider or a real local model server.
+
+### Fixes after the M7 gate
+
+The M7 review left seven non-blocking findings; six needed a change, and one (the written local image not matching its extension) proved already handled by the image writer and now has a test.
+Each changed row has a test that fails on the gated code and passes now.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe schema` types the decimal-string money options (`--max-cost-usd` of `vibe operation validate\|estimate\|execute` and `vibe job submit`, `--max-spend` and `--approval-threshold` of `vibe policy set`) as strings, the type their parsers accept, so a `--stdin` payload built from the schema is not refused. | UNIT-VERIFIED | `commands/schema-money.test.ts` |
+| A request with no routing member does not probe the local image endpoint, which the resolver never picks; the local candidate is reported `not_requested` with that reason. A routed request still probes it, and candidates are checked concurrently. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "does not probe the local endpoint for a request with no routing member, which the resolver never sends there" |
+| The user config that names local endpoints is read and parsed once per change of the file (path, size, mtime), not on every capability lookup. | UNIT-VERIFIED | `execution/local-endpoints-cache.test.ts` |
+| The local, OpenAI and Grok image adapters label each image with the type its bytes are (PNG, JPEG, WebP, GIF), not a fixed one. | MOCK-VERIFIED | `image/image-contract.test.ts` (ai-providers): "labels each image with the type its bytes are, not a fixed one" |
+| An image the local endpoint returns in another format is written in the format the output path names, and the receipt's MIME type matches the file. | LOCAL-INTEGRATION-VERIFIED | `execution/local-image.network.test.ts`: "writes the format the output names when the endpoint returns another, so the file matches its declared type" (FFmpeg converts) |
+| A `prefer_local` job whose local endpoint drops mid-call (`network`) falls back to a cloud candidate within budget and approval, because a run on this machine cannot have billed; a remote provider's ambiguous failure still does not fall back. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "moves a prefer_local job to the cloud when the local endpoint drops mid-call, since a local run cannot have billed" |
+| The `operation_estimate` tool and `estimateOperation` say what routing checks (which providers have a key, whether a local endpoint answers) instead of "checks no key"; the API guide says a `routing_decided` event is recorded only for a job submitted with a routing member. | UNVERIFIED | Wording only: `tools/manifest/operation.ts`, `execution/execute.ts`, `docs/execution-api.md` |

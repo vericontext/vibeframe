@@ -14,6 +14,7 @@ import {
   TERMINAL_STATES,
   TRANSITIONS,
   canTransition,
+  isRetryTransition,
   type JobState,
 } from "./states.js";
 
@@ -103,12 +104,33 @@ describe("job state transition table", () => {
     }
     for (const from of JOB_STATES) {
       if (["failed", "cancelled", "unknown_external_state"].includes(from)) continue;
+      // A routing fallback waits for approval with its own gating reason (below).
+      const fallbackFrom = from === "running" || from === "submitting";
       for (const reason of REASONS) {
         expect(canTransition(from, "waiting_approval", reason), `${from} (${reason ?? "none"})`).toBe(
-          false
+          fallbackFrom && reason === "fallback"
         );
       }
     }
+  });
+
+  it("moves a running or submitting job back to queued or waiting_approval only as a routing fallback, a new attempt", () => {
+    for (const from of ["running", "submitting"] as const) {
+      for (const to of ["queued", "waiting_approval"] as const) {
+        for (const reason of REASONS) {
+          expect(canTransition(from, to, reason), `${from} -> ${to} (${reason ?? "none"})`).toBe(reason === "fallback");
+        }
+      }
+    }
+    for (const from of JOB_STATES) {
+      if (from === "running" || from === "submitting") continue;
+      for (const to of JOB_STATES) {
+        expect(canTransition(from, to, "fallback") && TRANSITIONS[from].find((e) => e.to === to)?.reason === "fallback").toBe(false);
+      }
+    }
+    expect(isRetryTransition("fallback")).toBe(true);
+    expect(isRetryTransition("retry")).toBe(true);
+    expect(isRetryTransition("approved")).toBe(false);
   });
 
   it("separates terminal and slot-holding states", () => {

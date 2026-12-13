@@ -13,6 +13,38 @@
       "type": "string",
       "minLength": 1
     },
-    "params": { "type": "object" }
+    "params": { "type": "object" },
+    "routing": {
+      "description": "How to choose the provider when params names none: a selection policy, where the request may run, and the most it may cost. A provider named in params is honoured or refused, never replaced. The decision is described by ../execution/receipt.schema.json#/$defs/routingDecision.",
+      "$ref": "#/$defs/routing"
+    }
+  },
+  "$defs": {
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "policy": {
+          "description": "cheapest: the lowest catalog estimate among eligible providers. preference: the first eligible provider in prefer. Default: the resolver's order, or preference when prefer is given.",
+          "enum": ["cheapest", "preference"]
+        },
+        "prefer": {
+          "description": "Provider ids, most preferred first; each must be listed for the operation.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "execution": {
+          "description": "Where the request may run. A request cannot loosen a localOnly policy. Default any.",
+          "enum": ["local_only", "cloud_only", "prefer_local", "prefer_cloud", "any"]
+        },
+        "maxCostUsd": {
+          "description": "The most one run may cost, as a decimal string of USD; a provider priced above it, or not priced, is not eligible.",
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+        }
+      }
+    }
   }
 }

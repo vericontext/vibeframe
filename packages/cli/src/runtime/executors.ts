@@ -28,6 +28,7 @@ import { callApi, type RuntimeTarget } from "../api/client.js";
 import { apiUrlOf } from "../api/config.js";
 import { executorFailure, jobError, policyError, usageError, type ExecutorFailure } from "../commands/output.js";
 import { callerContextProblem, type CallerContext } from "../execution/contract.js";
+import type { RoutingRequest } from "../execution/routing.js";
 import { runtimeLiveness } from "../jobs/lock.js";
 import { policyPath, readRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { JOB_STATES, isJobState, isTerminalState, type JobState } from "../jobs/states.js";
@@ -36,6 +37,9 @@ import type { BudgetSnapshot } from "../policy/accounting.js";
 import { loadPolicy, unknownCostMode, writePolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { staysInside } from "../utils/path-confine.js";
 import { callRuntime, probeNonce, runtimeStartHint } from "./client.js";
+import { detectLocalResources, resolveLocalConcurrency, type LocalResources } from "./local-resources.js";
+import type { CapabilitiesResult } from "./protocol.js";
+import { DEFAULT_CONCURRENCY } from "./runtime.js";
 
 /** Every executor takes the state directory: flag, else `VIBEFRAME_RUNTIME_DIR`, else the default. */
 export interface StateDirOption {
@@ -163,7 +167,12 @@ async function submitRemote(target: RuntimeTarget, options: JobSubmitOptions): P
   if (!runtime.ok) return runtime.failure;
   const { stateDir, runtimeUrl } = runtime.value;
   const called = await callApi(target, "POST", "/v1/jobs", {
-    body: { operation: options.operation, params: options.params ?? {}, ...(options.caller !== undefined ? { caller: options.caller } : {}) },
+    body: {
+      operation: options.operation,
+      params: options.params ?? {},
+      ...(options.caller !== undefined ? { caller: options.caller } : {}),
+      ...(options.routing !== undefined ? { routing: options.routing } : {}),
+    },
     ...(options.idempotencyKey !== undefined ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
   });
   if (!called.ok) return executorFailure(called.failure);
@@ -197,6 +206,12 @@ export interface JobSubmitOptions extends StateDirOption, RuntimeTargetOption {
    * its events and receipt; its correlationId is what `list` filters by.
    */
   caller?: CallerContext;
+  /**
+   * How to choose the provider when the params name none (see
+   * execution/routing.ts): kept on the job, decided at submit and dispatch,
+   * and the basis of a budget-gated fallback to the next candidate.
+   */
+  routing?: RoutingRequest;
   /** Wait until the job reaches a terminal state (reading the store, not holding the runtime). */
   wait?: boolean;
   /** How long `wait` waits. Default: no limit. */
@@ -230,6 +245,7 @@ export async function executeJobSubmit(options: JobSubmitOptions): Promise<JobSu
     via: options.via,
     ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
     ...(options.caller !== undefined ? { caller: options.caller } : {}),
+    ...(options.routing !== undefined ? { routing: options.routing } : {}),
   });
   if (!called.ok) return executorFailure(called.failure);
   const { job, replay } = called.result as { job: Job; replay: boolean };
@@ -554,6 +570,20 @@ export interface RuntimeStatusResult {
   counts: Record<JobState, number>;
   /** How to start a runtime on this directory, when none is running. */
   startHint?: string;
+  /**
+   * What the machine can run locally, with the local concurrency limit: the
+   * running runtime's own, else detected here with the limit a runtime
+   * started with the default concurrency would derive. No secret is in it.
+   */
+  capabilities: LocalResources;
+}
+
+/** The running runtime's capabilities, or null when it cannot say (it stopped in between, or predates the method). */
+async function runtimeCapabilities(stateDir: string): Promise<LocalResources | null> {
+  const called = await callRuntime(stateDir, "capabilities");
+  if (!called.ok) return null;
+  const { capabilities } = called.result as Partial<CapabilitiesResult>;
+  return capabilities && typeof capabilities === "object" ? capabilities : null;
 }
 
 export async function executeRuntimeStatus(options: StateDirOption = {}): Promise<RuntimeStatusResult> {
@@ -561,6 +591,9 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
   const liveness = await runtimeLiveness(stateDir, probeNonce);
   const counts = readStore(stateDir, (store) => store.countsByState());
   const runtimeId = readRuntimeId(stateDir);
+  const capabilities =
+    (liveness.running ? await runtimeCapabilities(stateDir) : null) ??
+    (await detectLocalResources(stateDir, { localConcurrency: resolveLocalConcurrency(DEFAULT_CONCURRENCY) }));
   return {
     success: true,
     running: liveness.running,
@@ -571,5 +604,6 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
     ...(runtimeId !== undefined ? { runtimeId } : {}),
     counts,
     ...(liveness.running ? {} : { startHint: runtimeStartHint(stateDir) }),
+    capabilities,
   };
 }

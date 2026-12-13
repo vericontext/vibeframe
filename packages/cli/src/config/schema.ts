@@ -54,6 +54,15 @@ export interface VibeConfig {
    * its token is, never the token itself.
    */
   runtimes?: Record<string, RuntimeProfile>;
+
+  /**
+   * Local generation endpoints on this machine, read from the user config
+   * only (`execution/local-endpoints.ts`): http(s) URLs on a loopback host.
+   * `VIBEFRAME_LOCAL_IMAGE_ENDPOINT` wins over `image`.
+   */
+  localEndpoints?: {
+    image?: string;
+  };
 }
 
 /**

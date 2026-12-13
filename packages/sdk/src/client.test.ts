@@ -172,6 +172,55 @@ describe("the SDK against a runtime from the built CLI", () => {
     expect((await client.jobs.list()).jobs).toHaveLength(4);
   });
 
+  it("sends a routing member with validate, estimate and submit, and reads the same decision back from each, the job and its receipt", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    // No provider named: routing chooses. The mock provider runs only when a request names it, here in prefer.
+    const params = { prompt: "a paper boat at dawn", width: 64, height: 36, output: "routed.png" };
+    const routing = { prefer: ["mock"], execution: "prefer_local" as const };
+
+    const validated = await client.operations.validate({ operation: "image.generate", params, routing });
+    expect(validated.provider).toBe("mock");
+    expect(validated.routing).toMatchObject({ version: "1", policy: "preference", prefer: ["mock"], winner: { provider: "mock", location: "local" } });
+    expect(validated.routing.candidates.find((candidate) => candidate.provider === "mock")).toMatchObject({ eligible: true, reason: { code: "eligible" } });
+    expect((await client.operations.estimate({ operation: "image.generate", params, routing })).routing).toEqual(validated.routing);
+
+    const submitted = await client.jobs.submit({ operation: "image.generate", params, routing });
+    expect(submitted.job.request.routing).toEqual(routing);
+    expect(submitted.job.routing).toEqual(validated.routing);
+    const job = await client.jobs.wait(submitted.job.id, { timeoutMs: 30_000 });
+    expect(job).toMatchObject({ state: "completed", provider: "mock" });
+    expect(job.routing).toEqual(validated.routing);
+    expect((await client.receipts.forJob(job.id)).routing).toEqual(validated.routing);
+
+    // A request no candidate can serve: NO_ELIGIBLE_PROVIDER with every candidate's reason, and no job.
+    const refused = await apiError(client.jobs.submit({ operation: "image.generate", params, routing: { execution: "cloud_only" } }));
+    expect(refused).toMatchObject({ status: 422, code: "NO_ELIGIBLE_PROVIDER" });
+    const decision = refused.data?.routing as { winner: unknown; candidates: Array<{ eligible: boolean }> } | undefined;
+    expect(decision?.winner).toBeNull();
+    expect(decision?.candidates.every((candidate) => !candidate.eligible)).toBe(true);
+    expect((await client.jobs.list()).jobs.map((listed) => listed.id)).toEqual([job.id]);
+  });
+
+  it("forwards the routing member of a submit in the request body", async () => {
+    const bodies: unknown[] = [];
+    const client = createClient({
+      baseUrl: "http://127.0.0.1:9",
+      token: "api-token-0123456789abcdef",
+      fetch: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ schemaVersion: "1", job: { id: "job-1" }, replay: false }), { status: 201, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    await client.jobs.submit({ operation: "image.generate", params: { prompt: "x", output: "x.png" }, routing: { policy: "cheapest", maxCostUsd: "0.05" } });
+    await client.jobs.submit({ operation: "image.generate", params: { prompt: "x", output: "x.png" } });
+    expect(bodies).toEqual([
+      { operation: "image.generate", params: { prompt: "x", output: "x.png" }, routing: { policy: "cheapest", maxCostUsd: "0.05" } },
+      { operation: "image.generate", params: { prompt: "x", output: "x.png" } },
+    ]);
+  });
+
   it("throws a VibeFrameApiError with status 401 and a code for a wrong or missing token", async () => {
     const box = sandbox();
     const runtime = await startRuntime(box);
@@ -183,6 +232,30 @@ describe("the SDK against a runtime from the built CLI", () => {
     // Neither request reached the job store.
     const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
     expect((await client.jobs.list()).jobs).toEqual([]);
+  });
+
+  it("reads the runtime's capabilities with the local concurrency it was started with, the same as runtime status reports, and no token", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box, ["--concurrency", "3", "--local-concurrency", "2"]);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+
+    const capabilities = await client.runtimeCapabilities();
+    expect(capabilities.localConcurrency).toEqual({ limit: 2, source: "option" });
+    expect(typeof capabilities.ffmpeg.available).toBe("boolean");
+    expect(typeof capabilities.ffprobe.available).toBe("boolean");
+    expect(capabilities.cpuCount).toBeGreaterThanOrEqual(1);
+    expect(capabilities.memory.totalBytes).toBeGreaterThan(0);
+    expect(Array.isArray(capabilities.localEndpoints)).toBe(true);
+    expect(JSON.stringify(capabilities)).not.toContain(runtime.apiToken);
+
+    const status = await runCli(box, ["runtime", "status", "--state-dir", box.stateDir, "--json"]);
+    expect(status.code, status.stderr).toBe(0);
+    expect(status.stdout).not.toContain(runtime.apiToken);
+    const reported = (JSON.parse(status.stdout) as { data: { running: boolean; capabilities: typeof capabilities } }).data;
+    expect(reported.running).toBe(true);
+    expect(reported.capabilities.localConcurrency).toEqual(capabilities.localConcurrency);
+    expect(reported.capabilities.cpuCount).toBe(capabilities.cpuCount);
+    expect(reported.capabilities.ffmpeg).toEqual(capabilities.ffmpeg);
   });
 
   it("throws POLICY_DENIED with status 403 and data.rule for a policy refusal, and creates no job", async () => {

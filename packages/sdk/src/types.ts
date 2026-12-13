@@ -122,6 +122,110 @@ export interface RuntimeRefusal {
   data?: Record<string, unknown>;
 }
 
+// ── routing ────────────────────────────────────────────────────────────────
+
+/** How to choose a provider: the lowest catalog estimate, or the first eligible one in `prefer`. */
+export type RoutingPolicy = "cheapest" | "preference";
+
+/** Where a request may run. */
+export type Placement = "local_only" | "cloud_only" | "prefer_local" | "prefer_cloud" | "any";
+
+/**
+ * A request's `routing` member: how to choose the provider when `params`
+ * names none. Every member is optional; `prefer` without `policy` means
+ * `preference`. A provider named in `params` is honoured or refused, never
+ * replaced.
+ */
+export interface RoutingRequest {
+  policy?: RoutingPolicy;
+  /** Provider ids, most preferred first; each must be listed for the operation. */
+  prefer?: string[];
+  execution?: Placement;
+  /** The most one run may cost, decimal-string USD such as `"0.05"`; a provider priced above it, or not priced, is not eligible. */
+  maxCostUsd?: string;
+}
+
+/** How the winner was chosen: the provider the request named, the resolver's default, or the stated policy. */
+export type RoutingDecisionPolicy = "explicit" | "default" | RoutingPolicy;
+
+/** Why a candidate is or is not eligible. */
+export type RoutingReasonCode =
+  | "eligible"
+  | "named_only"
+  | "not_requested"
+  | "failed_attempt"
+  | "not_listed"
+  | "unsupported_parameter"
+  | "unknown_model"
+  | "retired_model"
+  | "unsupported_request"
+  | "missing_key"
+  | "backend_unavailable"
+  | "placement"
+  | "policy"
+  | "unknown_cost"
+  | "over_max_cost";
+
+export interface RoutingReason {
+  code: RoutingReasonCode;
+  message: string;
+  /** The policy rule that refused the candidate, for `policy`. */
+  rule?: string;
+}
+
+/** One candidate in a routing decision. */
+export interface RoutingCandidate {
+  /** Null for a local operation that runs without a provider. */
+  provider: string | null;
+  model: string | null;
+  location: Location;
+  /** Null when the candidate was not priced. */
+  estimate: CostEstimate | null;
+  eligible: boolean;
+  reason: RoutingReason;
+}
+
+/** One retryable failure of a routed job's attempt, and whether the job moved to the next candidate. */
+export interface RoutingFallbackStep {
+  attempt: number;
+  from: string;
+  to: string | null;
+  /** The provider error kind of the failure. */
+  kind: string;
+  outcome: "taken" | "refused";
+  reason?: "budget" | "no_candidate" | "outcome_unknown";
+  /** Decimal-string USD. */
+  estimateUsd?: string;
+  /** Decimal-string USD. */
+  remainingUsd?: string;
+}
+
+/**
+ * How a request's provider was chosen: every candidate with its
+ * eligibility, reason and estimate, the winner and the rule. The same
+ * request, policy and keys give a deep-equal decision on every surface;
+ * it carries no timestamp or id.
+ */
+export interface RoutingDecision {
+  version: "1";
+  operation: OperationId;
+  requested: { provider: string | null; model: string | null };
+  policy: RoutingDecisionPolicy;
+  prefer?: string[];
+  /** `effective` is `none` when the request asks for cloud only and the policy allows only local work. */
+  placement: { requested: Placement | null; policyLocalOnly: boolean; effective: Placement | "none" };
+  maxCostUsd?: string;
+  /** In the capability descriptor's order. */
+  candidates: RoutingCandidate[];
+  /** Null when no candidate is eligible. */
+  winner: { provider: string | null; model: string | null; location: Location } | null;
+  rule: string;
+  /** Under prefer_local / prefer_cloud: true when the other side's candidate was used. */
+  placementFallback?: boolean;
+  /** On a durable job: each retryable failure and whether the job moved on. */
+  fallback?: RoutingFallbackStep[];
+}
+
 // ── operations ─────────────────────────────────────────────────────────────
 
 /** An execution request. */
@@ -129,6 +233,8 @@ export interface OperationRequest {
   /** An `OperationId`; a string, so the runtime (not the client) refuses one it does not serve. */
   operation: string;
   params?: Record<string, unknown>;
+  /** How to choose the provider when `params` names none. */
+  routing?: RoutingRequest;
   /** An absolute directory inside one of the runtime's allowed roots; default a runtime-owned workspace. */
   cwd?: string;
 }
@@ -141,6 +247,8 @@ export interface ValidatedOperation {
   executionMode: ExecutionMode;
   decision: PolicyDecision;
   estimate: CostEstimate;
+  /** How the provider was chosen; a job submitted with the same request records the same decision. */
+  routing: RoutingDecision;
 }
 
 export interface OperationEstimate {
@@ -154,6 +262,8 @@ export interface OperationEstimate {
   decision: PolicyDecision | null;
   /** The refusal the policy would give; null when it would not refuse. */
   refusal: RuntimeRefusal | null;
+  /** How the provider was chosen; equal to what `validate` returns for the same request. */
+  routing: RoutingDecision;
 }
 
 // ── receipts ───────────────────────────────────────────────────────────────
@@ -231,6 +341,8 @@ export interface Receipt {
     reservation: Reservation | null;
     cost: { status: "estimated" | "reserved" | "committed" | "confirmed" | "unknown"; usd?: string; basis: CostBasis };
   };
+  /** How the provider was chosen; absent on receipts from before routing. */
+  routing?: RoutingDecision;
   error?: { code: string; message: string; kind?: string };
 }
 
@@ -263,6 +375,8 @@ export interface JobRequest {
   params: Record<string, unknown>;
   cwd: string;
   via: JobVia;
+  /** The routing member the job was submitted with; absent when it had none. */
+  routing?: RoutingRequest;
 }
 
 export interface JobHistoryEntry {
@@ -286,6 +400,8 @@ export interface JobError {
   code: string;
   message: string;
   kind?: string;
+  /** Structured detail, when the error has any (a budget refusal of a routing fallback names the candidate and the amounts). */
+  data?: Record<string, unknown>;
 }
 
 export interface Job {
@@ -310,6 +426,8 @@ export interface Job {
   estimate?: CostEstimate;
   reservation?: Reservation | null;
   policy?: PolicyDecision | null;
+  /** How the job's provider was chosen, with any fallback steps; copied to its receipt. Absent on jobs written before routing. */
+  routing?: RoutingDecision;
   workflow?: { runId: string; stepId: string };
   createdAt: string;
   updatedAt: string;
@@ -341,6 +459,13 @@ export interface SubmitJobRequest {
   correlationId?: string;
   /** Your application's context for the job, stored and returned as given (on the job, its events and its receipt). */
   caller?: CallerContext;
+  /**
+   * How to choose the provider when `params` names none. The job records
+   * the decision as `routing`, and after a retryable provider failure may
+   * move to the next eligible candidate when the remaining budget covers
+   * its estimate and the approval policy allows it.
+   */
+  routing?: RoutingRequest;
   /** An absolute directory inside one of the runtime's allowed roots; default a runtime-owned workspace. */
   cwd?: string;
 }
@@ -442,6 +567,41 @@ export interface Health {
   pid: number;
   stateDir: string;
   counts: Partial<Record<JobState, number>>;
+}
+
+// ── runtime capabilities ───────────────────────────────────────────────────
+
+/** A local tool the runtime found, with the version it reports (null when unavailable or unstated). */
+export interface LocalTool {
+  available: boolean;
+  version: string | null;
+}
+
+/** A configured local generation endpoint, by its origin only (no credentials, path or query). */
+export interface LocalEndpointStatus {
+  kind: "image";
+  source: "env" | "config";
+  /** `scheme://host:port`; null when the configured value is not an http(s) URL. */
+  origin: string | null;
+  /** False for a value that is not an http(s) URL on a loopback host; such an endpoint is never used or contacted. */
+  valid: boolean;
+  /** Whether one bounded request got any HTTP answer. */
+  reachable: boolean;
+  /** Why an invalid endpoint is not used. */
+  problem?: string;
+}
+
+/** What the runtime's machine can run locally (`GET /v1/runtime/capabilities`). */
+export interface RuntimeCapabilities {
+  ffmpeg: LocalTool;
+  ffprobe: LocalTool;
+  cpuCount: number;
+  memory: { totalBytes: number; freeBytes: number | null };
+  /** Free space on the file system that holds the runtime's state directory. */
+  disk: { freeBytes: number | null };
+  localEndpoints: LocalEndpointStatus[];
+  /** How many local jobs run at once; more wait queued while remote jobs still start. */
+  localConcurrency: { limit: number; source: "derived" | "option" };
 }
 
 // ── client ─────────────────────────────────────────────────────────────────

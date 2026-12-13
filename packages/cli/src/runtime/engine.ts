@@ -5,7 +5,9 @@
  * A request becomes a job only after the execution contract accepts it
  * (`prepareOperation`); an idempotency key with the same request returns
  * the job it already names. Queued jobs start oldest first while fewer than
- * `concurrency` jobs hold an active state.
+ * `concurrency` jobs hold an active state; of those, at most
+ * `localConcurrency` may be local jobs, and a local job over that limit
+ * stays queued while a later remote job may still start.
  *
  * A sync operation runs inside the engine (`running`) to its receipt. An
  * async one (`video.generate`) is submitted once: `submitting` is persisted
@@ -36,6 +38,20 @@
  * the run has a budget its priced estimate is reserved under that ceiling
  * too, in the same commit, with or without a policy spend limit.
  *
+ * Every job records how its provider was chosen (the routing decision
+ * prepareOperation returns) and its receipt carries the same decision. A
+ * routed job (a request with a routing member that names no provider)
+ * whose attempt fails with a retryable provider error that cannot have
+ * been billed (a retryable kind outside AMBIGUOUS_KINDS) falls back to the
+ * next eligible candidate: the contract decides again with the tried
+ * providers excluded, and one store commit releases the failed attempt's
+ * hold and reserves the candidate's estimate. It does not fall back when
+ * that estimate does not fit the remaining budget (the job fails with
+ * BUDGET_EXCEEDED and nothing reaches the candidate) or no candidate is
+ * left; a candidate the policy holds for approval waits for it. An
+ * ambiguous kind keeps its handling (the provider may have billed it), and
+ * a request that named its provider is never moved to another.
+ *
  * Nothing here sleeps: the runtime calls `tick()` on its interval, and
  * tests call `tick()` and `idle()` themselves.
  */
@@ -45,6 +61,7 @@ import { copyFile, lstat, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import {
+  ProviderError,
   isProviderError,
   priceRecord,
   recordUsage,
@@ -54,15 +71,27 @@ import {
   type VideoJob,
   type VideoJobState,
   type VideoUsage,
+  type ProviderErrorKind,
 } from "@vibeframe/ai-providers";
 
 import { executeVideoGenerate, type VideoGenerateResult } from "../commands/ai-video.js";
 import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
-import { failureFromError, jobError, notFoundError, policyError, providerFailure, type StructuredError } from "../commands/output.js";
+import { failureFromError, jobError, notFoundError, policyError, providerFailure, routingError, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { executionModeOf, getCapability } from "../execution/capabilities.js";
-import type { CallerContext, ExecutionContext, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
-import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, takeCommandFor, writeRootOf, type Outcome } from "../execution/execute.js";
+import type { CallerContext, ExecutionContext, ExecutionRequest, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
+import {
+  buildReceipt,
+  newExecutionId,
+  prepareOperation,
+  receiptAccounting,
+  resolveFileParam,
+  takeCommandFor,
+  writeRootOf,
+  type Outcome,
+  type PreparedOperation,
+} from "../execution/execute.js";
+import type { RoutingDecision, RoutingFallbackStep, RoutingRequest } from "../execution/routing.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
 import {
@@ -104,6 +133,11 @@ const RECOLLECT_CODES: ReadonlySet<string> = new Set([ARTIFACT_INTEGRITY_FAILED,
 /** Submit errors after which the provider may still have the request: it may run and bill it. */
 const AMBIGUOUS_KINDS: ReadonlySet<string> = new Set(["timeout", "network", "provider"]);
 
+/** True when the provider error taxonomy marks `kind` retryable (a pause or another provider may succeed). */
+function retryableKind(kind: string): boolean {
+  return new ProviderError({ kind: kind as ProviderErrorKind, provider: "", message: "" }).retryable;
+}
+
 /** The states a poll advances. */
 const POLLED_STATES: readonly JobState[] = ["waiting_external", "cancel_requested", "collecting"];
 
@@ -128,6 +162,12 @@ export interface JobSubmitInput {
    * workflow orchestrator; the runtime's wire `submit` does not accept it.
    */
   workflow?: { runId: string; stepId: string; budgetUsd: string | null };
+  /**
+   * How to choose the provider when the params name none: checked by the
+   * contract (an invalid member refuses the submit), kept on the job's
+   * request (and in its hash), and decided again at dispatch and retry.
+   */
+  routing?: RoutingRequest;
 }
 
 export type EngineResult<T> = ({ ok: true } & T) | { ok: false; failure: StructuredError };
@@ -144,6 +184,12 @@ export interface JobEngineOptions {
   stateDir: string;
   /** How many jobs may hold an active state at once. */
   concurrency: number;
+  /**
+   * How many of those may be local jobs (an operation that runs on this
+   * machine, or a local provider) at once; a queued local job over it waits
+   * while later remote jobs still start. Default: `concurrency`.
+   */
+  localConcurrency?: number;
   /** How often the runtime ticks the engine (and so polls waiting jobs). */
   pollIntervalMs: number;
   /**
@@ -188,6 +234,8 @@ export interface RecoveryReport {
 
 export interface JobEngine {
   readonly concurrency: number;
+  /** How many local jobs may hold an active state at once (at most `concurrency`). */
+  readonly localConcurrency: number;
   readonly pollIntervalMs: number;
   submit(input: JobSubmitInput): Promise<EngineResult<{ job: Job; replay: boolean }>>;
   cancel(jobId: string): Promise<EngineResult<{ job: Job }>>;
@@ -398,12 +446,56 @@ function maxDurationError(jobId: string, seconds: number, ending: string): JobEr
   };
 }
 
+/** The execution request a job runs: its operation, params and routing member. */
+function requestOf({ operation, params, routing }: JobRequest): ExecutionRequest {
+  return { operation, params, ...(routing !== undefined ? { routing } : {}) };
+}
+
+/** The providers a job already fell back from: routing treats each as not eligible. */
+function triedProviders(job: Job): string[] {
+  return [...new Set((job.routing?.fallback ?? []).filter((step) => step.outcome === "taken").map((step) => step.from))];
+}
+
+/** True when the request is routed: it has a routing member and names no provider. */
+function isRouted(request: JobRequest): boolean {
+  return request.routing !== undefined && typeof request.params.provider !== "string";
+}
+
+/** The job's routing decision with one more fallback step. */
+function withStep(routing: RoutingDecision | undefined, step: RoutingFallbackStep): RoutingDecision | undefined {
+  return routing ? { ...routing, fallback: [...(routing.fallback ?? []), step] } : undefined;
+}
+
+/**
+ * The refusal of a routed job whose dispatch would run elsewhere than the
+ * provider it was accepted (and reserved) for: availability or the policy
+ * changed since. Retrying it decides and reserves again.
+ */
+function rerouted(job: Job, prepared: Extract<PreparedOperation, { ok: true }>): StructuredError | undefined {
+  if (!isRouted(job.request) || prepared.provider === job.provider) return undefined;
+  return routingError(
+    "ROUTING_CHANGED",
+    `Job ${job.id} was accepted for ${job.provider ?? "no provider"}, but routing now picks ${prepared.provider ?? "no provider"}; nothing was sent.`,
+    `Retry it to decide and reserve again: vibe job retry ${job.id}`,
+    { jobId: job.id, accepted: job.provider, now: prepared.provider, routing: prepared.routing },
+  );
+}
+
+/** A fallback step the job did not take. */
+function refusedStep(job: Job, kind: string, reason: RoutingFallbackStep["reason"], to: string | null = null, amounts: { estimateUsd?: string; remainingUsd?: string } = {}): RoutingFallbackStep {
+  return { attempt: job.attempts, from: job.provider ?? "unknown", to, kind, outcome: "refused", ...(reason ? { reason } : {}), ...amounts };
+}
+
+/** The outcome of a fallback the engine tried: the job moved on, or it fails with this step recorded (and, for a budget refusal, this error). */
+type FallbackResult = { moved: true } | { moved: false; step: RoutingFallbackStep; error?: JobError };
+
 function byAge(a: Job, b: Job): number {
   return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1;
 }
 
 class Engine implements JobEngine {
   readonly concurrency: number;
+  readonly localConcurrency: number;
   readonly pollIntervalMs: number;
   private readonly store: JobStore;
   private readonly stateDir: string;
@@ -426,6 +518,11 @@ class Engine implements JobEngine {
     this.store = options.store;
     this.stateDir = options.stateDir;
     this.concurrency = options.concurrency;
+    const localConcurrency = options.localConcurrency ?? options.concurrency;
+    if (!Number.isInteger(localConcurrency) || localConcurrency < 1 || localConcurrency > options.concurrency) {
+      throw new Error("localConcurrency must be a positive integer not above concurrency");
+    }
+    this.localConcurrency = localConcurrency;
     this.pollIntervalMs = options.pollIntervalMs;
     this.openGenerator = options.openGenerator ?? openWorkspaceVideoGenerator;
     this.now = options.now ?? (() => new Date());
@@ -436,12 +533,13 @@ class Engine implements JobEngine {
     this.runtimeId = options.runtimeId;
   }
 
-  /** What a job's receipt records besides the run itself: the job, its caller context and this runtime. */
-  private receiptOptions(job: Job): { jobId: string; caller?: CallerContext; runtimeId?: string } {
+  /** What a job's receipt records besides the run itself: the job, its caller context, this runtime and the job's routing decision. */
+  private receiptOptions(job: Job): { jobId: string; caller?: CallerContext; runtimeId?: string; routing?: RoutingDecision } {
     return {
       jobId: job.id,
       ...(job.caller !== undefined ? { caller: job.caller } : {}),
       ...(this.runtimeId !== undefined ? { runtimeId: this.runtimeId } : {}),
+      ...(job.routing !== undefined ? { routing: job.routing } : {}),
     };
   }
 
@@ -466,7 +564,13 @@ class Engine implements JobEngine {
   async submit(input: JobSubmitInput): Promise<EngineResult<{ job: Job; replay: boolean }>> {
     if (this.stopped) return { ok: false, failure: jobError("RUNTIME_ERROR", "The runtime is stopping and takes no new jobs.") };
     const params = input.params ?? {};
-    const request: JobRequest = { operation: input.operation, params, cwd: resolve(input.cwd), via: input.via };
+    const request: JobRequest = {
+      operation: input.operation,
+      params,
+      cwd: resolve(input.cwd),
+      via: input.via,
+      ...(input.routing !== undefined ? { routing: input.routing } : {}),
+    };
     const requestHash = hashJobRequest(request);
     const key = input.idempotencyKey;
     if (key !== undefined) {
@@ -475,18 +579,19 @@ class Engine implements JobEngine {
     }
 
     // The policy is decided here, in the contract, from the policy file of this runtime's state directory.
-    const prepared = await prepareOperation({ operation: request.operation, params }, { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots });
+    const prepared = await prepareOperation(requestOf(request), { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
 
-    let provider = typeof params.provider === "string" ? params.provider : null;
-    let model = typeof params.model === "string" ? params.model : null;
+    // A routed request names no provider: the job records the one routing chose.
+    const routed = isRouted(request);
+    let provider = routed ? prepared.provider : typeof params.provider === "string" ? params.provider : null;
+    let model = routed ? prepared.model : typeof params.model === "string" ? params.model : null;
     let cost: ReceiptCost | null = null;
     if (prepared.mode === "async") {
       provider = prepared.plan.provider;
       model = prepared.plan.model;
       try {
-        const usd = await prepared.plan.expectedCostUsd();
-        if (usd !== undefined) cost = { usd, currency: "USD", basis: "estimate", verified: false };
+        cost = await this.expectedCost(prepared);
       } catch (error) {
         return { ok: false, failure: failureFromError(error, `${request.operation} refused`) };
       }
@@ -519,16 +624,41 @@ class Engine implements JobEngine {
         ...(run ? { workflow: { runId: run.runId, stepId: run.stepId } } : {}),
         ...(correlationId !== undefined ? { correlationId } : {}),
         ...(input.caller !== undefined ? { caller: input.caller } : {}),
+        routing: prepared.routing,
       });
     } catch (error) {
       if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, request.operation) };
       throw error;
     }
+    job = this.recordRouting(job, prepared.routing);
     if (prepared.policy) {
       job = this.recordDecision(job, decision, prepared.estimate);
     }
     this.schedule();
     return { ok: true, job, replay: false };
+  }
+
+  /** What an async plan is expected to cost, as the job's estimate cost; null when it has no figure. */
+  private async expectedCost(prepared: Extract<PreparedOperation, { ok: true }>): Promise<ReceiptCost | null> {
+    if (prepared.mode !== "async") return null;
+    const usd = await prepared.plan.expectedCostUsd();
+    return usd === undefined ? null : { usd, currency: "USD", basis: "estimate", verified: false };
+  }
+
+  /**
+   * Put the routing decision of a request with a routing member on the
+   * job's event log. A request without one runs where it always did; its
+   * decision is on the job and its receipt, and its events are as before.
+   */
+  private recordRouting(job: Job, routing: RoutingDecision): Job {
+    if (job.request.routing === undefined) return job;
+    this.store.appendEvent(job.id, "routing_decided", {
+      policy: routing.policy,
+      winner: routing.winner,
+      rule: routing.rule,
+      candidates: routing.candidates.map((candidate) => ({ provider: candidate.provider, eligible: candidate.eligible, reason: candidate.reason.code })),
+    });
+    return this.store.getJob(job.id) ?? job;
   }
 
   /** Put the policy's decision on the job's event log. */
@@ -563,13 +693,20 @@ class Engine implements JobEngine {
     if (this.stopped) return;
     const counts = this.store.countsByState();
     let active = ACTIVE_STATES.reduce((sum, state) => sum + counts[state], 0);
+    // The local limit binds only when it is below the overall one.
+    const bounded = this.localConcurrency < this.concurrency;
+    let activeLocal = bounded ? this.store.listJobs({ state: [...ACTIVE_STATES] }).filter((job) => this.runsLocally(job)).length : 0;
     const queued = this.store.listJobs({ state: "queued" }).filter((job) => !this.tasks.has(job.id)).sort(byAge);
     for (const job of queued) {
       if (active >= this.concurrency) break;
+      const local = bounded && this.runsLocally(job);
+      // A local job over the local limit stays queued; a later remote job may still take a free slot.
+      if (local && activeLocal >= this.localConcurrency) continue;
       // The provider's mode where it has its own: the mock video provider runs sync, in this process.
       const mode = executionModeOf(job.operation, job.request.params);
       this.launch(job.id, () => (mode === "async" ? this.submitExternal(job) : this.runSync(job)));
       active += 1;
+      if (local) activeLocal += 1;
     }
   }
 
@@ -727,11 +864,11 @@ class Engine implements JobEngine {
     const job = this.store.transition(id, "running", {}, "started");
     await this.hooks.beforeRun?.(job);
     this.check();
-    const { operation, params, cwd, via } = job.request;
+    const { operation } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts });
+    const prepared = await this.prepareAttempt(job, job.attempts, triedProviders(job));
     this.check();
-    const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
+    const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
       this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
       return;
@@ -779,6 +916,20 @@ class Engine implements JobEngine {
     }
     // An output that failed validation was still produced (and billed); a provider error of an ambiguous kind may have been billed.
     const mayHaveBeenBilled = !this.ranLocally(current) && (!outcome.error || AMBIGUOUS_KINDS.has(outcome.error.kind ?? ""));
+    let fallbackError: JobError | undefined;
+    if (receipt.status !== "completed" && outcome.error?.kind !== undefined && this.fallsBack(current, outcome.error.kind)) {
+      // A reported charge is spend: the attempt was billed, so the job does not move to another provider on its own.
+      const charged = reportedCharge(receipt.cost);
+      const billed = charged !== undefined && compare(parseUsd(charged), ZERO) > 0;
+      const fell: FallbackResult = billed
+        ? { moved: false, step: refusedStep(current, outcome.error.kind, "outcome_unknown") }
+        : await this.fallBack(current, outcome.error.kind, outcome.error.message);
+      this.check();
+      if (fell.moved) return;
+      const routing = withStep(current.routing, fell.step);
+      if (routing) receipt = { ...receipt, routing };
+      fallbackError = fell.error;
+    }
     const budget = receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, mayHaveBeenBilled);
     receipt = withAccounting(receipt, accountingFor(current, receipt.cost, budget));
     const artifacts: JobArtifact[] = receipt.outputs.map((o) => ({ hash: o.hash, bytes: o.bytes, mimeType: o.mimeType, path: o.path }));
@@ -789,6 +940,7 @@ class Engine implements JobEngine {
       provider: receipt.provider,
       model: receipt.model,
       ...(receipt.takeId ? { takeId: receipt.takeId } : {}),
+      ...(receipt.routing !== undefined ? { routing: receipt.routing } : {}),
     };
     if (receipt.status === "completed") {
       this.store.transition(id, "completed", patch, "the operation completed", budget);
@@ -796,11 +948,118 @@ class Engine implements JobEngine {
       this.store.transition(
         id,
         "failed",
-        { ...patch, error: receipt.error ?? { code: "EXECUTION_FAILED", message: `${operation} failed` } },
+        { ...patch, error: fallbackError ?? receipt.error ?? { code: "EXECUTION_FAILED", message: `${operation} failed` } },
         "the operation failed",
         budget,
       );
     }
+  }
+
+  /** The contract's checks of a job's attempt `attempts`, with the providers routing must not pick again. */
+  private prepareAttempt(job: Job, attempts: number, excludeProviders: string[]): Promise<PreparedOperation> {
+    const { cwd, via } = job.request;
+    return prepareOperation(requestOf(job.request), {
+      cwd,
+      via,
+      stateDir: this.stateDir,
+      allowedRoots: this.allowedRoots,
+      attempts,
+      ...(excludeProviders.length > 0 ? { excludeProviders } : {}),
+    });
+  }
+
+  /**
+   * Whether a failed attempt is one a routing fallback considers: a routed
+   * request (a routing member, no provider named) on a provider, failing
+   * with a kind the provider error taxonomy marks retryable. An ambiguous
+   * kind is considered only to record why the job does not move.
+   */
+  private fallsBack(job: Job, kind: string): boolean {
+    return isRouted(job.request) && job.provider !== null && retryableKind(kind);
+  }
+
+  /**
+   * After a routed attempt failed retryably: move the job to the next
+   * eligible candidate, or say why it does not. An ambiguous kind (the
+   * provider may have run and billed it) never moves the job off a remote
+   * provider; a run on this machine cannot have billed, so it can. Otherwise the
+   * contract decides again with the tried providers excluded and the next
+   * attempt's number; with a candidate, one commit takes the fallback edge
+   * (to waiting_approval when the policy holds the candidate for approval),
+   * releases the failed attempt's hold and reserves the candidate's
+   * estimate. A reservation that does not fit leaves the job and its hold
+   * as they were, and the job fails with BUDGET_EXCEEDED: nothing reaches
+   * the candidate.
+   */
+  private async fallBack(job: Job, kind: string, message: string): Promise<FallbackResult> {
+    // A run on this machine (the local endpoint, a mock) bills nothing, so an ambiguous failure there is safe to move on from.
+    if (AMBIGUOUS_KINDS.has(kind) && !this.ranLocally(job)) return { moved: false, step: refusedStep(job, kind, "outcome_unknown") };
+    const from = job.provider ?? "unknown";
+    const tried = [...new Set([...triedProviders(job), from])];
+    const { operation } = job.request;
+    const prepared = await this.prepareAttempt(job, job.attempts + 1, tried);
+    this.check();
+    if (!prepared.ok || prepared.provider === null) return { moved: false, step: refusedStep(job, kind, "no_candidate") };
+    const to = prepared.provider;
+    const estimateUsd = prepared.estimate.status === "estimated" ? prepared.estimate.usd : undefined;
+    let cost: ReceiptCost | null;
+    try {
+      cost = await this.expectedCost(prepared);
+    } catch {
+      return { moved: false, step: refusedStep(job, kind, "no_candidate", to, estimateUsd !== undefined ? { estimateUsd } : {}) };
+    }
+    this.check();
+    const current = this.require(job.id);
+    if (current.state !== job.state) return { moved: false, step: refusedStep(job, kind, "no_candidate") };
+
+    const reserve = reservationFor(prepared.estimate, prepared.policy, this.runBudgetOf(current));
+    const budget: TransitionBudget = reserve ? { releaseAndReserve: reserve } : { release: true };
+    const step: RoutingFallbackStep = { attempt: current.attempts, from, to, kind, outcome: "taken", ...(estimateUsd !== undefined ? { estimateUsd } : {}) };
+    const routing: RoutingDecision = { ...prepared.routing, fallback: [...(current.routing?.fallback ?? []), step] };
+    const target = prepared.decision.outcome === "approval_required" ? "waiting_approval" : "queued";
+    let moved: Job;
+    try {
+      moved = this.store.transition(
+        job.id,
+        target,
+        {
+          error: null,
+          cancelError: null,
+          external: null,
+          takeId: null,
+          receipt: null,
+          artifacts: [],
+          usage: null,
+          cost,
+          estimate: prepared.estimate,
+          policy: prepared.decision,
+          provider: to,
+          model: prepared.model,
+          routing,
+        },
+        "fallback",
+        budget,
+      );
+    } catch (error) {
+      if (!(error instanceof JobStoreError) || error.code !== "BUDGET_EXCEEDED") throw error;
+      const refusal = budgetExceeded(error, operation);
+      const remainingUsd = String(error.data?.remaining);
+      const where = refusal.data?.scope === "workflow" ? `the remaining budget of workflow run ${String(error.data?.runId)}` : "the remaining budget";
+      return {
+        moved: false,
+        step: refusedStep(current, kind, "budget", to, { ...(estimateUsd !== undefined ? { estimateUsd } : {}), remainingUsd }),
+        error: {
+          code: "BUDGET_EXCEEDED",
+          message:
+            `${operation} failed on ${from} (${kind}), and the next candidate ${to}${prepared.model ? ` (${prepared.model})` : ""} was not tried: ` +
+            `its estimate of $${String(error.data?.estimate)} does not fit in ${where} of $${remainingUsd} (limit $${String(error.data?.limit)}). Nothing was sent to ${to}.`,
+          data: { ...refusal.data, candidate: { provider: to, model: prepared.model }, failed: { provider: from, kind, message } },
+        },
+      };
+    }
+    this.store.appendEvent(job.id, "routing_fallback", { ...step, model: prepared.model, message, waiting: moved.state === "waiting_approval" ? "approval" : null });
+    if (prepared.policy) this.recordDecision(this.require(job.id), prepared.decision, prepared.estimate);
+    return { moved: true };
   }
 
   // ── async operations: submit ────────────────────────────────────────────
@@ -809,11 +1068,11 @@ class Engine implements JobEngine {
     const id = queued.id;
     // Persisted before the provider is called: a crash from here on is an unknown submit, never a resubmit.
     const job = this.store.transition(id, "submitting", {}, "submitting to the provider");
-    const { operation, params, cwd, via } = job.request;
+    const { operation, cwd, via } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts });
+    const prepared = await this.prepareAttempt(job, job.attempts, triedProviders(job));
     this.check();
-    const refused = prepared.ok ? unapproved(job, prepared.decision, operation) : prepared.failure;
+    const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
       this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
       return;
@@ -887,18 +1146,33 @@ class Engine implements JobEngine {
     }
     const kind = result?.errorKind;
     if (thrown !== undefined || kind === undefined || AMBIGUOUS_KINDS.has(kind)) {
+      // The provider may have the request: a routed job records that it did not move to another candidate.
+      const routing = kind !== undefined && this.fallsBack(current, kind) ? withStep(current.routing, refusedStep(current, kind, "outcome_unknown")) : undefined;
       this.store.transition(
         id,
         "unknown_external_state",
-        { error: { ...mayHaveBilled(id, plan.provider, detail), ...(kind ? { kind } : {}) }, cost: unknownCost },
+        { error: { ...mayHaveBilled(id, plan.provider, detail), ...(kind ? { kind } : {}) }, cost: unknownCost, ...(routing ? { routing } : {}) },
         "the submit's outcome is unknown",
       );
       return;
     }
+    let routing: RoutingDecision | undefined;
+    let fallbackError: JobError | undefined;
+    if (this.fallsBack(current, kind)) {
+      const fell = await this.fallBack(current, kind, detail);
+      this.check();
+      if (fell.moved) return;
+      routing = withStep(current.routing, fell.step);
+      fallbackError = fell.error;
+    }
     this.store.transition(
       id,
       "failed",
-      { error: { code: providerFailure(detail, kind).code, message: detail, kind }, cost: { usd: 0, currency: "USD", basis: "none", verified: false } },
+      {
+        error: fallbackError ?? { code: providerFailure(detail, kind).code, message: detail, kind },
+        cost: { usd: 0, currency: "USD", basis: "none", verified: false },
+        ...(routing ? { routing } : {}),
+      },
       "the provider refused the request",
       { release: true },
     );
@@ -1275,8 +1549,9 @@ class Engine implements JobEngine {
     }
 
     // A new attempt is checked and priced again, and takes its own reservation.
-    const { operation, params, cwd, via } = job.request;
-    const prepared = await prepareOperation({ operation, params }, { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts + 1 });
+    const { operation } = job.request;
+    // A retry of a routed job is decided afresh: every candidate may run again.
+    const prepared = await this.prepareAttempt(job, job.attempts + 1, []);
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
     const current = this.require(jobId);
     if (current.state !== job.state) {
@@ -1287,12 +1562,25 @@ class Engine implements JobEngine {
     // Without a new reservation, a hold the previous attempt kept (it may have been billed) is committed.
     const budget: TransitionBudget | undefined = reserve ? { reserve } : commitHeld(current);
     const target = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
+    const routed = isRouted(current.request) ? { provider: prepared.provider, model: prepared.model } : {};
     let retried: Job;
     try {
       retried = this.store.transition(
         jobId,
         target,
-        { error: null, cancelError: null, external: null, takeId: null, receipt: null, artifacts: [], usage: null, estimate: prepared.estimate, policy: decision },
+        {
+          error: null,
+          cancelError: null,
+          external: null,
+          takeId: null,
+          receipt: null,
+          artifacts: [],
+          usage: null,
+          estimate: prepared.estimate,
+          policy: decision,
+          routing: prepared.routing,
+          ...routed,
+        },
         reason,
         budget,
       );
@@ -1300,6 +1588,7 @@ class Engine implements JobEngine {
       if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, operation) };
       throw error;
     }
+    retried = this.recordRouting(retried, prepared.routing);
     if (prepared.policy) retried = this.recordDecision(retried, decision, prepared.estimate);
     this.schedule();
     return { ok: true, job: this.store.getJob(jobId) ?? retried };
@@ -1497,6 +1786,21 @@ class Engine implements JobEngine {
       }
     }
     return linked;
+  }
+
+  /**
+   * True when a job runs on this machine, for the local concurrency limit:
+   * the location its routing decision gives the provider it runs on (or the
+   * winner), else the `ranLocally` rule.
+   */
+  private runsLocally(job: Job): boolean {
+    const routing = job.routing;
+    if (routing) {
+      const candidate = routing.candidates.find((entry) => entry.provider === (job.provider ?? null));
+      const location = candidate?.location ?? routing.winner?.location;
+      if (location !== undefined) return location === "local";
+    }
+    return this.ranLocally(job);
   }
 
   /** True when an interrupted run cost nothing outside this machine: a local operation, or a mock, free, or local provider. */

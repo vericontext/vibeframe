@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1",
+  "executionId": "exec_mxl6j4ku_d3fcbef5",
+  "operation": "image.generate",
+  "status": "completed",
+  "request": {
+    "provider": "mock",
+    "prompt": "a title card",
+    "width": 48,
+    "height": 24,
+    "output": "card.png"
+  },
+  "provider": "mock",
+  "model": null,
+  "inputs": [],
+  "outputs": [
+    {
+      "role": "output",
+      "path": "/runtime-root/state/workspaces/e7ef81ca4c552e6411247a389e786069/card.png",
+      "hash": {
+        "algorithm": "sha256",
+        "value": "6a57ef91fc9974d038d8b896774cc6ad348a17dc7c68d862c15bc61e94328fdd"
+      },
+      "bytes": 578,
+      "mediaType": "image",
+      "mimeType": "image/png",
+      "width": 48,
+      "height": 24
+    }
+  ],
+  "timing": {
+    "startedAt": "2026-12-13T01:43:06.990Z",
+    "finishedAt": "2026-12-13T01:43:07.002Z",
+    "durationMs": 12
+  },
+  "cost": {
+    "usd": 0,
+    "currency": "USD",
+    "basis": "none",
+    "verified": true
+  },
+  "validation": {
+    "technical": {
+      "status": "passed",
+      "checks": [
+        {
+          "name": "exists",
+          "status": "passed"
+        },
+        {
+          "name": "mime",
+          "status": "passed",
+          "expected": "image/png",
+          "actual": "image/png"
+        },
+        {
+          "name": "dimensions",
+          "status": "passed",
+          "expected": "48x24",
+          "actual": "48x24"
+        }
+      ]
+    },
+    "semantic": {
+      "status": "not-performed"
+    }
+  },
+  "jobId": "job_mxl6j4kl_8d53742a",
+  "caller": {
+    "application": "eikonexus-integration-example",
+    "correlationId": "corr-fixture-completed",
+    "externalProjectRef": "example-project/storyboard-1"
+  },
+  "runtime": {
+    "id": "rt_551cf6b3eae95e3848dbab44b1cb244c"
+  },
+  "accounting": {
+    "policy": {
+      "outcome": "allowed",
+      "rules": []
+    },
+    "reservation": null,
+    "cost": {
+      "status": "confirmed",
+      "usd": "0.00",
+      "basis": "none"
+    }
+  }
+}

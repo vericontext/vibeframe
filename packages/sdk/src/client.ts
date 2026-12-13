@@ -37,6 +37,7 @@ import {
   type OperationRequest,
   type ProviderSummary,
   type Receipt,
+  type RuntimeCapabilities,
   type SubmitJobRequest,
   type SubmitJobResult,
   type SubscribeOptions,
@@ -224,6 +225,11 @@ export class VibeFrameClient {
     return { status, version, runtimeId, pid, stateDir, counts };
   }
 
+  /** What the runtime's machine can run locally: FFmpeg tools, CPU, memory, free disk, local endpoints and the local concurrency limit. */
+  async runtimeCapabilities(): Promise<RuntimeCapabilities> {
+    return (await this.#json<{ capabilities: RuntimeCapabilities }>("GET", "/v1/runtime/capabilities")).capabilities;
+  }
+
   /** Send one request; a non-2xx answer is thrown as a `VibeFrameApiError`. */
   async #send(method: "GET" | "POST", path: string, call: Call = {}): Promise<Response> {
     const headers: Record<string, string> = { [SCHEMA_VERSION_HEADER]: SCHEMA_VERSION, Accept: "application/json", ...call.headers };
@@ -255,13 +261,14 @@ export class VibeFrameClient {
   }
 
   #submit(request: SubmitJobRequest): Promise<SubmitJobResult> {
-    const { idempotencyKey, correlationId, caller, cwd, operation, params } = request;
+    const { idempotencyKey, correlationId, caller, routing, cwd, operation, params } = request;
     const body = {
       operation,
       params,
       ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
       ...(correlationId !== undefined ? { correlationId } : {}),
       ...(caller !== undefined ? { caller } : {}),
+      ...(routing !== undefined ? { routing } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
     };
     return this.#json<SubmitJobResult>("POST", "/v1/jobs", { json: body }).then(({ job, replay }) => ({ job, replay }));

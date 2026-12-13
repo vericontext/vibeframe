@@ -20,7 +20,7 @@ export const budgetCommand = new Command("budget")
   .addHelpText("after", `
 Jobs reserve their estimate against the limit when they are accepted, and
 settle it when they end: committed or confirmed when the work was billed,
-released when it was not. Set the limit with: vibe policy set --max-spend <usd>.
+released when it was not. Set the limit with: vibe policy set --max-spend <amount>.
 
 Examples:
   $ vibe budget show

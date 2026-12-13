@@ -1,6 +1,6 @@
 {
   "schemaVersion": "2",
-  "executionId": "exec_mxl6j4ku_d3fcbef5",
+  "executionId": "exec_mxl9uu31_60749bae",
   "operation": "image.generate",
   "status": "completed",
   "request": {
@@ -16,7 +16,7 @@
   "outputs": [
     {
       "role": "output",
-      "path": "/runtime-root/state/workspaces/e7ef81ca4c552e6411247a389e786069/card.png",
+      "path": "/runtime-root/state/workspaces/c2968f63fa9206b18ec980b163fb905d/card.png",
       "hash": {
         "algorithm": "sha256",
         "value": "6a57ef91fc9974d038d8b896774cc6ad348a17dc7c68d862c15bc61e94328fdd"
@@ -29,9 +29,9 @@
     }
   ],
   "timing": {
-    "startedAt": "2026-12-13T01:43:06.990Z",
-    "finishedAt": "2026-12-13T01:43:07.002Z",
-    "durationMs": 12
+    "startedAt": "2026-12-13T03:16:12.109Z",
+    "finishedAt": "2026-12-13T03:16:12.122Z",
+    "durationMs": 13
   },
   "cost": {
     "usd": 0,
@@ -65,14 +65,85 @@
       "status": "not-performed"
     }
   },
-  "jobId": "job_mxl6j4kl_8d53742a",
+  "jobId": "job_mxl9uu2s_6b89b90f",
   "caller": {
     "application": "eikonexus-integration-example",
     "correlationId": "corr-fixture-completed",
     "externalProjectRef": "example-project/storyboard-1"
   },
   "runtime": {
-    "id": "rt_551cf6b3eae95e3848dbab44b1cb244c"
+    "id": "rt_25e4efda5965376f8d28e78e01e41cdc"
+  },
+  "routing": {
+    "version": "1",
+    "operation": "image.generate",
+    "requested": {
+      "provider": "mock",
+      "model": null
+    },
+    "policy": "explicit",
+    "placement": {
+      "requested": null,
+      "policyLocalOnly": false,
+      "effective": "any"
+    },
+    "candidates": [
+      {
+        "provider": "openai",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "gemini",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "grok",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "mock",
+        "model": null,
+        "location": "local",
+        "estimate": {
+          "status": "estimated",
+          "usd": "0.00",
+          "basis": "none",
+          "source": "mock:mock"
+        },
+        "eligible": true,
+        "reason": {
+          "code": "eligible",
+          "message": "Can run the request."
+        }
+      }
+    ],
+    "winner": {
+      "provider": "mock",
+      "model": null,
+      "location": "local"
+    },
+    "rule": "explicit: the request named mock"
   },
   "accounting": {
     "policy": {

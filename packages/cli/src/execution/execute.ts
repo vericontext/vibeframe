@@ -21,13 +21,20 @@
  *
  * A paid image.generate goes through executeImageGenerate, which records
  * the take; the receipt links that take and copies its cost, so the cost is
- * recorded once. The mock provider and local operations record no take.
+ * recorded once. The mock provider, a configured local image endpoint and
+ * local operations record no take.
  *
  * The execution policy (`<stateDir>/policy.json`) is enforced here and
  * only here: once the provider and model are resolved, and before any key
  * is resolved or any path is checked, the request's catalog estimate goes
  * to evaluatePolicy, so every surface (CLI, MCP, a direct call, a job) gets
  * the same refusal before any provider request.
+ *
+ * Routing happens here too, in the same step (assess): each candidate
+ * provider is checked with the same resolution, key check, estimate and
+ * policy, and routing.ts picks the winner, so every surface gets the same
+ * decision. A request that names a provider, or has no routing member,
+ * runs where it always did; the decision only explains it.
  *
  * The checks are prepareOperation; executeOperation runs what it returns.
  * An async operation (video.generate) passes the same checks but runs only
@@ -41,25 +48,37 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import { findModel, modelLifecycle } from "@vibeframe/ai-providers";
+import { createLocalImageGenerator, findModel, isProviderError, modelLifecycle } from "@vibeframe/ai-providers";
 
 import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
+import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS } from "../commands/_shared/video-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
-import { failureFromError, generalError, httpApiError, notFoundError, policyError, providerFailure, usageError, type StructuredError } from "../commands/output.js";
+import {
+  failureFromError,
+  generalError,
+  httpApiError,
+  notFoundError,
+  policyError,
+  providerFailure,
+  routingError,
+  usageError,
+  type StructuredError,
+} from "../commands/output.js";
 import { InputError, validateOutputPath } from "../commands/validate.js";
 import { artifactsDir, resolveStateDir } from "../jobs/paths.js";
 import type { CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
 import { formatUsd, fromEstimatorUsd } from "../policy/money.js";
 import { evaluatePolicy, isLocalRequest, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { globalTakeStore, readTake, takeStoreFor } from "../takes/take.js";
-import { resolveWorkspaceApiKey } from "../utils/api-key.js";
+import { ApiKeyError, hasWorkspaceApiKey, resolveWorkspaceApiKey } from "../utils/api-key.js";
+import { writeImageFile } from "../utils/image-file.js";
 import { hasControlChars } from "../utils/input-validation.js";
 import { occupied, staysInside } from "../utils/path-confine.js";
-import { resolveProvider } from "../utils/provider-resolver.js";
+import { defaultProviderOrder, resolveProvider } from "../utils/provider-resolver.js";
 import { artifactFor, detectFileMime, mimeForExtension, validateOutput, type ExpectedOutput } from "./artifacts.js";
-import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
+import { IMAGE_OUTPUT_TYPES, LOCAL_IMAGE_PROVIDER, MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
 import {
   CONTRACT_VERSION,
   type Artifact,
@@ -78,11 +97,23 @@ import {
   type ReceiptCost,
   type ValidationCheck,
 } from "./contract.js";
+import { LOCAL_IMAGE_ENDPOINT_ENV, configuredLocalEndpoint, probeEndpoint, type LocalEndpoint } from "./local-endpoints.js";
 import { evenSize, probeMedia, resizeMedia, thumbnailMedia, transcodeMedia } from "./local-media.js";
 import { renderMockPng } from "./mock-image.js";
 import { MOCK_VIDEO_DEFAULT_DURATION_SEC, renderMockVideo } from "./mock-video.js";
 import { estimateFor } from "./estimate.js";
-import { checkVideoImage, planVideoGenerate, resolveVideoTarget, type VideoGeneratePlan, type VideoTarget } from "./video-generate.js";
+import {
+  ROUTING_ONLY_CODES,
+  decideRouting,
+  parseRouting,
+  preExcluded,
+  unlistedPreference,
+  type RoutingCandidateInput,
+  type RoutingDecision,
+  type RoutingReason,
+  type RoutingRequest,
+} from "./routing.js";
+import { checkVideoImage, planVideoGenerate, resolveVideoTarget, type TargetRefusalCode, type VideoGeneratePlan, type VideoTarget } from "./video-generate.js";
 
 type Params = Record<string, unknown>;
 
@@ -102,10 +133,32 @@ export interface Outcome {
 /** A checked request ready to run, a plan for an async operation's job, or the reason it was refused. */
 type Prepared = { failure: StructuredError } | { run: () => Promise<Outcome> } | { plan: VideoGeneratePlan };
 
-/** An image.generate target: the mock provider has no model, a real one a catalog model. */
+/**
+ * A configured local image endpoint, as a target carries it: its origin
+ * (the only part ever reported), the URL to call, and whether it answers,
+ * asked once per resolved target however often the checks ask.
+ */
+interface LocalImageBackend {
+  origin: string;
+  url: string;
+  reachable: () => Promise<boolean>;
+}
+
+/**
+ * An image.generate target: the mock provider has no model, a catalog
+ * provider a catalog model, and a local endpoint no model and its backend.
+ */
 type ImageTarget =
-  | { kind: "image"; provider: string; model: null; location: Location; mock: true }
-  | { kind: "image"; provider: string; model: string; location: Location; mock: false };
+  | { kind: "image"; provider: string; model: null; location: Location; mock: true; local?: undefined }
+  | { kind: "image"; provider: string; model: string; location: Location; mock: false; local?: undefined }
+  | { kind: "image"; provider: string; model: null; location: Location; mock: false; local: LocalImageBackend };
+
+/** A resolved target, or why it was refused: the structured error and its routing reason code. */
+type TargetResolution = { failure: StructuredError; code: TargetRefusalCode } | { target: OperationTarget };
+
+function targetRefusal(failure: StructuredError, code: TargetRefusalCode): { failure: StructuredError; code: TargetRefusalCode } {
+  return { failure, code };
+}
 
 /** A video.generate request on the mock provider: no model, runs here. */
 type MockVideoTarget = { kind: "mock-video"; provider: string; model: null; location: Location; mock: true };
@@ -136,6 +189,8 @@ interface Assessment {
   decision: PolicyDecision;
   /** The policy in force; null when none is configured (or it could not be read and the request is local). */
   policy: ExecutionPolicy | null;
+  /** How the provider was chosen: every candidate with its reason, the winner and the rule. */
+  routing: RoutingDecision;
 }
 
 /**
@@ -274,24 +329,48 @@ function acceptsMime(accepted: readonly string[], mime: string): boolean {
  * descriptor and the catalog: a listed provider, parameters it takes, and
  * (for a real provider) a catalog model that is not retired. No key, no file.
  */
-function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
+function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): TargetResolution {
   const provider = (params.provider as string | undefined) ?? resolveProvider("image")?.name ?? "gemini";
   const entry = descriptor.providers.find((p) => p.id === provider);
   if (!entry) {
-    return refuse(usageError(`Provider "${provider}" is not listed for image.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`));
+    return targetRefusal(usageError(`Provider "${provider}" is not listed for image.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`), "not_listed");
   }
   const unsupported = unsupportedParameter(descriptor, entry, params);
-  if (unsupported) return refuse(unsupported);
+  if (unsupported) return targetRefusal(unsupported, "unsupported_parameter");
   if (entry.mock) return { target: { kind: "image", provider, model: null, location: entry.location, mock: true } };
+  if (provider === LOCAL_IMAGE_PROVIDER) {
+    // Listed only while configured; it may have gone since the descriptor was built.
+    const endpoint = configuredLocalEndpoint("image");
+    if (!endpoint) return targetRefusal(usageError(`Provider "${provider}" is not listed for image.generate: no local image endpoint is configured.`), "not_listed");
+    return { target: { kind: "image", provider, model: null, location: entry.location, mock: false, local: localBackend(endpoint) } };
+  }
 
   const asked = params.model as string | undefined;
   const spec = findModel(provider, "image", asked);
   if (!spec) {
-    return refuse(usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`));
+    return targetRefusal(usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`), "unknown_model");
   }
   const lifecycle = modelLifecycle(spec);
-  if (lifecycle.state === "retired") return refuse(usageError(lifecycle.message));
+  if (lifecycle.state === "retired") return targetRefusal(usageError(lifecycle.message), "retired_model");
   return { target: { kind: "image", provider, model: spec.id, location: entry.location, mock: false } };
+}
+
+/** The backend of a valid configured endpoint; its reachability is probed at most once. */
+function localBackend(endpoint: LocalEndpoint): LocalImageBackend {
+  const url = endpoint.url as string;
+  let probe: Promise<boolean> | undefined;
+  return { origin: endpoint.origin as string, url, reachable: () => (probe ??= probeEndpoint(url)) };
+}
+
+/** The refusal for a local image endpoint that does not answer: it names the endpoint by its origin only. */
+function localBackendDown(origin: string): StructuredError {
+  return {
+    ...generalError(
+      `The local image endpoint at ${origin} is not reachable; nothing ran and no other provider was used.`,
+      `Start the model server at ${origin}, or change ${LOCAL_IMAGE_ENDPOINT_ENV} or localEndpoints.image in the user config.`,
+    ),
+    data: { backend: { provider: LOCAL_IMAGE_PROVIDER, origin } },
+  };
 }
 
 /** The refusal for a parameter the provider `entry` does not take, if the request sets one. */
@@ -304,7 +383,7 @@ function unsupportedParameter(descriptor: CapabilityDescriptor, entry: ProviderD
   return undefined;
 }
 
-function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared {
+function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared | Promise<Prepared> {
   const provider = target.provider;
   const resolved = resolveFileParam("output", params.output as string, ctx, "output");
   if ("failure" in resolved) return refuse(resolved.failure);
@@ -331,6 +410,8 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
       },
     };
   }
+
+  if (target.local) return prepareLocalImage(target.local, output, outputMime, params, ctx);
 
   const asked = params.model as string | undefined;
   const catalogModel = target.model;
@@ -375,6 +456,36 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
               },
             }),
       };
+    },
+  };
+}
+
+/**
+ * image.generate on the configured local endpoint, prepared like the mock:
+ * the endpoint must answer now, the write is exclusive and stays in the
+ * caller's bounds, no take is recorded and nothing is billed. A failed call
+ * is a failed receipt with the error's kind.
+ */
+async function prepareLocalImage(backend: LocalImageBackend, output: string, outputMime: string, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  if (!(await backend.reachable())) return refuse(localBackendDown(backend.origin));
+  const prompt = params.prompt as string;
+  const size = params.size as string | undefined;
+  const sized = size?.match(/^(\d+)x(\d+)$/);
+  const writeRoot = writeRootOf(output, ctx);
+  return {
+    run: async () => {
+      const base = { provider: LOCAL_IMAGE_PROVIDER, model: null, inputs: [], cost: NO_COST };
+      let bytes: Uint8Array;
+      try {
+        const result = await createLocalImageGenerator({ endpoint: backend.url }).createImage({ prompt, ...(size ? { providerOptions: { size } } : {}) });
+        bytes = result.images[0].bytes;
+      } catch (error) {
+        if (!isProviderError(error)) throw error;
+        return { ...base, outputs: [], error: { code: providerFailure(error.message, error.kind).code, message: error.message, kind: error.kind } };
+      }
+      await mkdir(dirname(output), { recursive: true });
+      await writeImageFile(output, Buffer.from(bytes), { exclusive: true, ...(writeRoot !== undefined ? { confineTo: writeRoot } : {}) });
+      return { ...base, outputs: [{ path: output, mimeType: outputMime, ...(sized ? { width: Number(sized[1]), height: Number(sized[2]) } : {}) }] };
     },
   };
 }
@@ -533,11 +644,11 @@ async function prepareInspect(descriptor: CapabilityDescriptor, params: Params, 
 // ── video.generate with the mock provider ─────────────────────────────────
 
 /** A video.generate request named the mock provider: only the parameters it takes. */
-function resolveMockVideoTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
+function resolveMockVideoTarget(descriptor: CapabilityDescriptor, params: Params): TargetResolution {
   const entry = descriptor.providers.find((p) => p.id === MOCK_PROVIDER && p.mock);
-  if (!entry) return refuse(usageError(`Provider "${MOCK_PROVIDER}" is not listed for ${descriptor.operation}.`));
+  if (!entry) return targetRefusal(usageError(`Provider "${MOCK_PROVIDER}" is not listed for ${descriptor.operation}.`), "not_listed");
   const unsupported = unsupportedParameter(descriptor, entry, params);
-  if (unsupported) return refuse(unsupported);
+  if (unsupported) return targetRefusal(unsupported, "unsupported_parameter");
   return { target: { kind: "mock-video", provider: MOCK_PROVIDER, model: null, location: entry.location, mock: true } };
 }
 
@@ -571,7 +682,7 @@ async function prepareMockVideo(descriptor: CapabilityDescriptor, params: Params
 }
 
 /** Resolve what a request runs on (provider, model, location) without a key or a file. */
-function resolveTarget(descriptor: CapabilityDescriptor, params: Params): { failure: StructuredError } | { target: OperationTarget } {
+function resolveTarget(descriptor: CapabilityDescriptor, params: Params): TargetResolution {
   switch (descriptor.operation) {
     case "image.generate":
       return resolveImageTarget(descriptor, params);
@@ -614,8 +725,9 @@ function prepareTarget(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
 /**
  * The receipt of a run: its outputs are hashed and technically validated
  * here, and any failed check fails the receipt. A durable job passes its
- * id, its caller context and the runtime's id, and a run under the policy
- * its accounting; the receipt records them.
+ * id, its caller context and the runtime's id, a run under the policy
+ * its accounting, and a routed run its routing decision; the receipt
+ * records them.
  */
 export async function buildReceipt(
   descriptor: CapabilityDescriptor,
@@ -623,7 +735,7 @@ export async function buildReceipt(
   outcome: Outcome,
   startedAt: Date,
   executionId: string,
-  options: { jobId?: string; caller?: CallerContext; runtimeId?: string; accounting?: ReceiptAccounting } = {},
+  options: { jobId?: string; caller?: CallerContext; runtimeId?: string; accounting?: ReceiptAccounting; routing?: RoutingDecision } = {},
 ): Promise<Receipt> {
   const outputs: Artifact[] = [];
   const checks: ValidationCheck[] = [];
@@ -666,6 +778,7 @@ export async function buildReceipt(
     ...(options.caller ? { caller: { ...options.caller } } : {}),
     ...(options.runtimeId ? { runtime: { id: options.runtimeId } } : {}),
     ...(options.accounting ? { accounting: options.accounting } : {}),
+    ...(options.routing ? { routing: options.routing } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -689,10 +802,17 @@ export function receiptFailure(receipt: Receipt): StructuredError {
   return { ...base, data: { receipt } };
 }
 
-// ── policy ─────────────────────────────────────────────────────────────────
+// ── policy and routing ─────────────────────────────────────────────────────
 
-/** The checks every entry point shares before the policy: the contract version, the operation, and the params against its schema. */
-function checkRequest(request: ExecutionRequest): { failure: StructuredError } | { descriptor: CapabilityDescriptor; params: Params } {
+/** A checked request: its descriptor, its params, and its parsed routing member (null when it has none). */
+interface CheckedRequest {
+  descriptor: CapabilityDescriptor;
+  params: Params;
+  routing: RoutingRequest | null;
+}
+
+/** The checks every entry point shares before the policy: the contract version, the operation, the params against its schema, and the routing member. */
+function checkRequest(request: ExecutionRequest): { failure: StructuredError } | CheckedRequest {
   if (request.schemaVersion !== undefined && request.schemaVersion !== CONTRACT_VERSION) {
     return refuse(usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`));
   }
@@ -704,31 +824,34 @@ function checkRequest(request: ExecutionRequest): { failure: StructuredError } |
   }
   const invalid = checkParameters(descriptor.operation, descriptor.parameters, params);
   if (invalid) return refuse(invalid);
-  return { descriptor, params };
+  if (request.routing === undefined) return { descriptor, params, routing: null };
+  const parsed = parseRouting(request.routing);
+  if ("failure" in parsed) return parsed;
+  const unlisted = unlistedPreference(descriptor.operation, parsed.routing, descriptor.providers.map((p) => p.id));
+  if (unlisted) return refuse(unlisted);
+  return { descriptor, params, routing: parsed.routing };
 }
 
-/** A checked request, its target and estimate, and the policy's verdict on it (a decision, or the refusal). */
+type Verdict = { ok: true; decision: PolicyDecision } | { ok: false; failure: StructuredError };
+
+/** A checked request, its target and estimate, the policy's verdict on it (a decision, or the refusal), and how its provider was chosen. */
 interface Assessed {
   descriptor: CapabilityDescriptor;
   params: Params;
   target: OperationTarget;
   estimate: CostEstimate;
   policy: ExecutionPolicy | null;
-  verdict: { ok: true; decision: PolicyDecision } | { ok: false; failure: StructuredError };
+  verdict: Verdict;
+  routing: RoutingDecision;
 }
 
 /** The decision for a request no policy restricts. */
 const NO_POLICY: PolicyDecision = { outcome: "allowed", rules: [] };
 
-/**
- * Check a request up to the policy and decide on it: the contract checks,
- * the provider and model, the catalog estimate, and the policy of the
- * context's state directory. Resolves no key and touches no file but the
- * policy. A policy that cannot be read refuses only paid remote work; local
- * work and the mock provider go on as if there were no policy.
- */
 /** The rules that depend on the price, which an estimator's refusal leaves undecided. */
 const COST_RULES = new Set(["unknown_cost", "approval_threshold"]);
+
+const UNPRICED: CostEstimate = { status: "unknown", basis: "none", source: "estimator" };
 
 function policyRequest(operation: string, target: OperationTarget, estimate: CostEstimate, ctx: ExecutionContext) {
   return {
@@ -742,15 +865,36 @@ function policyRequest(operation: string, target: OperationTarget, estimate: Cos
   };
 }
 
-async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise<{ failure: StructuredError } | Assessed> {
-  const checked = checkRequest(request);
-  if ("failure" in checked) return checked;
-  const { descriptor, params } = checked;
+const messageOf = (failure: StructuredError): string => failure.message ?? failure.error;
+
+/** The routing reason of a policy refusal, naming its rule. */
+function policyReason(failure: StructuredError): RoutingReason {
+  const rule = failure.data?.rule;
+  return { code: "policy", message: messageOf(failure), ...(typeof rule === "string" ? { rule } : {}) };
+}
+
+/**
+ * What one candidate's own checks found, in the order the contract has
+ * always checked a request: the target against the descriptor and the
+ * catalog, the catalog estimate (a provider that meters its submissions
+ * may refuse the request here, after the policy had its say on what does
+ * not depend on a price), and the policy's verdict. A refusal carries its
+ * structured error and its routing reason.
+ */
+type CandidateCheck =
+  | { ok: true; target: OperationTarget; estimate: CostEstimate; policy: ExecutionPolicy | null; verdict: Verdict }
+  | { ok: false; failure: StructuredError; reason: RoutingReason; target?: OperationTarget };
+
+async function checkCandidate(
+  descriptor: CapabilityDescriptor,
+  params: Params,
+  loaded: ReturnType<typeof loadPolicy>,
+  ctx: ExecutionContext,
+): Promise<CandidateCheck> {
   const resolved = resolveTarget(descriptor, params);
-  if ("failure" in resolved) return resolved;
+  if ("failure" in resolved) return { ok: false, failure: resolved.failure, reason: { code: resolved.code, message: messageOf(resolved.failure) } };
   const target = resolved.target;
 
-  const loaded = loadPolicy(ctx.stateDir ?? resolveStateDir());
   let estimate: CostEstimate;
   try {
     estimate = await estimateFor(descriptor, target.provider, target.model, params);
@@ -758,21 +902,23 @@ async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise
     // A provider that meters its submissions refuses a request it cannot take,
     // unless the policy refuses it first on what does not depend on a price.
     if (loaded.ok) {
-      const unpriced = evaluatePolicy(loaded.policy, policyRequest(descriptor.operation, target, { status: "unknown", basis: "none", source: "estimator" }, ctx));
-      if (!unpriced.ok && !COST_RULES.has(String(unpriced.failure.data?.rule))) return refuse(unpriced.failure);
+      const unpriced = evaluatePolicy(loaded.policy, policyRequest(descriptor.operation, target, UNPRICED, ctx));
+      if (!unpriced.ok && !COST_RULES.has(String(unpriced.failure.data?.rule))) {
+        return { ok: false, failure: unpriced.failure, reason: policyReason(unpriced.failure), target };
+      }
     }
-    return refuse(failureFromError(error, `${descriptor.operation} refused`));
+    const failure = failureFromError(error, `${descriptor.operation} refused`);
+    return { ok: false, failure, reason: { code: "unsupported_request", message: messageOf(failure) }, target };
   }
 
-
   if (!loaded.ok) {
-    const verdict = isLocalRequest(target) ? ({ ok: true, decision: NO_POLICY } as const) : ({ ok: false, failure: loaded.failure } as const);
-    return { descriptor, params, target, estimate, policy: null, verdict };
+    // A policy that cannot be read refuses only paid remote work.
+    const verdict: Verdict = isLocalRequest(target) ? { ok: true, decision: NO_POLICY } : { ok: false, failure: loaded.failure };
+    return { ok: true, target, estimate, policy: null, verdict };
   }
   const verdict = evaluatePolicy(loaded.policy, policyRequest(descriptor.operation, target, estimate, ctx));
   return {
-    descriptor,
-    params,
+    ok: true,
     target,
     estimate,
     policy: loaded.policy,
@@ -780,20 +926,209 @@ async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise
   };
 }
 
+/** Whether a workspace has a key, looked up once per env var for one request. */
+function keyLookup(cwd: string): (envVar: string) => Promise<boolean> {
+  const seen = new Map<string, Promise<boolean>>();
+  return (envVar) => {
+    let found = seen.get(envVar);
+    if (!found) {
+      // A config file that cannot be read counts as no key here; the run reports it if it is chosen.
+      found = hasWorkspaceApiKey(envVar, cwd).catch(() => false);
+      seen.set(envVar, found);
+    }
+    return found;
+  };
+}
+
+/**
+ * What the machine and the workspace lack to run `target`, or null: FFmpeg
+ * for local operations and the mock video provider, an answer from the
+ * configured local image endpoint, the workspace's key for a cloud provider. Resolves no key value and touches no file but the
+ * workspace's config and .env files.
+ */
+async function unavailable(target: OperationTarget, hasKey: (envVar: string) => Promise<boolean>): Promise<{ failure: StructuredError; reason: RoutingReason } | null> {
+  if (target.kind === "local" || target.kind === "mock-video") {
+    if (ffmpegToolsAvailable()) return null;
+    return { failure: FFMPEG_MISSING(), reason: { code: "backend_unavailable", message: "FFmpeg is not installed on this machine." } };
+  }
+  if (target.kind === "image" && target.local) {
+    if (await target.local.reachable()) return null;
+    const origin = target.local.origin;
+    return { failure: localBackendDown(origin), reason: { code: "backend_unavailable", message: `The local image endpoint at ${origin} is not reachable.` } };
+  }
+  if (target.mock) return null;
+  const envVar = target.kind === "image" ? IMAGE_PROVIDER_ENV[target.provider] : VIDEO_PROVIDER_ENV[target.provider];
+  if (!envVar || (await hasKey(envVar))) return null;
+  const label = (target.kind === "image" ? IMAGE_PROVIDER_LABELS : VIDEO_PROVIDER_LABELS)[target.provider] ?? target.provider;
+  return { failure: new ApiKeyError(envVar, label).toStructured(), reason: { code: "missing_key", message: `${envVar} is not configured for this workspace.` } };
+}
+
+/** The resolver category of an operation's providers, for the default order. */
+const RESOLVER_CATEGORY: Partial<Record<OperationId, "image" | "video">> = { "image.generate": "image", "video.generate": "video" };
+
+/** The descriptor's providers in the resolver's order. */
+function defaultOrderOf(descriptor: CapabilityDescriptor): string[] {
+  const category = RESOLVER_CATEGORY[descriptor.operation];
+  if (!category) return [];
+  return defaultProviderOrder(category)
+    .map((candidate) => candidate.name)
+    .filter((id) => descriptor.providers.some((p) => p.id === id));
+}
+
+/** A candidate checked for routing: what decideRouting reads, and what its refusal would be. */
+interface CheckedCandidate {
+  input: RoutingCandidateInput;
+  check?: CandidateCheck;
+  /** The structured error behind `input.problem`, when it has one. */
+  failure?: StructuredError;
+}
+
+/**
+ * Check every candidate of the request: each provider the descriptor
+ * lists (one local candidate without a provider for a local operation),
+ * except those routing leaves out before their checks matter (another was
+ * named or preferred, or the mock provider was not named).
+ */
+async function checkCandidates(
+  checked: CheckedRequest,
+  requested: { provider: string | null },
+  loaded: ReturnType<typeof loadPolicy>,
+  ctx: ExecutionContext,
+  given: CandidateCheck | undefined,
+): Promise<Map<string | null, CheckedCandidate>> {
+  const { descriptor, params, routing } = checked;
+  const hasKey = keyLookup(ctx.cwd);
+  const entries: Array<{ provider: string | null; mock: boolean; location: Location }> =
+    descriptor.providers.length > 0 ? descriptor.providers.map((p) => ({ provider: p.id, mock: p.mock, location: p.location })) : [{ provider: null, mock: false, location: descriptor.location }];
+  const checkEntry = async (entry: (typeof entries)[number]): Promise<CheckedCandidate> => {
+    const base = { provider: entry.provider, model: null, location: entry.location, mock: entry.mock, estimate: null, problem: null };
+    if (preExcluded(entry, requested, routing)) return { input: base };
+    const check =
+      given?.ok && given.target.provider === entry.provider ? given : await checkCandidate(descriptor, entry.provider === null ? params : { ...params, provider: entry.provider }, loaded, ctx);
+    if (!check.ok) return { input: { ...base, model: check.target?.model ?? null, problem: check.reason }, check, failure: check.failure };
+    if (routing === null && check !== given && check.target.kind === "image" && check.target.local) {
+      // Without routing the resolver's provider runs, and the resolver never picks the local endpoint: it is not probed.
+      return { input: { ...base, model: check.target.model, location: check.target.location, estimate: check.estimate, problem: UNROUTED_LOCAL }, check };
+    }
+    const missing = await unavailable(check.target, hasKey);
+    const failure = missing?.failure ?? (check.verdict.ok ? undefined : check.verdict.failure);
+    const problem = missing?.reason ?? (check.verdict.ok ? null : policyReason(check.verdict.failure));
+    return { input: { ...base, model: check.target.model, location: check.target.location, estimate: check.estimate, problem }, check, ...(failure ? { failure } : {}) };
+  };
+  // The candidates are independent, so their checks (a key lookup, a local endpoint probe) run at the same time.
+  const results = await Promise.all(entries.map(checkEntry));
+  return new Map(entries.map((entry, index) => [entry.provider, results[index]]));
+}
+
+/** Why the local endpoint is not a candidate of a request with no routing member; it is not probed. */
+const UNROUTED_LOCAL: RoutingReason = {
+  code: "not_requested",
+  message: "Not checked: a request without routing runs the resolver's provider, which is never the local endpoint. Give routing (execution, policy or prefer) to consider it.",
+};
+
+/** A refusal with the routing decision added to its data. */
+function withRouting(failure: StructuredError, decision: RoutingDecision): StructuredError {
+  return { ...failure, data: { ...(failure.data ?? {}), routing: decision } };
+}
+
+/**
+ * The refusal of a routed request with no winner. A provider the request
+ * named is refused with its own check's error (the one the request always
+ * got), or `PROVIDER_NOT_ELIGIBLE` when only the request's routing
+ * constraints exclude it; it is never replaced. With no provider named,
+ * `NO_ELIGIBLE_PROVIDER`. Each carries the decision in `data.routing`.
+ */
+function routingRefusal(operation: string, decision: RoutingDecision, candidates: Map<string | null, CheckedCandidate>, requested: { provider: string | null }): StructuredError {
+  const named = requested.provider === null ? undefined : decision.candidates.find((candidate) => candidate.provider === requested.provider);
+  if (named) {
+    const failure = candidates.get(named.provider)?.failure;
+    if (failure && !ROUTING_ONLY_CODES.has(named.reason.code)) return withRouting(failure, decision);
+    return routingError(
+      "PROVIDER_NOT_ELIGIBLE",
+      `The request named ${named.provider} for ${operation}, but its routing excludes it: ${named.reason.message} It was not replaced by another provider.`,
+      "Change the request's routing (execution, maxCostUsd), or name another provider.",
+      { reason: named.reason, routing: decision },
+    );
+  }
+  const reasons = decision.candidates.map((candidate) => `${candidate.provider ?? "local"}: ${candidate.reason.code}`).join(", ");
+  // A backend that is down is named in the message itself, which is all a failed job keeps.
+  const down = decision.candidates.filter((candidate) => candidate.reason.code === "backend_unavailable").map((candidate) => ` ${candidate.reason.message}`);
+  return routingError(
+    "NO_ELIGIBLE_PROVIDER",
+    `No provider can run ${operation} under this request (${reasons}). Nothing ran.${down.join("")}`,
+    "Read data.routing.candidates for each candidate's reason, then change the request, its routing or the policy, or configure a provider.",
+    { routing: decision },
+  );
+}
+
+/**
+ * Check a request up to the policy and decide on it: the contract checks,
+ * the routing of its provider, the catalog estimate, and the policy of the
+ * context's state directory. Resolves no key value and touches no file but
+ * the policy and the workspace's key files. A policy that cannot be read
+ * refuses only paid remote work; local work and the mock provider go on as
+ * if there were no policy.
+ *
+ * A request with no routing member resolves as it always has (the provider
+ * it names, else the resolver's) and gets the same refusals; the routing
+ * decision only explains it. A request with one is routed: every candidate
+ * is checked, and the winner runs (see routing.ts).
+ */
+async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise<{ failure: StructuredError } | Assessed> {
+  const checked = checkRequest(request);
+  if ("failure" in checked) return checked;
+  const { descriptor, params, routing } = checked;
+  const loaded = loadPolicy(ctx.stateDir ?? resolveStateDir());
+  const requested = {
+    provider: typeof params.provider === "string" ? params.provider : null,
+    model: typeof params.model === "string" ? params.model : null,
+  };
+
+  const given = routing === null ? await checkCandidate(descriptor, params, loaded, ctx) : undefined;
+  if (given && !given.ok) return refuse(given.failure);
+
+  const candidates = await checkCandidates(checked, requested, loaded, ctx, given);
+  const decision = decideRouting({
+    operation: descriptor.operation,
+    requested,
+    routing,
+    policyLocalOnly: loaded.ok && loaded.policy?.localOnly === true,
+    candidates: [...candidates.values()].map((candidate) => candidate.input),
+    defaultOrder: defaultOrderOf(descriptor),
+    defaultProvider: given?.ok ? given.target.provider : null,
+    ...(ctx.excludeProviders ? { excluded: ctx.excludeProviders } : {}),
+  });
+
+  if (given?.ok) return { descriptor, params, target: given.target, estimate: given.estimate, policy: given.policy, verdict: given.verdict, routing: decision };
+
+  const winner = decision.winner ? candidates.get(decision.winner.provider)?.check : undefined;
+  if (winner?.ok) return { descriptor, params, target: winner.target, estimate: winner.estimate, policy: winner.policy, verdict: winner.verdict, routing: decision };
+
+  // A named provider the policy refuses keeps the policy's refusal, as it always has (prepare refuses, estimate reports it), with the decision beside it.
+  const named = requested.provider === null ? undefined : candidates.get(requested.provider);
+  const namedReason = decision.candidates.find((candidate) => candidate.provider === requested.provider)?.reason;
+  if (named?.check?.ok && !named.check.verdict.ok && namedReason?.code === "policy") {
+    const { target, estimate, policy } = named.check;
+    const verdict: Verdict = { ok: false, failure: withRouting(named.check.verdict.failure, decision) };
+    return { descriptor, params, target, estimate, policy, verdict, routing: decision };
+  }
+  return refuse(routingRefusal(descriptor.operation, decision, candidates, requested));
+}
+
 /**
  * Check one request against the contract and the policy without running
  * it: the contract version, the operation, the params against the
- * descriptor's schema, the provider and model, the policy (on the catalog
- * estimate, before any key is resolved or any path is checked), and then
- * the operation's own checks (paths, inputs, FFmpeg, key). `{ ok: false }`
- * is the refusal `executeOperation` would return for the same request;
- * nothing ran and nothing was written.
+ * descriptor's schema, the routing of its provider, the policy (on the
+ * catalog estimate, before any key is resolved or any path is checked),
+ * and then the operation's own checks (paths, inputs, FFmpeg, key).
+ * `{ ok: false }` is the refusal `executeOperation` would return for the
+ * same request; nothing ran and nothing was written.
  */
 export async function prepareOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<PreparedOperation> {
   const assessed = await assess(request, ctx);
   if ("failure" in assessed) return { ok: false, failure: assessed.failure };
   if (!assessed.verdict.ok) return { ok: false, failure: assessed.verdict.failure };
-  const { descriptor, params, target, estimate, policy } = assessed;
+  const { descriptor, params, target, estimate, policy, routing } = assessed;
   const assessment: Assessment = {
     provider: target.provider,
     model: target.model,
@@ -801,6 +1136,7 @@ export async function prepareOperation(request: ExecutionRequest, ctx: Execution
     estimate,
     decision: assessed.verdict.decision,
     policy,
+    routing,
   };
 
   const prepared = await prepareTarget(descriptor, params, ctx, target);
@@ -857,6 +1193,8 @@ export interface ValidatedOperation {
   executionMode: ExecutionMode;
   decision: PolicyDecision;
   estimate: CostEstimate;
+  /** How the provider was chosen; a job and its receipt record the same decision. */
+  routing: RoutingDecision;
 }
 
 /**
@@ -886,6 +1224,7 @@ export async function validateOperation(
       executionMode: prepared.mode,
       decision: prepared.decision,
       estimate: prepared.estimate,
+      routing: prepared.routing,
     },
   };
 }
@@ -902,14 +1241,18 @@ export interface OperationEstimate {
   decision: PolicyDecision | null;
   /** The refusal the policy would give; null when it would not refuse. */
   refusal: StructuredError | null;
+  /** How the provider was chosen; a request no candidate can run is refused, as validate refuses it. */
+  routing: RoutingDecision;
 }
 
 /**
  * Estimate one request: the contract checks, the provider and model, then
  * the catalog estimate (exactly zero for local work and the mock provider,
  * `unknown` with no amount when the catalog has no price). The policy's
- * verdict is reported, not enforced. Checks no path and no key, runs
- * nothing, writes nothing, reserves nothing.
+ * verdict is reported, not enforced. Checks no path and reads no key
+ * value (routing checks which providers have a key configured, and probes
+ * a configured local endpoint); runs nothing, writes nothing, reserves
+ * nothing.
  */
 export async function estimateOperation(
   request: ExecutionRequest,
@@ -929,6 +1272,7 @@ export async function estimateOperation(
       estimate: assessed.estimate,
       decision: verdict.ok ? verdict.decision : null,
       refusal: verdict.ok ? null : verdict.failure,
+      routing: assessed.routing,
     },
   };
 }
@@ -984,5 +1328,5 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
     return { ok: false, failure: failureFromError(error, `${descriptor.operation} failed`) };
   }
   const accounting = receiptAccounting(prepared.decision, null, outcome.cost);
-  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId, { accounting }) };
+  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId, { accounting, routing: prepared.routing }) };
 }

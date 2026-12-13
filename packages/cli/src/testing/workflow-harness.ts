@@ -50,6 +50,8 @@ export interface WorkflowHarnessOptions {
   /** An execution policy for the state directory. */
   policy?: Record<string, unknown>;
   concurrency?: number;
+  /** How many local jobs (mock and FFmpeg steps) run at once; default: derived from the machine, as for `vibe runtime start`. */
+  localConcurrency?: number;
   hooks?: JobEngineHooks;
 }
 
@@ -89,7 +91,7 @@ export async function openWorkflowHarness(options: WorkflowHarnessOptions = {}):
     const written = writePolicy(stateDir, options.policy);
     if (!written.ok) throw new Error(`policy refused: ${written.failure.error}`);
   }
-  const start = () => startRuntime({ stateDir, pollIntervalMs: 20, ...(options.concurrency ? { concurrency: options.concurrency } : {}), ...(options.hooks ? { hooks: options.hooks } : {}) });
+  const start = () => startRuntime({ stateDir, pollIntervalMs: 20, ...(options.concurrency ? { concurrency: options.concurrency } : {}), ...(options.localConcurrency ? { localConcurrency: options.localConcurrency } : {}), ...(options.hooks ? { hooks: options.hooks } : {}) });
   let runtime = await start();
 
   const harness: WorkflowHarness = {

@@ -64,8 +64,12 @@ export function isTerminalState(state: JobState): boolean {
  * - `reconcile`: the provider was asked about the unknown submit and gave a
  *   definite answer.
  * - `approved`: someone approved a job that waited for approval.
+ * - `fallback`: a routed job's attempt failed with a retryable provider
+ *   error that cannot have been billed, and the engine moves it to the next
+ *   eligible candidate (a new attempt, like a retry). It waits for approval
+ *   when the policy holds that candidate for it.
  */
-export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile", "approved"] as const;
+export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile", "approved", "fallback"] as const;
 export type GatedReason = (typeof GATED_REASONS)[number];
 
 export interface TransitionEdge {
@@ -90,6 +94,9 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
     { to: "cancelled" },
     // A remote paid call interrupted mid-flight: it may have been billed.
     { to: "unknown_external_state" },
+    // The attempt failed retryably and the next routing candidate takes over.
+    { to: "queued", reason: "fallback" },
+    { to: "waiting_approval", reason: "fallback" },
   ],
   submitting: [
     { to: "waiting_external" },
@@ -97,6 +104,9 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
     { to: "collecting" },
     { to: "failed" },
     { to: "unknown_external_state" },
+    // The provider refused the submit retryably and the next routing candidate takes over.
+    { to: "queued", reason: "fallback" },
+    { to: "waiting_approval", reason: "fallback" },
   ],
   waiting_external: [
     { to: "collecting" },
@@ -138,9 +148,9 @@ export function canTransition(from: JobState, to: JobState, reason?: string): bo
   return edge.reason === undefined || edge.reason === reason;
 }
 
-/** True when the edge starts a new attempt (a retry). */
+/** True when the edge starts a new attempt (a retry, or a routing fallback to the next candidate). */
 export function isRetryTransition(reason: string | undefined): boolean {
-  return reason === "retry" || reason === "acknowledged_retry";
+  return reason === "retry" || reason === "acknowledged_retry" || reason === "fallback";
 }
 
 export const INVALID_TRANSITION = "INVALID_TRANSITION";

@@ -339,6 +339,23 @@ function dotenvChain(dir: string): Record<string, string> {
  * throws {@link ApiKeyError}; the key is never stored.
  */
 export async function resolveWorkspaceApiKey(envVar: string, providerName: string, cwd: string): Promise<string> {
+  const key = await workspaceApiKey(envVar, cwd);
+  if (!key) throw new ApiKeyError(envVar, providerName);
+  return key;
+}
+
+/**
+ * True when {@link resolveWorkspaceApiKey} would find a key for `envVar` in
+ * `cwd`: the same lookup, with no prompt, no write to `process.env` and no
+ * error for a missing key. Routing uses it to tell which providers a
+ * workspace can run before any provider is chosen.
+ */
+export async function hasWorkspaceApiKey(envVar: string, cwd: string): Promise<boolean> {
+  return (await workspaceApiKey(envVar, cwd)) !== undefined;
+}
+
+/** The one workspace key lookup behind resolveWorkspaceApiKey and hasWorkspaceApiKey. */
+async function workspaceApiKey(envVar: string, cwd: string): Promise<string | undefined> {
   const providerKey = providerKeyForEnvVar(envVar);
   if (providerKey) {
     const config = await loadConfig({ cwd });
@@ -346,6 +363,5 @@ export async function resolveWorkspaceApiKey(envVar: string, providerName: strin
     if (fromConfig) return fromConfig;
   }
   const key = lookup(launchEnv ?? process.env, envVar) ?? lookup(dotenvChain(cwd), envVar);
-  if (!key) throw new ApiKeyError(envVar, providerName);
-  return key;
+  return key || undefined;
 }

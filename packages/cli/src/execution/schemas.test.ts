@@ -89,6 +89,51 @@ describe("the committed schemas", () => {
     expect(validateRequest({ operation: "media.inspect", params: {}, apiKey: "x" })).toBe(false);
   });
 
+  it("validate the routing member of a request and reject unknown members and values", () => {
+    const request = { operation: "image.generate", params: { prompt: "x", output: "x.png" } };
+    expectValid(validateRequest, { ...request, routing: {} });
+    expectValid(validateRequest, { ...request, routing: { policy: "cheapest", execution: "prefer_local", maxCostUsd: "0.05" } });
+    expectValid(validateRequest, { ...request, routing: { policy: "preference", prefer: ["grok", "gemini"], execution: "local_only" } });
+    expect(validateRequest({ ...request, routing: { policy: "fastest" } })).toBe(false);
+    expect(validateRequest({ ...request, routing: { execution: "edge" } })).toBe(false);
+    expect(validateRequest({ ...request, routing: { maxCostUsd: 0.05 } })).toBe(false);
+    expect(validateRequest({ ...request, routing: { maxCostUsd: "5e-2" } })).toBe(false);
+    expect(validateRequest({ ...request, routing: { prefer: [] } })).toBe(false);
+    expect(validateRequest({ ...request, routing: { quality: "best" } })).toBe(false);
+    expect(validateRequest({ ...request, routing: "cheapest" })).toBe(false);
+  });
+
+  it("validate the routing decision of a routed receipt and of a refusal, and reject malformed ones", async () => {
+    const mock = await receipt("image.generate", { provider: "mock", prompt: "routing", width: 8, height: 8, output: "r.png" });
+    const routing = mock.routing;
+    if (!routing) throw new Error("expected a routing decision on the receipt");
+    expect(routing).toMatchObject({ version: "1", policy: "explicit", winner: { provider: "mock", model: null, location: "local" } });
+    expectValid(validateReceipt, mock);
+
+    // A refusal's decision: no winner, a reason for every candidate, and the request's constraints.
+    const refused = await executeOperation(
+      { operation: "image.generate", params: { prompt: "x", output: "n.png" }, routing: { policy: "cheapest", execution: "prefer_cloud", maxCostUsd: "0.01" } },
+      { cwd, via: "cli" },
+    );
+    if (refused.ok) throw new Error("expected a refusal with no provider key set");
+    const decision = refused.failure.data?.routing;
+    expect(refused.failure.code).toBe("NO_ELIGIBLE_PROVIDER");
+    expectValid(validateReceipt, { ...mock, routing: decision });
+
+    const candidate = routing.candidates[0];
+    expect(validateReceipt({ ...mock, routing: { ...routing, version: "2" } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, policy: "fastest" } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, score: 0.9 } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, maxCostUsd: 0.01 } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, placement: { ...routing.placement, effective: "edge" } } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, candidates: [{ ...candidate, reason: { code: "best_quality", message: "x" } }] } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, candidates: [{ ...candidate, estimate: { status: "unknown", usd: "0.10", basis: "none", source: "x" } }] } })).toBe(false);
+    expect(validateReceipt({ ...mock, routing: { ...routing, candidates: [{ ...candidate, estimate: { status: "estimated", basis: "catalog", source: "x" } }] } })).toBe(false);
+    const withoutRule: Record<string, unknown> = { ...routing };
+    delete withoutRule.rule;
+    expect(validateReceipt({ ...mock, routing: withoutRule })).toBe(false);
+  });
+
   it("validate a mock receipt and reject a malformed one", async () => {
     const mock = await receipt("image.generate", { provider: "mock", prompt: "schema", width: 32, height: 16, output: "m.png" });
     expect(mock.schemaVersion).toBe(CONTRACT_VERSION);

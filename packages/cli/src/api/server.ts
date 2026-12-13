@@ -48,6 +48,7 @@ import { httpApiError, jobError, policyError, usageError, type StructuredError }
 import { CONTRACT_VERSION } from "../execution/contract.js";
 import type { JobStore } from "../jobs/store.js";
 import type { JobEngine } from "../runtime/engine.js";
+import type { LocalResources } from "../runtime/local-resources.js";
 import { tokensEqual } from "../runtime/protocol.js";
 import type { WorkflowOrchestrator } from "../workflow/orchestrator.js";
 import { apiUrlOf, isLoopbackHost, type ApiConfig } from "./config.js";
@@ -70,6 +71,8 @@ export interface ApiDeps {
   stateDir: string;
   /** The runtime's stable id, reported by the health route. */
   runtimeId: string;
+  /** What the runtime's machine can run locally, reported by the runtime capabilities route. */
+  capabilities: () => Promise<LocalResources>;
   log?: (message: string) => void;
   /** Replaces known secrets in what the API sends (bodies, SSE frames, header values); never applied to artifact bytes. */
   redact?: (text: string) => string;
@@ -447,6 +450,7 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
       orchestrator: deps.orchestrator,
       stateDir: deps.stateDir,
       runtimeId: deps.runtimeId,
+      capabilities: deps.capabilities,
       config,
       params,
       query: url.searchParams,

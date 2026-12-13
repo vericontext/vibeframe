@@ -20,6 +20,12 @@
  * Everything the runtime logs, and everything its API answers, passes
  * through one redactor (`utils/redact.ts`) that knows the provider keys in
  * the environment, the API token and the loopback token.
+ *
+ * Local jobs (FFmpeg work, local providers) are bounded by a second limit,
+ * `localConcurrency`, derived from the machine by default
+ * (`deriveLocalConcurrency`) and never above `concurrency`. The runtime
+ * reports what its machine can run locally (`capabilities()`, the
+ * `capabilities` protocol method and `GET /v1/runtime/capabilities`).
  */
 
 import { randomBytes } from "node:crypto";
@@ -28,6 +34,7 @@ import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/confi
 import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
 import { callerContextProblem, type CallerContext } from "../execution/contract.js";
+import { parseRouting } from "../execution/routing.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { ensureRuntimeId, resolveStateDir } from "../jobs/paths.js";
 import { openJobStore, type JobStore, type JobVia } from "../jobs/store.js";
@@ -35,7 +42,8 @@ import { collectSecrets, createRedactor } from "../utils/redact.js";
 import { createWorkflowOrchestrator, type WorkflowOrchestrator } from "../workflow/orchestrator.js";
 import { probeNonce } from "./client.js";
 import { createJobEngine, type JobEngine, type JobEngineHooks, type JobEngineOptions, type RecoveryReport } from "./engine.js";
-import type { PingResult, RuntimeMethod } from "./protocol.js";
+import { detectLocalResources, resolveLocalConcurrency, type LocalConcurrency, type LocalResources } from "./local-resources.js";
+import type { CapabilitiesResult, PingResult, RuntimeMethod } from "./protocol.js";
 import { startRuntimeServer, type HandlerResult, type RuntimeServer } from "./server.js";
 
 export const DEFAULT_CONCURRENCY = 4;
@@ -44,6 +52,8 @@ export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export interface StartRuntimeOptions {
   stateDir?: string;
   concurrency?: number;
+  /** How many local jobs run at once: a positive integer not above `concurrency`. Default: derived from the machine (`deriveLocalConcurrency`). */
+  localConcurrency?: number;
   /** How often the engine ticks: starts queued jobs and polls waiting ones. */
   pollIntervalMs?: number;
   openGenerator?: JobEngineOptions["openGenerator"];
@@ -83,6 +93,10 @@ export interface RuntimeHandle {
   /** The workflow runs a stopped runtime left open, continued at start. */
   readonly workflowRecovery: { runs: string[] };
   readonly api: RuntimeApiHandle;
+  /** The effective local concurrency limit and where it came from. */
+  readonly localConcurrency: LocalConcurrency;
+  /** What this machine can run locally: FFmpeg tools, CPU, memory, disk, local endpoints, and the local concurrency limit. */
+  capabilities(): Promise<LocalResources>;
   /** Graceful: stop intake, let in-flight work finish, close the store, release the lock. */
   stop(): Promise<void>;
   /** For tests: drop everything with no state change and keep the lock file, as a crash would. */
@@ -105,11 +119,15 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** The runtime's request handler: checks each method's params and hands them to the engine or the workflow orchestrator. */
-function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOrchestrator, nonce: string) {
+function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOrchestrator, nonce: string, capabilities: () => Promise<LocalResources>) {
   return async (method: RuntimeMethod, params: Record<string, unknown>): Promise<HandlerResult> => {
     switch (method) {
       case "ping": {
         const result: PingResult = { nonce, pid: process.pid, counts: store.countsByState() };
+        return { ok: true, result };
+      }
+      case "capabilities": {
+        const result: CapabilitiesResult = { capabilities: await capabilities() };
         return { ok: true, result };
       }
       case "submit": {
@@ -125,6 +143,9 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
         const caller = params.caller;
         const callerProblem = caller !== undefined ? callerContextProblem(caller) : undefined;
         if (callerProblem) return bad(callerProblem.message);
+        // A malformed routing member is the caller's usage error, refused before the engine sees it.
+        const routing = params.routing === undefined ? undefined : parseRouting(params.routing);
+        if (routing && "failure" in routing) return { ok: false, error: routing.failure };
         const result = await engine.submit({
           operation,
           params: body as Record<string, unknown>,
@@ -132,6 +153,7 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
           via,
           ...(key ? { idempotencyKey: key as string } : {}),
           ...(caller !== undefined ? { caller: { ...(caller as CallerContext) } } : {}),
+          ...(routing ? { routing: routing.routing } : {}),
         });
         return result.ok ? { ok: true, result: { job: result.job, replay: result.replay } } : { ok: false, error: result.failure };
       }
@@ -212,6 +234,8 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   const log = (message: string) => sink(redact(message));
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("concurrency must be a positive integer");
   if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1) throw new Error("pollIntervalMs must be a positive number");
+  const localConcurrency = resolveLocalConcurrency(concurrency, options.localConcurrency);
+  const capabilities = () => detectLocalResources(stateDir, { localConcurrency });
   // Throws ApiConfigError before anything binds or the lock is taken.
   const apiOptions = checkApiOptions(options.api);
 
@@ -227,6 +251,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
       store,
       stateDir,
       concurrency,
+      localConcurrency: localConcurrency.limit,
       pollIntervalMs,
       openGenerator: options.openGenerator,
       now: options.now,
@@ -242,11 +267,11 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     const workflowRecovery = await workflows.recover();
     const token = randomBytes(32).toString("hex");
     tokens.push(token);
-    server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce) });
+    server = await startRuntimeServer({ token, handle: handlerFor(engine, store, workflows, lock.nonce, capabilities) });
     const apiConfig = resolveApiConfig(stateDir, apiOptions);
     if (apiConfig.token !== null) tokens.push(apiConfig.token);
     if (apiConfig.approvalToken !== null) tokens.push(apiConfig.approvalToken);
-    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, runtimeId, log, redact });
+    api = await startApiServer(apiConfig, { engine, store, orchestrator: workflows, stateDir, runtimeId, capabilities, log, redact });
     await lock.publishEndpoint({ port: server.port, token, api: { host: api.host, port: api.port } });
 
     let timer: NodeJS.Timeout | undefined;
@@ -289,6 +314,8 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
         approvalToken: apiConfig.approvalToken,
         approvalTokenFile: apiConfig.approvalTokenFile,
       },
+      localConcurrency,
+      capabilities,
       async stop() {
         if (!running) return;
         running = false;

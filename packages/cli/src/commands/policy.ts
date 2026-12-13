@@ -186,8 +186,8 @@ policyCommand
   .option("--max-attempts <n>", "The most attempts one job may make, the first included")
   .option("--max-duration <seconds>", "The longest one job may run, in seconds")
   .option("--unknown-cost <mode>", "Unpriced work: allow, approve, or deny (default deny under --max-spend, else allow)")
-  .option("--approval-threshold <usd>", "Requests estimated above this amount wait for approval, e.g. 1.00")
-  .option("--max-spend <usd>", "The shared spend limit of the state directory, e.g. 10.00")
+  .option("--approval-threshold <amount>", "Requests estimated above this amount wait for approval, e.g. 1.00")
+  .option("--max-spend <amount>", "The shared spend limit of the state directory, e.g. 10.00")
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .action((options: PolicySetOptions) => {
     const startedAt = Date.now();

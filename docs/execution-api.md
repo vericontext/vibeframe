@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "HTTP Execution API And SDK"
-description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, curl examples for capabilities, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile."
-tags: [api, sdk, runtime, jobs, security, remote]
+description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, the machine's local resources and the local concurrency limit, curl examples for capabilities, routing by constraints and placement, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile."
+tags: [api, sdk, runtime, jobs, routing, security, remote]
 ---
 
 # HTTP Execution API And SDK
@@ -12,7 +12,7 @@ An application can use it to discover operations, providers and models, validate
 It answers with the same structured error codes as the CLI and the MCP tools, because the same runtime, policy and budget answer all three.
 `@vibeframe/sdk` is a typed TypeScript client for it, and the `vibe job` commands can reach a runtime by its URL too.
 
-The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md), and the caller context, the runtime id and runtime profiles in [ADR 0007](./adr/0007-caller-context-runtime-identity-and-remote-profiles.md).
+The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md), the caller context, the runtime id and runtime profiles in [ADR 0007](./adr/0007-caller-context-runtime-identity-and-remote-profiles.md), and routing, placement and local resources in [ADR 0008](./adr/0008-routing-and-placement.md).
 An application that uses the runtime as its execution backend, possibly on another host, should also read [the integration guide](./integrations/eikonexus.md), which covers caller context, correlation, receipts, compatibility and remote operation end to end.
 
 ## Before you start
@@ -43,7 +43,7 @@ Leave it running, and use a second terminal (with the same variables) for the re
 It prints one JSON line once it accepts requests:
 
 ```text
-{"command":"runtime start","data":{"pid":89399,"host":"127.0.0.1","port":59525,"stateDir":"<scratch>/state","concurrency":4,"apiUrl":"http://127.0.0.1:8787","apiTokenFile":"<scratch>/state/api-token", ...}}
+{"command":"runtime start", ...,"data":{"pid":89399,"host":"127.0.0.1","port":59525,"stateDir":"<scratch>/state","runtimeId":"rt_...","concurrency":4,"localConcurrency":{"limit":4,"source":"derived"}, ...,"apiUrl":"http://127.0.0.1:8787","apiTokenFile":"<scratch>/state/api-token", ...}}
 ```
 
 The API options of `vibe runtime start`:
@@ -104,6 +104,35 @@ curl -s -H "$AUTH" "$URL/v1/health" | jq '{status, version, runtimeId, stateDir}
 `vibe runtime status --json` and the ready line of `vibe runtime start` report it too, and every job receipt carries it as `runtime.id`.
 It is an identifier, not a credential, and opens nothing.
 
+### The machine's local resources
+
+`GET /v1/runtime/capabilities` reports what the runtime's machine can run locally:
+
+```sh
+curl -s -H "$AUTH" "$URL/v1/runtime/capabilities" | jq -c .capabilities
+```
+
+```json
+{"ffmpeg":{"available":true,"version":"8.1"},"ffprobe":{"available":true,"version":"8.1"},"cpuCount":10,"memory":{"totalBytes":17179869184,"freeBytes":3659644928},"disk":{"freeBytes":20922163200},"localEndpoints":[],"localConcurrency":{"limit":4,"source":"derived"}}
+```
+
+- `ffmpeg` and `ffprobe` say whether each tool answers `-version`, and the version it states.
+- `cpuCount`, `memory` and `disk.freeBytes` (on the file system that holds the state directory) are read when asked; a figure that cannot be read is `null`.
+- `localEndpoints` lists each configured local generation endpoint by its origin only, with whether it is valid and whether it answered one bounded request (see [Local image endpoint](#local-image-endpoint)).
+- `localConcurrency` is how many local jobs (FFmpeg work, the mock provider, a local endpoint) run at once, and whether it was `derived` from the machine or given as an `option`.
+
+`vibe runtime status --state-dir "$STATE" --json` returns the same object as `data.capabilities` (with no runtime running, it detects the resources itself and reports the limit a runtime with the default concurrency would derive), and so does the `runtime_status` MCP tool.
+No token, key or endpoint credential appears in any of them.
+
+The local limit defaults to `min(concurrency, max(1, floor(CPUs / 2)), max(1, floor(memory GiB / 2)))`.
+Set it with `--local-concurrency <n>` on `vibe runtime start`; it may not be above `--concurrency`:
+
+```sh
+vibe runtime start --state-dir "$STATE" --api-port 8787 --api-allow-root "$MEDIA" --concurrency 8 --local-concurrency 2 --json
+```
+
+Local jobs over the limit wait in `queued`, and a remote job submitted after them may still start while they wait.
+
 ### Validate and estimate
 
 ```sh
@@ -113,6 +142,103 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$REQ" "$URL/v
 ```
 
 Neither creates a job or writes a file; the mock estimate is exactly `"0.00"`.
+Both answers also carry `routing`, the decision that chose the provider: here `policy: "explicit"`, because the request named `mock`.
+
+### Route by constraints
+
+A request that names no provider may carry a `routing` member instead, on `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs` alike:
+
+| Member | Values |
+| --- | --- |
+| `policy` | `cheapest` (the lowest catalog estimate among eligible providers) or `preference` (the first eligible provider in `prefer`) |
+| `prefer` | provider ids, most preferred first; without `policy` it means `preference` |
+| `execution` | `local_only`, `cloud_only`, `prefer_local`, `prefer_cloud` or `any` (the default) |
+| `maxCostUsd` | the most one run may cost, a decimal string such as `"0.05"`; a provider priced above it, or without a price, is not eligible |
+
+Every member is optional.
+An unknown member or value, `prefer` with `cheapest`, `preference` without `prefer`, or a `prefer` entry the operation does not list is a 400 `USAGE_ERROR`, and no job is created.
+
+The mock provider runs only when a request names it, in `params.provider` or in `prefer`, so this keyless example puts it second in a preference order:
+
+```sh
+RREQ='{"operation":"image.generate","params":{"prompt":"a paper boat","width":640,"height":360,"output":"routed.png"},"routing":{"prefer":["openai","mock"]}}'
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$RREQ" "$URL/v1/operations/validate" \
+  | jq -c '.validated.routing | {policy, winner, rule, candidates: [.candidates[] | {provider, eligible, reason: .reason.code}]}'
+```
+
+```json
+{"policy":"preference","winner":{"provider":"mock","model":null,"location":"local"},"rule":"preference: the first eligible provider in the stated order (openai, mock)","candidates":[{"provider":"openai","eligible":false,"reason":"unsupported_parameter"},{"provider":"gemini","eligible":false,"reason":"not_requested"},{"provider":"grok","eligible":false,"reason":"not_requested"},{"provider":"mock","eligible":true,"reason":"eligible"}]}
+```
+
+The decision lists every provider the operation offers, in the capability listing's order, each with `eligible`, a `reason` (`code` and `message`), its `estimate` when it was priced, and its `location`.
+`winner` is the provider that runs, and `rule` says why in words.
+`openai` is out here because it does not take `width` and `height`; with no key for it, its reason would be `missing_key`.
+`POST /v1/operations/estimate` returns the same decision beside the estimate, and a job submitted with the request records it:
+
+```sh
+ROUTED=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$RREQ" "$URL/v1/jobs" | jq -r .job.id)
+curl -s -H "$AUTH" "$URL/v1/jobs/$ROUTED" | jq -c '{state: .job.state, provider: .job.provider, request: .job.request.routing, winner: .job.routing.winner}'
+curl -s -H "$AUTH" "$URL/v1/jobs/$ROUTED/receipt" | jq -c '{status: .receipt.status, provider: .receipt.provider, winner: .receipt.routing.winner}'
+```
+
+```json
+{"state":"completed","provider":"mock","request":{"prefer":["openai","mock"]},"winner":{"provider":"mock","model":null,"location":"local"}}
+{"status":"completed","provider":"mock","winner":{"provider":"mock","model":null,"location":"local"}}
+```
+
+The job's `routing` and the receipt's `routing` equal what validate returned for the same request, and a job submitted with a routing member gets a `routing_decided` event with the winner, the rule and each candidate's reason code (a job without one keeps the events it had).
+A request with no routing member gets a decision too (`policy` `explicit` or `default`), and runs where it always did.
+
+How the members combine:
+
+- **A named provider is never replaced.**
+  With `params.provider` set, that provider runs or the request is refused: with the error it always got (a missing key, an unknown model, `POLICY_DENIED`), or with 422 `PROVIDER_NOT_ELIGIBLE` when only the request's own `execution` or `maxCostUsd` excludes it.
+- **Placement.**
+  `prefer_local` and `prefer_cloud` choose the preferred side when it has an eligible provider and the other side only when it has none, and say so in `placementFallback` and `rule`.
+  A policy with `localOnly: true` wins over the request: the effective placement (`placement.effective`) is `local_only`, or `none` for a request that asks for `cloud_only`, and no cloud provider is ever asked.
+- **In a durable job**, an attempt that fails with `rate-limit` moves to the next eligible provider when the remaining budget covers its estimate, or waits in `waiting_approval` when the policy holds that provider for approval; too little budget fails the job with `BUDGET_EXCEEDED` naming the provider and the amounts.
+  Each step is in `routing.fallback` on the job and the receipt.
+  A timeout, a network error or a provider-side error does not move the job, because the provider may have billed it, and a job whose request named its provider never moves.
+
+When no provider can serve the request, it is refused with 422 `NO_ELIGIBLE_PROVIDER` and the whole decision in `data.routing`, and nothing runs:
+
+```sh
+curl -s -w '\n%{http_code}\n' -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"operation":"image.generate","params":{"prompt":"x","output":"x.png"},"routing":{"policy":"cheapest","execution":"local_only"}}' \
+  "$URL/v1/operations/validate"
+```
+
+```text
+{"schemaVersion":"1","error":{"code":"NO_ELIGIBLE_PROVIDER","message":"No provider can run image.generate under this request (openai: placement, gemini: placement, grok: placement, mock: named_only). Nothing ran.", ...,"data":{"routing":{...,"candidates":[...],"winner":null, ...}}}}
+422
+```
+
+`POST /v1/jobs` refuses the same request with the same 422 and creates no job.
+The CLI takes the member as `--routing <json>`, or field by field as `--routing-policy`, `--prefer`, `--execution` and `--max-cost-usd`, on `vibe operation validate`, `estimate` and `execute` and on `vibe job submit`; the MCP tools `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` take it as `routing`.
+The same request gets a deep-equal decision from all of them:
+
+```sh
+vibe operation estimate image.generate --params '{"prompt":"a red cube","output":"cube.png"}' --routing-policy cheapest --json
+```
+
+With no provider key set, this prints `NO_ELIGIBLE_PROVIDER` with `missing_key` and each provider's catalog estimate for the three cloud providers, and `named_only` for the mock.
+
+### Local image endpoint
+
+`image.generate` can run on a model server on your own machine that speaks the OpenAI images API (`POST /v1/images/generations` answered with `b64_json`).
+Point the runtime at it with `VIBEFRAME_LOCAL_IMAGE_ENDPOINT` in the runtime's environment, or in the user config (`config.yaml` under `$VIBEFRAME_CONFIG_HOME`, else `~/.vibeframe`):
+
+```yaml
+localEndpoints:
+  image: http://127.0.0.1:7860
+```
+
+- The URL must be `http` or `https` on `localhost`, a `127.x.x.x` address or `::1`; any other host is reported as invalid and never contacted, so "local" always means this machine.
+- The environment variable wins over the config, and a project's config is never read for it.
+- While it is configured, the capability listing shows provider `local` (location `local`, cost `free`); a request can name it, and routing considers it under any placement but `cloud_only`.
+- It is free: under `cheapest` it wins while it answers, and a run records cost zero and no take.
+- When it does not answer, it is not eligible (`backend_unavailable`), and a request that names it or allows only local work is refused naming its origin; no cloud provider is tried in its place.
+- Only its origin is ever reported; credentials, a path or a query in the configured URL never appear in a listing, a decision, a receipt or an error.
 
 ### Submit a job and read it back
 
@@ -333,10 +459,11 @@ The HTTP status follows the code:
 | 409 | `IDEMPOTENCY_CONFLICT`, and a job in a state that does not allow the action |
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
+| 422 | `NO_ELIGIBLE_PROVIDER`, `PROVIDER_NOT_ELIGIBLE` (with the routing decision in `data.routing`) |
 | 502 | `REMOTE_FETCH_FAILED` (retryable) |
 | 500 | anything else |
 
-ADR 0006 lists every code.
+ADR 0006 lists every code, and ADR 0008 the routing codes, including `ROUTING_CHANGED`, which ends a routed job whose provider changed between submit and dispatch.
 
 ## The TypeScript SDK
 
@@ -357,6 +484,7 @@ const image = await client.artifacts.download(done.artifacts[0].hash.value);
 const receipt = await client.receipts.forJob(done.id);
 ```
 
+`jobs.submit` takes `routing` beside `params`, `operations.validate` and `operations.estimate` return the routing decision as `routing`, jobs and receipts carry it as `routing`, and `runtimeCapabilities()` reads `GET /v1/runtime/capabilities`.
 `jobs.approve(id)` sends the approval token, so a client that approves is created with `approvalToken` as well; without it, the runtime refuses the approval with `APPROVAL_NOT_ALLOWED`.
 `jobs.subscribe(id, { lastEventId })` yields a job's events and reconnects a dropped stream from the last seq it yielded, never yielding one twice.
 Every refusal is thrown as a `VibeFrameApiError` with `code`, `status`, `message`, `retryable`, `suggestion` and `data`.
@@ -438,4 +566,5 @@ Running jobs reach a safe point first, and open event streams end without cancel
 
 Everything on this page was exercised against the mock provider, the fake provider network used by the tests, and loopback sockets on one machine.
 Nothing here was verified against a live provider or a runtime on a real remote host.
-The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk), and for the caller context, the runtime id and runtime profiles in [its M6 section](./development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation).
+Routing was exercised with the real image and video adapters on that fake network with placeholder keys, and the local image endpoint against a simulated server on loopback; no real local model server was used.
+The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk), for the caller context, the runtime id and runtime profiles in [its M6 section](./development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation), and for routing, placement and local resources in [its M7 section](./development/implementation-status.md#m7-routing-placement-and-local-resources).

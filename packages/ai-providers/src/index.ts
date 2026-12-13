@@ -73,6 +73,12 @@ export {
 } from "./catalog/index.js";
 export * from "./video/index.js";
 export * from "./image/index.js";
+export {
+  LOCAL_IMAGE_DEFAULT_MODEL,
+  LOCAL_IMAGE_PROVIDER,
+  createLocalImageGenerator,
+  type LocalImageGeneratorOptions,
+} from "./local-image/local-image-generator.js";
 export * from "./speech/index.js";
 export * from "./transcription/index.js";
 export * from "./text/index.js";

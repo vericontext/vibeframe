@@ -50,6 +50,7 @@ import {
 import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
 import type { CallerContext, Receipt, ReceiptCost } from "../execution/contract.js";
+import type { RoutingDecision, RoutingRequest } from "../execution/routing.js";
 import { crc32 } from "../execution/mock-image.js";
 import type {
   BudgetScope,
@@ -80,7 +81,7 @@ import type { WorkflowRunRecord } from "./workflow-runs.js";
 
 export { JOURNAL_FILE } from "./paths.js";
 
-export const STORE_SCHEMA_VERSION = 5;
+export const STORE_SCHEMA_VERSION = 6;
 
 /** One ordered step that rewrites the ops of a journal written at `from` into the shape of `from + 1`. */
 export interface StoreMigration {
@@ -125,6 +126,12 @@ export const MIGRATIONS: readonly StoreMigration[] = [
       "Adds the optional job field caller, the submitting application's opaque context (application, correlation id, external project reference). A version 4 job was submitted without one, so its ops stay as they are.",
     up: (ops) => ops,
   },
+  {
+    from: 5,
+    describe:
+      "Adds routing: the optional request member routing (the selection policy, placement and maximum cost the job was submitted with), the optional job field routing (the decision, with any fallback steps), the optional job error field data, and the budget step that releases one attempt's hold and reserves the next candidate's in one commit. A version 5 job was submitted without routing, so its ops stay as they are.",
+    up: (ops) => ops,
+  },
 ];
 
 export type JobVia = "cli" | "mcp" | "http";
@@ -136,6 +143,8 @@ export interface JobRequest {
   /** Relative paths in the request resolve against this directory. */
   cwd: string;
   via: JobVia;
+  /** How to choose the provider when the params name none (see execution/routing.ts). Absent on a request without routing. */
+  routing?: RoutingRequest;
 }
 
 export interface JobHistoryEntry {
@@ -168,6 +177,8 @@ export interface JobError {
   code: string;
   message: string;
   kind?: string;
+  /** Structured detail, when the error has any (a budget refusal of a routing fallback names the candidate and the amounts). */
+  data?: Record<string, unknown>;
 }
 
 export interface Job {
@@ -215,6 +226,11 @@ export interface Job {
   correlationId?: string;
   /** The caller context the job was submitted with, stored verbatim and never interpreted. Not part of the request's hash. */
   caller?: CallerContext;
+  /**
+   * How the current attempt's provider was chosen, with every fallback step
+   * the job took or refused. Absent on jobs written before routing.
+   */
+  routing?: RoutingDecision;
   createdAt: string;
   updatedAt: string;
 }
@@ -252,6 +268,7 @@ export type JobPatch = Partial<
     | "receipt"
     | "estimate"
     | "policy"
+    | "routing"
   >
 >;
 
@@ -291,6 +308,8 @@ export interface NewJob {
   correlationId?: string;
   /** The caller context, stored as given. */
   caller?: CallerContext;
+  /** How the provider was chosen at submit. */
+  routing?: RoutingDecision;
 }
 
 /**
@@ -303,6 +322,11 @@ export interface NewJob {
  * - `settle`: close the open reservation as spend of `usd`: `confirmed` when
  *   the provider reported or metered the charge, `committed` otherwise.
  * - `release`: close the open reservation with no spend.
+ * - `releaseAndReserve`: a routing fallback. Close the open reservation
+ *   with no spend (the failed attempt cannot have been billed) and hold the
+ *   next candidate's amount, checked against the limits as if the released
+ *   hold were already gone. When it does not fit, nothing is written and
+ *   the open hold stays as it was.
  *
  * Settling a job with no open reservation (unpriced work the policy let
  * run without one) at a `confirmed` charge records it as a charge: it is
@@ -312,7 +336,8 @@ export interface NewJob {
 export type TransitionBudget =
   | { reserve: ReserveRequest }
   | { settle: { usd: string; status: "committed" | "confirmed" } }
-  | { release: true };
+  | { release: true }
+  | { releaseAndReserve: ReserveRequest };
 
 export type BudgetOpKind = "reserve" | "settle" | "release" | "charge";
 
@@ -385,12 +410,17 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** The identity of a request for idempotency: operation, params, and the directory paths resolve against. */
+/**
+ * The identity of a request for idempotency: operation, params, the
+ * directory paths resolve against, and its routing member when it has one
+ * (a request without one hashes as it always has).
+ */
 export function hashJobRequest(request: JobRequest): string {
   const canonical = canonicalJson({
     operation: request.operation,
     params: request.params,
     cwd: request.cwd,
+    ...(request.routing !== undefined ? { routing: request.routing } : {}),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -744,10 +774,11 @@ class JournalJobStore implements JobStore {
     if (runId !== undefined) this.groupSettled.set(runId, add(this.groupSettled.get(runId) ?? ZERO, usd));
   }
 
-  /** What open reservations hold: all of them, or only those of the jobs tagged with workflow run `runId`. */
-  private openTotal(runId?: string): Usd {
+  /** What open reservations hold: all of them, or only those of the jobs tagged with workflow run `runId`, less the hold of job `except`. */
+  private openTotal(runId?: string, except?: string): Usd {
     let total = ZERO;
     for (const [jobId, usd] of this.openReservations) {
+      if (jobId === except) continue;
       if (runId !== undefined && this.jobs.get(jobId)?.workflow?.runId !== runId) continue;
       total = add(total, usd);
     }
@@ -756,10 +787,11 @@ class JournalJobStore implements JobStore {
 
   /**
    * Refuse a reservation that does not fit under its limit, or under its
-   * group's limit, for a job tagged with workflow run `runId`. Runs before
-   * anything is written.
+   * group's limit, for a job tagged with workflow run `runId`. `releasing`
+   * names a job whose open hold the same commit releases, so it is not
+   * counted. Runs before anything is written.
    */
-  private checkFits(request: ReserveRequest, runId: string | undefined): void {
+  private checkFits(request: ReserveRequest, runId: string | undefined, releasing?: string): void {
     const usd = parseUsd(request.usd);
     const group = request.group;
     if (group && group.id !== runId) {
@@ -780,12 +812,12 @@ class JournalJobStore implements JobStore {
     };
     if (request.limit !== null) {
       const limit = parseUsd(request.limit);
-      const remaining = sub(sub(limit, this.settledSpend), this.openTotal());
+      const remaining = sub(sub(limit, this.settledSpend), this.openTotal(undefined, releasing));
       if (compare(usd, remaining) > 0) refuse("shared", limit, remaining);
     }
     if (group) {
       const limit = parseUsd(group.limit);
-      const remaining = sub(sub(limit, this.groupSettled.get(group.id) ?? ZERO), this.openTotal(group.id));
+      const remaining = sub(sub(limit, this.groupSettled.get(group.id) ?? ZERO), this.openTotal(group.id, releasing));
       if (compare(usd, remaining) > 0) refuse("workflow", limit, remaining);
     }
   }
@@ -809,6 +841,21 @@ class JournalJobStore implements JobStore {
     const open = this.openReservations.get(job.id);
     const held = open === undefined ? undefined : formatUsd(open);
 
+    const reserve = (request: ReserveRequest): { ops: JournalOp[]; reservation: Reservation } => {
+      const usd = formatUsd(parseUsd(request.usd));
+      const op: BudgetOp = { op: "budget", kind: "reserve", jobId: job.id, usd };
+      const data: Record<string, unknown> = { usd };
+      if (request.limit !== null) {
+        op.limit = formatUsd(parseUsd(request.limit));
+        data.limit = op.limit;
+      }
+      if (request.group) {
+        data.group = { id: request.group.id, limit: formatUsd(parseUsd(request.group.limit)) };
+      }
+      record(op, "reserved", data);
+      return { ops, reservation: { usd, state: "reserved" } };
+    };
+
     if ("reserve" in budget) {
       if (held !== undefined) {
         record(
@@ -817,18 +864,16 @@ class JournalJobStore implements JobStore {
           { usd: held, status: "committed", reason: "the previous attempt may have been billed" }
         );
       }
-      const usd = formatUsd(parseUsd(budget.reserve.usd));
-      const op: BudgetOp = { op: "budget", kind: "reserve", jobId: job.id, usd };
-      const data: Record<string, unknown> = { usd };
-      if (budget.reserve.limit !== null) {
-        op.limit = formatUsd(parseUsd(budget.reserve.limit));
-        data.limit = op.limit;
+      return reserve(budget.reserve);
+    }
+    if ("releaseAndReserve" in budget) {
+      if (held !== undefined) {
+        record({ op: "budget", kind: "release", jobId: job.id, usd: held }, "released", {
+          usd: held,
+          reason: "the failed attempt was not billed; the next candidate takes over",
+        });
       }
-      if (budget.reserve.group) {
-        data.group = { id: budget.reserve.group.id, limit: formatUsd(parseUsd(budget.reserve.group.limit)) };
-      }
-      record(op, "reserved", data);
-      return { ops, reservation: { usd, state: "reserved" } };
+      return reserve(budget.releaseAndReserve);
     }
     if (held === undefined) {
       // A charge the provider reported is spend even with no reservation to close; a committed estimate needs one.
@@ -972,6 +1017,7 @@ class JournalJobStore implements JobStore {
     if (input.workflow) job.workflow = { runId: input.workflow.runId, stepId: input.workflow.stepId };
     if (input.correlationId !== undefined) job.correlationId = input.correlationId;
     if (input.caller !== undefined) job.caller = { ...input.caller };
+    if (input.routing !== undefined) job.routing = clone(input.routing);
     const event = this.nextEvent(job, at, "created", { operation: job.operation, attempt: 1 });
     const step = input.reserve
       ? this.budgetStep(job, at, { reserve: input.reserve }, 2)
@@ -995,6 +1041,7 @@ class JournalJobStore implements JobStore {
     }
     rejectBinary(patch, "patch");
     if (budget && "reserve" in budget) this.checkFits(budget.reserve, current.workflow?.runId);
+    if (budget && "releaseAndReserve" in budget) this.checkFits(budget.releaseAndReserve, current.workflow?.runId, jobId);
     const at = new Date().toISOString();
     const attempts = isRetryTransition(reason) ? current.attempts + 1 : current.attempts;
     const entry: JobHistoryEntry = { from: current.state, to, at, attempt: attempts };

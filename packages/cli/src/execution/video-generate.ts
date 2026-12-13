@@ -29,6 +29,7 @@ import { resolveProvider } from "../utils/provider-resolver.js";
 import { detectFileMime, mimeForExtension } from "./artifacts.js";
 import { IMAGE_OUTPUT_TYPES } from "./capabilities.js";
 import type { ExecutionContext, ParameterSchema, ProviderDescriptor } from "./contract.js";
+import type { RoutingReasonCode } from "./routing.js";
 import { existingOutput, resolveFileParam, takeCommandFor } from "./execute.js";
 
 /** The video types video.generate writes. */
@@ -96,6 +97,9 @@ export function videoParameters(providers: ProviderDescriptor[]): Record<string,
   };
 }
 
+/** The routing reason a target resolution refuses with (see routing.ts). */
+export type TargetRefusalCode = Extract<RoutingReasonCode, "not_listed" | "unsupported_parameter" | "unknown_model" | "retired_model" | "unsupported_request">;
+
 /** A checked video.generate request: what the job engine needs to submit, poll, and price it. */
 export interface VideoGeneratePlan {
   /** Video registry id. */
@@ -137,29 +141,42 @@ export interface VideoTarget {
  * the catalog, or say why they are refused: an unlisted provider or model,
  * a model the request cannot select or that is retired, a length or
  * resolution the model does not offer. Resolves no API key and touches no
- * file, so a policy can decide on the result before either happens.
+ * file, so a policy can decide on the result before either happens. A
+ * refusal carries the routing reason code beside its structured error.
  */
-export function resolveVideoTarget(descriptor: { providers: ProviderDescriptor[] }, params: Params): { failure: StructuredError } | { target: VideoTarget } {
+export function resolveVideoTarget(
+  descriptor: { providers: ProviderDescriptor[] },
+  params: Params,
+): { failure: StructuredError; code: TargetRefusalCode } | { target: VideoTarget } {
   const provider = (params.provider as string | undefined) ?? resolveProvider("video")?.name ?? VIDEO_GENERATOR_PROVIDERS[0];
   const entry = descriptor.providers.find((p) => p.id === provider);
   if (!entry) {
-    return { failure: usageError(`Provider "${provider}" is not listed for video.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`) };
+    return {
+      failure: usageError(`Provider "${provider}" is not listed for video.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`),
+      code: "not_listed",
+    };
   }
 
   const asked = params.model as string | undefined;
   const spec = findModel(provider, "video", asked);
   if (!spec) {
-    return { failure: usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`) };
+    return {
+      failure: usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`),
+      code: "unknown_model",
+    };
   }
   const flags = videoModelFlagsFor(provider, spec.id);
   if (Object.keys(flags).length === 0 && spec.id !== defaultModel(provider, "video").id) {
-    return { failure: usageError(`Provider "${provider}" runs only its default model through video.generate; ${spec.id} cannot be selected.`) };
+    return {
+      failure: usageError(`Provider "${provider}" runs only its default model through video.generate; ${spec.id} cannot be selected.`),
+      code: "unsupported_parameter",
+    };
   }
   const lifecycle = modelLifecycle(spec);
-  if (lifecycle.state === "retired") return { failure: usageError(lifecycle.message) };
+  if (lifecycle.state === "retired") return { failure: usageError(lifecycle.message), code: "retired_model" };
 
   const problem = videoRequestProblem(spec, { duration: params.duration as number | undefined, resolution: params.resolution as string | undefined });
-  if (problem) return { failure: usageError(problem) };
+  if (problem) return { failure: usageError(problem), code: "unsupported_request" };
   return { target: { provider, model: spec.id, flags } };
 }
 
@@ -216,7 +233,7 @@ export async function prepareVideoGenerate(
   ctx: ExecutionContext,
 ): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
   const resolved = resolveVideoTarget(descriptor, params);
-  if ("failure" in resolved) return resolved;
+  if ("failure" in resolved) return { failure: resolved.failure };
   return planVideoGenerate(resolved.target, params, ctx);
 }
 

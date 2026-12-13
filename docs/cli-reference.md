@@ -1775,6 +1775,11 @@ Cost tier: `free`
 
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or video.generate
 - `params` _(string)_ - Operation parameters as a JSON object
+- `routing` _(string)_ - The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields
+- `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
+- `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
+- `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 #### `vibe operation execute`
 
@@ -1789,6 +1794,11 @@ Cost tier: `high`
 
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
 - `params` _(string)_ - Operation parameters as a JSON object
+- `routing` _(string)_ - The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields
+- `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
+- `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
+- `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 #### `vibe operation validate`
 
@@ -1803,6 +1813,11 @@ Cost tier: `free`
 
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or media.resize
 - `params` _(string)_ - Operation parameters as a JSON object
+- `routing` _(string)_ - The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields
+- `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
+- `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
+- `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 ### `job`
 
@@ -1945,6 +1960,11 @@ Cost tier: `high`
 - `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile. A relative output in --params then resolves in the runtime's job workspace, not this directory
 - `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile
 - `runtimeProfile` _(string)_ - Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token
+- `routing` _(string)_ - The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields
+- `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
+- `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
+- `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 ### `runtime`
 
@@ -1953,7 +1973,7 @@ Cost tier: `high`
 Start the runtime in the foreground until SIGINT or SIGTERM
 
 Product surface: `agent`
-Note: Foreground local runtime that runs durable jobs.
+Note: Foreground local runtime that runs durable jobs; --local-concurrency bounds how many local jobs run at once.
 
 Cost tier: `free`
 
@@ -1961,6 +1981,7 @@ Cost tier: `free`
 
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 - `concurrency` _(number)_ - How many jobs run at once (default 4)
+- `localConcurrency` _(number)_ - How many local jobs (FFmpeg work, local providers) run at once, at most --concurrency; more wait queued while remote jobs still start (default: derived from CPUs and memory)
 - `pollInterval` _(number)_ - How often queued jobs start and waiting jobs are polled, in ms (default 5000)
 - `apiHost` _(string)_ - Address the HTTP execution API binds (default 127.0.0.1)
 - `apiPort` _(string)_ - Port of the HTTP execution API (default 0: an ephemeral port)
@@ -1972,10 +1993,10 @@ Cost tier: `free`
 
 #### `vibe runtime status`
 
-Show whether a runtime is running on the state directory, and its job counts
+Show whether a runtime is running on the state directory, its job counts, and what the machine can run locally
 
 Product surface: `agent`
-Note: Local runtime liveness and job counts.
+Note: Local runtime liveness, job counts and local capabilities (FFmpeg, CPU, memory, disk, local endpoints, local concurrency).
 
 Cost tier: `free`
 
@@ -2004,8 +2025,8 @@ Cost tier: `free`
 - `maxAttempts` _(number)_ - The most attempts one job may make, the first included
 - `maxDuration` _(number)_ - The longest one job may run, in seconds
 - `unknownCost` _(string)_ _(allow \| approve \| deny)_ - Unpriced work: allow, approve, or deny (default deny under --max-spend, else allow)
-- `approvalThreshold` _(number)_ - Requests estimated above this amount wait for approval, e.g. 1.00
-- `maxSpend` _(number)_ - The shared spend limit of the state directory, e.g. 10.00
+- `approvalThreshold` _(string)_ - Requests estimated above this amount wait for approval, e.g. 1.00
+- `maxSpend` _(string)_ - The shared spend limit of the state directory, e.g. 10.00
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 
 #### `vibe policy show`
