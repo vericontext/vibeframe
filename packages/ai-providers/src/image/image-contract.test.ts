@@ -1,22 +1,43 @@
 /**
  * The image contract for every image provider, over the fake provider
  * network: bytes back, model validation and edit limits before any request,
- * classified errors, and keys kept out of URLs.
+ * classified errors, and keys kept out of URLs. The local generator (an
+ * OpenAI-compatible endpoint on this machine) runs the cases that apply to
+ * it: it has no catalog models and cannot edit.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { LOCAL_IMAGE_DEFAULT_MODEL, createLocalImageGenerator } from "../local-image/local-image-generator.js";
 import { FAKE_PNG, FakeProviderNetwork, jsonResponse } from "../testing/fake-provider-network.js";
-import { ProviderError } from "../shared/errors.js";
+import { ProviderError, type ProviderErrorKind } from "../shared/errors.js";
+import { withSingleAttempt } from "../shared/http.js";
+import type { ImageGenerator } from "./contract.js";
 import { IMAGE_GENERATOR_PROVIDERS, createImageGenerator } from "./registry.js";
 
 const B64 = FAKE_PNG.toString("base64");
-const ROUTES: Record<string, { host: string; path: RegExp; ok: () => Response; defaultModel: string; maxEdit: number }> = {
+/** Where the simulated local endpoint listens; only the fake network answers there. */
+const LOCAL_HOST = "127.0.0.1:7860";
+
+interface ContractRoute {
+  host: string;
+  path: RegExp;
+  ok: () => Response;
+  defaultModel: string;
+  maxEdit: number;
+  /** The kind of the refusal of more input images than `maxEdit`. */
+  overEditKind: ProviderErrorKind;
+  create: () => Promise<ImageGenerator>;
+}
+
+const ROUTES: Record<string, ContractRoute> = {
   openai: {
     host: "api.openai.com",
     path: /^\/v1\/images\/(generations|edits)$/,
     ok: () => jsonResponse({ data: [{ b64_json: B64 }] }),
     defaultModel: "gpt-image-2.5-sunburst",
     maxEdit: 16,
+    overEditKind: "invalid-request",
+    create: () => createImageGenerator("openai", "test-key"),
   },
   gemini: {
     host: "generativelanguage.googleapis.com",
@@ -24,6 +45,8 @@ const ROUTES: Record<string, { host: string; path: RegExp; ok: () => Response; d
     ok: () => jsonResponse({ candidates: [{ content: { parts: [{ text: "here" }, { inlineData: { mimeType: "image/png", data: B64 } }] } }] }),
     defaultModel: "gemini-nano-banana-2.1",
     maxEdit: 14,
+    overEditKind: "invalid-request",
+    create: () => createImageGenerator("gemini", "test-key"),
   },
   grok: {
     host: "api.x.ai",
@@ -31,8 +54,22 @@ const ROUTES: Record<string, { host: string; path: RegExp; ok: () => Response; d
     ok: () => jsonResponse({ data: [{ b64_json: B64 }] }),
     defaultModel: "grok-imagine-image",
     maxEdit: 1,
+    overEditKind: "invalid-request",
+    create: () => createImageGenerator("grok", "test-key"),
+  },
+  local: {
+    host: LOCAL_HOST,
+    path: /^\/v1\/images\/generations$/,
+    ok: () => jsonResponse({ data: [{ b64_json: B64 }] }),
+    defaultModel: LOCAL_IMAGE_DEFAULT_MODEL,
+    maxEdit: 0,
+    overEditKind: "unsupported",
+    create: async () => createLocalImageGenerator({ endpoint: `http://${LOCAL_HOST}` }),
   },
 };
+
+/** Every generator the contract covers: the catalog providers and the local endpoint. */
+const GENERATORS = [...IMAGE_GENERATOR_PROVIDERS, "local"];
 
 let net: FakeProviderNetwork;
 beforeEach(() => {
@@ -51,12 +88,12 @@ async function rejection(promise: Promise<unknown>): Promise<ProviderError> {
   throw new Error("expected a ProviderError");
 }
 
-describe.each(IMAGE_GENERATOR_PROVIDERS)("%s meets the image contract", (provider) => {
+describe.each(GENERATORS)("%s meets the image contract", (provider) => {
   const route = ROUTES[provider];
 
   it("generates image bytes on its default model", async () => {
     net.on("POST", route.host, route.path, route.ok);
-    const generator = await createImageGenerator(provider, "test-key");
+    const generator = await route.create();
     const result = await generator.createImage({ prompt: "a paper boat", aspectRatio: "16:9" });
 
     expect(result.model).toBe(route.defaultModel);
@@ -64,34 +101,56 @@ describe.each(IMAGE_GENERATOR_PROVIDERS)("%s meets the image contract", (provide
     expect(net.requests[0].url).not.toContain("key=");
   });
 
-  it("edits with input images, up to its limit, refusing more before sending", async () => {
+  it("refuses more input images than its edit limit before sending", async () => {
     net.on("POST", route.host, route.path, route.ok);
-    const generator = await createImageGenerator(provider, "test-key");
+    const generator = await route.create();
     const image = { bytes: new Uint8Array(FAKE_PNG), mimeType: "image/png" };
-
-    await generator.createImage({ prompt: "make it night", images: [image] });
-    expect(net.requests).toHaveLength(1);
     expect(generator.maxEditImages()).toBe(route.maxEdit);
 
     const error = await rejection(
       generator.createImage({ prompt: "x", images: Array(route.maxEdit + 1).fill(image) })
     );
-    expect(error.kind).toBe("invalid-request");
-    expect(net.requests).toHaveLength(1);
-  });
-
-  it("rejects an unknown model before sending", async () => {
-    const generator = await createImageGenerator(provider, "test-key");
-    const error = await rejection(generator.createImage({ prompt: "x", model: "no-such-model" }));
-    expect(error.kind).toBe("invalid-request");
+    expect(error.kind).toBe(route.overEditKind);
     expect(net.requests).toHaveLength(0);
   });
 
   it("classifies a bad key", async () => {
     net.on("POST", route.host, route.path, () => jsonResponse({ error: { message: "Incorrect API key provided" } }, 401));
-    const generator = await createImageGenerator(provider, "test-key");
+    const generator = await route.create();
     const error = await rejection(generator.createImage({ prompt: "x" }));
     expect(error).toMatchObject({ kind: "auth", status: 401 });
+  });
+
+  it("classifies a request that never got a response as network", async () => {
+    net.on("POST", route.host, route.path, () => {
+      throw new TypeError("fetch failed: connect ECONNREFUSED");
+    });
+    const generator = await route.create();
+    // One attempt: the transport's own retries of a network failure are not what this case is about.
+    const error = await rejection(withSingleAttempt(() => generator.createImage({ prompt: "x" })));
+    expect(error.kind).toBe("network");
+    expect(error.retryable).toBe(true);
+  });
+});
+
+describe.each(IMAGE_GENERATOR_PROVIDERS)("%s meets the catalog image contract", (provider) => {
+  const route = ROUTES[provider];
+
+  it("edits with input images, up to its limit", async () => {
+    net.on("POST", route.host, route.path, route.ok);
+    const generator = await route.create();
+    const image = { bytes: new Uint8Array(FAKE_PNG), mimeType: "image/png" };
+
+    await generator.createImage({ prompt: "make it night", images: [image] });
+    await generator.createImage({ prompt: "make it night", images: Array(route.maxEdit).fill(image) });
+    expect(net.requests).toHaveLength(2);
+  });
+
+  it("rejects an unknown model before sending", async () => {
+    const generator = await route.create();
+    const error = await rejection(generator.createImage({ prompt: "x", model: "no-such-model" }));
+    expect(error.kind).toBe("invalid-request");
+    expect(net.requests).toHaveLength(0);
   });
 });
 
@@ -148,6 +207,41 @@ describe("image provider specifics", () => {
     const grok = await createImageGenerator("grok", "k");
     await grok.createImage({ prompt: "x", model: "2.0", resolution: "2K" });
     expect(net.requests[0].body).toMatchObject({ model: "grok-imagine-image-2.0", quality: "medium", response_format: "b64_json", resolution: "2k" });
+  });
+
+  it("the local generator asks for base64 at /v1/images/generations and sends the configured model and an explicit size", async () => {
+    net.on("POST", LOCAL_HOST, ROUTES.local.path, ROUTES.local.ok);
+    const configured = createLocalImageGenerator({ endpoint: `http://${LOCAL_HOST}/`, model: "sdxl-turbo" });
+    const result = await configured.createImage({ prompt: "a paper boat", providerOptions: { size: "512x512" } });
+    expect(result.model).toBe("sdxl-turbo");
+    expect(net.requests[0]).toMatchObject({
+      path: "/v1/images/generations",
+      body: { prompt: "a paper boat", n: 1, response_format: "b64_json", model: "sdxl-turbo", size: "512x512" },
+    });
+    expect(net.requests[0].headers.authorization).toBeUndefined();
+
+    const unnamed = createLocalImageGenerator({ endpoint: `http://${LOCAL_HOST}` });
+    await unnamed.createImage({ prompt: "x" });
+    expect(net.requests[1].body).not.toHaveProperty("model");
+    expect(net.requests[1].body).not.toHaveProperty("size");
+  });
+
+  it("the local generator keeps a path in its endpoint", async () => {
+    net.on("POST", LOCAL_HOST, /^\/api\/v1\/images\/generations$/, ROUTES.local.ok);
+    await createLocalImageGenerator({ endpoint: `http://${LOCAL_HOST}/api` }).createImage({ prompt: "x" });
+    expect(net.requests[0].path).toBe("/api/v1/images/generations");
+  });
+
+  it("the local generator reports a reply with no image, or a server failure, as provider", async () => {
+    net.on("POST", LOCAL_HOST, ROUTES.local.path, () => jsonResponse({ data: [] }));
+    const local = createLocalImageGenerator({ endpoint: `http://${LOCAL_HOST}` });
+    expect((await rejection(local.createImage({ prompt: "x" }))).kind).toBe("provider");
+
+    net.on("POST", LOCAL_HOST, ROUTES.local.path, () => jsonResponse({ error: { message: "CUDA out of memory" } }, 500));
+    const error = await rejection(local.createImage({ prompt: "x" }));
+    expect(error).toMatchObject({ kind: "provider", status: 500, provider: "local" });
+    // One attempt: a local server is not retried.
+    expect(net.requests).toHaveLength(2);
   });
 
   it("refuses an unknown provider", async () => {

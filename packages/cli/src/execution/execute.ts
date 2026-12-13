@@ -21,7 +21,8 @@
  *
  * A paid image.generate goes through executeImageGenerate, which records
  * the take; the receipt links that take and copies its cost, so the cost is
- * recorded once. The mock provider and local operations record no take.
+ * recorded once. The mock provider, a configured local image endpoint and
+ * local operations record no take.
  *
  * The execution policy (`<stateDir>/policy.json`) is enforced here and
  * only here: once the provider and model are resolved, and before any key
@@ -47,7 +48,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import { findModel, modelLifecycle } from "@vibeframe/ai-providers";
+import { createLocalImageGenerator, findModel, isProviderError, modelLifecycle } from "@vibeframe/ai-providers";
 
 import { executeImageGenerate } from "../commands/ai-image.js";
 import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
@@ -72,11 +73,12 @@ import { formatUsd, fromEstimatorUsd } from "../policy/money.js";
 import { evaluatePolicy, isLocalRequest, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { globalTakeStore, readTake, takeStoreFor } from "../takes/take.js";
 import { ApiKeyError, hasWorkspaceApiKey, resolveWorkspaceApiKey } from "../utils/api-key.js";
+import { writeImageFile } from "../utils/image-file.js";
 import { hasControlChars } from "../utils/input-validation.js";
 import { occupied, staysInside } from "../utils/path-confine.js";
 import { defaultProviderOrder, resolveProvider } from "../utils/provider-resolver.js";
 import { artifactFor, detectFileMime, mimeForExtension, validateOutput, type ExpectedOutput } from "./artifacts.js";
-import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
+import { IMAGE_OUTPUT_TYPES, LOCAL_IMAGE_PROVIDER, MOCK_PROVIDER, executionModeOf, getCapability, listCapabilities } from "./capabilities.js";
 import {
   CONTRACT_VERSION,
   type Artifact,
@@ -95,6 +97,7 @@ import {
   type ReceiptCost,
   type ValidationCheck,
 } from "./contract.js";
+import { LOCAL_IMAGE_ENDPOINT_ENV, configuredLocalEndpoint, probeEndpoint, type LocalEndpoint } from "./local-endpoints.js";
 import { evenSize, probeMedia, resizeMedia, thumbnailMedia, transcodeMedia } from "./local-media.js";
 import { renderMockPng } from "./mock-image.js";
 import { MOCK_VIDEO_DEFAULT_DURATION_SEC, renderMockVideo } from "./mock-video.js";
@@ -130,10 +133,25 @@ export interface Outcome {
 /** A checked request ready to run, a plan for an async operation's job, or the reason it was refused. */
 type Prepared = { failure: StructuredError } | { run: () => Promise<Outcome> } | { plan: VideoGeneratePlan };
 
-/** An image.generate target: the mock provider has no model, a real one a catalog model. */
+/**
+ * A configured local image endpoint, as a target carries it: its origin
+ * (the only part ever reported), the URL to call, and whether it answers,
+ * asked once per resolved target however often the checks ask.
+ */
+interface LocalImageBackend {
+  origin: string;
+  url: string;
+  reachable: () => Promise<boolean>;
+}
+
+/**
+ * An image.generate target: the mock provider has no model, a catalog
+ * provider a catalog model, and a local endpoint no model and its backend.
+ */
 type ImageTarget =
-  | { kind: "image"; provider: string; model: null; location: Location; mock: true }
-  | { kind: "image"; provider: string; model: string; location: Location; mock: false };
+  | { kind: "image"; provider: string; model: null; location: Location; mock: true; local?: undefined }
+  | { kind: "image"; provider: string; model: string; location: Location; mock: false; local?: undefined }
+  | { kind: "image"; provider: string; model: null; location: Location; mock: false; local: LocalImageBackend };
 
 /** A resolved target, or why it was refused: the structured error and its routing reason code. */
 type TargetResolution = { failure: StructuredError; code: TargetRefusalCode } | { target: OperationTarget };
@@ -320,6 +338,12 @@ function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): T
   const unsupported = unsupportedParameter(descriptor, entry, params);
   if (unsupported) return targetRefusal(unsupported, "unsupported_parameter");
   if (entry.mock) return { target: { kind: "image", provider, model: null, location: entry.location, mock: true } };
+  if (provider === LOCAL_IMAGE_PROVIDER) {
+    // Listed only while configured; it may have gone since the descriptor was built.
+    const endpoint = configuredLocalEndpoint("image");
+    if (!endpoint) return targetRefusal(usageError(`Provider "${provider}" is not listed for image.generate: no local image endpoint is configured.`), "not_listed");
+    return { target: { kind: "image", provider, model: null, location: entry.location, mock: false, local: localBackend(endpoint) } };
+  }
 
   const asked = params.model as string | undefined;
   const spec = findModel(provider, "image", asked);
@@ -329,6 +353,24 @@ function resolveImageTarget(descriptor: CapabilityDescriptor, params: Params): T
   const lifecycle = modelLifecycle(spec);
   if (lifecycle.state === "retired") return targetRefusal(usageError(lifecycle.message), "retired_model");
   return { target: { kind: "image", provider, model: spec.id, location: entry.location, mock: false } };
+}
+
+/** The backend of a valid configured endpoint; its reachability is probed at most once. */
+function localBackend(endpoint: LocalEndpoint): LocalImageBackend {
+  const url = endpoint.url as string;
+  let probe: Promise<boolean> | undefined;
+  return { origin: endpoint.origin as string, url, reachable: () => (probe ??= probeEndpoint(url)) };
+}
+
+/** The refusal for a local image endpoint that does not answer: it names the endpoint by its origin only. */
+function localBackendDown(origin: string): StructuredError {
+  return {
+    ...generalError(
+      `The local image endpoint at ${origin} is not reachable; nothing ran and no other provider was used.`,
+      `Start the model server at ${origin}, or change ${LOCAL_IMAGE_ENDPOINT_ENV} or localEndpoints.image in the user config.`,
+    ),
+    data: { backend: { provider: LOCAL_IMAGE_PROVIDER, origin } },
+  };
 }
 
 /** The refusal for a parameter the provider `entry` does not take, if the request sets one. */
@@ -341,7 +383,7 @@ function unsupportedParameter(descriptor: CapabilityDescriptor, entry: ProviderD
   return undefined;
 }
 
-function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared {
+function prepareImageGenerate(target: ImageTarget, params: Params, ctx: ExecutionContext): Prepared | Promise<Prepared> {
   const provider = target.provider;
   const resolved = resolveFileParam("output", params.output as string, ctx, "output");
   if ("failure" in resolved) return refuse(resolved.failure);
@@ -368,6 +410,8 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
       },
     };
   }
+
+  if (target.local) return prepareLocalImage(target.local, output, outputMime, params, ctx);
 
   const asked = params.model as string | undefined;
   const catalogModel = target.model;
@@ -412,6 +456,36 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
               },
             }),
       };
+    },
+  };
+}
+
+/**
+ * image.generate on the configured local endpoint, prepared like the mock:
+ * the endpoint must answer now, the write is exclusive and stays in the
+ * caller's bounds, no take is recorded and nothing is billed. A failed call
+ * is a failed receipt with the error's kind.
+ */
+async function prepareLocalImage(backend: LocalImageBackend, output: string, outputMime: string, params: Params, ctx: ExecutionContext): Promise<Prepared> {
+  if (!(await backend.reachable())) return refuse(localBackendDown(backend.origin));
+  const prompt = params.prompt as string;
+  const size = params.size as string | undefined;
+  const sized = size?.match(/^(\d+)x(\d+)$/);
+  const writeRoot = writeRootOf(output, ctx);
+  return {
+    run: async () => {
+      const base = { provider: LOCAL_IMAGE_PROVIDER, model: null, inputs: [], cost: NO_COST };
+      let bytes: Uint8Array;
+      try {
+        const result = await createLocalImageGenerator({ endpoint: backend.url }).createImage({ prompt, ...(size ? { providerOptions: { size } } : {}) });
+        bytes = result.images[0].bytes;
+      } catch (error) {
+        if (!isProviderError(error)) throw error;
+        return { ...base, outputs: [], error: { code: providerFailure(error.message, error.kind).code, message: error.message, kind: error.kind } };
+      }
+      await mkdir(dirname(output), { recursive: true });
+      await writeImageFile(output, Buffer.from(bytes), { exclusive: true, ...(writeRoot !== undefined ? { confineTo: writeRoot } : {}) });
+      return { ...base, outputs: [{ path: output, mimeType: outputMime, ...(sized ? { width: Number(sized[1]), height: Number(sized[2]) } : {}) }] };
     },
   };
 }
@@ -868,14 +942,19 @@ function keyLookup(cwd: string): (envVar: string) => Promise<boolean> {
 
 /**
  * What the machine and the workspace lack to run `target`, or null: FFmpeg
- * for local operations and the mock video provider, the workspace's key
- * for a real provider. Resolves no key value and touches no file but the
+ * for local operations and the mock video provider, an answer from the
+ * configured local image endpoint, the workspace's key for a cloud provider. Resolves no key value and touches no file but the
  * workspace's config and .env files.
  */
 async function unavailable(target: OperationTarget, hasKey: (envVar: string) => Promise<boolean>): Promise<{ failure: StructuredError; reason: RoutingReason } | null> {
   if (target.kind === "local" || target.kind === "mock-video") {
     if (ffmpegToolsAvailable()) return null;
     return { failure: FFMPEG_MISSING(), reason: { code: "backend_unavailable", message: "FFmpeg is not installed on this machine." } };
+  }
+  if (target.kind === "image" && target.local) {
+    if (await target.local.reachable()) return null;
+    const origin = target.local.origin;
+    return { failure: localBackendDown(origin), reason: { code: "backend_unavailable", message: `The local image endpoint at ${origin} is not reachable.` } };
   }
   if (target.mock) return null;
   const envVar = target.kind === "image" ? IMAGE_PROVIDER_ENV[target.provider] : VIDEO_PROVIDER_ENV[target.provider];
@@ -971,9 +1050,11 @@ function routingRefusal(operation: string, decision: RoutingDecision, candidates
     );
   }
   const reasons = decision.candidates.map((candidate) => `${candidate.provider ?? "local"}: ${candidate.reason.code}`).join(", ");
+  // A backend that is down is named in the message itself, which is all a failed job keeps.
+  const down = decision.candidates.filter((candidate) => candidate.reason.code === "backend_unavailable").map((candidate) => ` ${candidate.reason.message}`);
   return routingError(
     "NO_ELIGIBLE_PROVIDER",
-    `No provider can run ${operation} under this request (${reasons}). Nothing ran.`,
+    `No provider can run ${operation} under this request (${reasons}). Nothing ran.${down.join("")}`,
     "Read data.routing.candidates for each candidate's reason, then change the request, its routing or the policy, or configure a provider.",
     { routing: decision },
   );

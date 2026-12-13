@@ -78,6 +78,7 @@
       }
     },
     "provider": {
+      "description": "One provider of the operation. mock marks the built-in deterministic provider, run only when named. location local runs on this machine: the mock, or a configured local endpoint (image.generate's local provider, listed only while one is configured, with no catalog models).",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "mock", "location", "cost", "models", "defaultModel", "parameters"],

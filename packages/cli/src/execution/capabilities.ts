@@ -3,12 +3,14 @@
  * where it runs. image.generate's and video.generate's providers and models
  * are read from the provider registries and the model catalog on every
  * call, so a catalog edit changes the listing without a code change here.
+ * image.generate lists a `local` provider only while a local image endpoint
+ * is configured (execution/local-endpoints.ts).
  * Every parameter that names a file says so (`file: "input"` or
  * `"output"`), so a caller can type-check file references against the
  * operation's media types without a table of its own.
  */
 
-import { IMAGE_GENERATOR_PROVIDERS, defaultModel, listModels } from "@vibeframe/ai-providers";
+import { IMAGE_GENERATOR_PROVIDERS, LOCAL_IMAGE_PROVIDER, defaultModel, listModels } from "@vibeframe/ai-providers";
 
 import {
   CONTRACT_VERSION,
@@ -20,10 +22,17 @@ import {
   type ParametersSchema,
   type ProviderDescriptor,
 } from "./contract.js";
+import { configuredLocalEndpoint } from "./local-endpoints.js";
 import { VIDEO_OUTPUT_TYPES, videoParameters, videoProviders } from "./video-generate.js";
 
 /** The provider id of the built-in deterministic image and video generators. */
 export const MOCK_PROVIDER = "mock";
+
+/**
+ * The provider id of a configured local image endpoint (an OpenAI-compatible
+ * model server on this machine). Listed only while one is configured.
+ */
+export { LOCAL_IMAGE_PROVIDER };
 
 /** The image types every image path can write. */
 export const IMAGE_OUTPUT_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -45,6 +54,8 @@ const IMAGE_PROVIDER_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   grok: ["model", "ratio", "resolution", "quality"],
 };
 const MOCK_PARAMETERS = ["width", "height", "seed"];
+/** What a local image endpoint takes beyond the common parameters: an exact size, passed through. */
+const LOCAL_IMAGE_PARAMETERS = ["size"];
 /** What the mock video provider takes: an image to animate, where to write the clip, and its length. */
 const MOCK_VIDEO_PARAMETERS = ["provider", "prompt", "image", "output", "duration", "seed"];
 
@@ -75,8 +86,23 @@ function imageProviders(): ProviderDescriptor[] {
       parameters: [...IMAGE_COMMON, ...(IMAGE_PROVIDER_PARAMETERS[id] ?? ["model", "ratio"])],
     };
   });
+  // A configured local endpoint: free, on this machine, no catalog model. Not listed unless configured.
+  const local: ProviderDescriptor[] = configuredLocalEndpoint("image")
+    ? [
+        {
+          id: LOCAL_IMAGE_PROVIDER,
+          mock: false,
+          location: "local",
+          cost: "free",
+          models: [],
+          defaultModel: null,
+          parameters: [...IMAGE_COMMON, ...LOCAL_IMAGE_PARAMETERS],
+        },
+      ]
+    : [];
   return [
     ...real,
+    ...local,
     {
       id: MOCK_PROVIDER,
       mock: true,
@@ -103,7 +129,9 @@ function imageGenerate(): CapabilityDescriptor {
       provider: {
         type: "string",
         enum: providers.map((p) => p.id),
-        description: "Image provider. Default: the configured or first available provider with a key. The mock provider is used only when named.",
+        description: `Image provider. Default: the configured or first available provider with a key. The mock provider is used only when named.${
+          providers.some((p) => p.id === LOCAL_IMAGE_PROVIDER) ? ` The ${LOCAL_IMAGE_PROVIDER} provider (the configured local endpoint) runs when named or chosen by routing.` : ""
+        }`,
       },
       model: { type: "string", minLength: 1, description: "Catalog model id or alias for the provider. Default: the provider's catalog default." },
       prompt: { type: "string", minLength: 1, description: "What to draw." },
