@@ -17,7 +17,7 @@
     "test": {
       "dependsOn": ["^build"],
       "env": ["VIBE_TEST_INTEGRATION"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/vitest-hermetic-env.mts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/vitest-hermetic-env.mts", "$TURBO_ROOT$/examples/**"]
     },
     "clean": {
       "cache": false
