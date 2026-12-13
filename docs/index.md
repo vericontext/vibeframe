@@ -9,16 +9,22 @@ The map for people is [README.md](README.md).
 
 - [Agent Hosts & Sync](agent-hosts.md) - `Reference` - How this repository keeps the Claude Code, Codex, and Cursor config it ships in sync from one canonical source (for contributors).
 - [AI Video Prompting Playbook](ai-video-prompting.md) - `Reference` - Character sheet to image storyboard to multi-scene image-to-video prompting for consistent, directed AI video.
+- [VibeFrame Architecture](architecture.md) - `Reference` - How the repository is laid out: packages, the execution layer, generated files and their generators.
 - [VibeFrame CLI Reference](cli-reference.md) - `Reference` - Auto-generated reference for every VibeFrame CLI command, argument, and option.
+- [Credits](credits.md) - `Reference` - Third-party code, models, and media VibeFrame depends on, and their licenses.
 - [HTTP Execution API And SDK](execution-api.md) - `Reference` - How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, the machine's local resources and the local concurrency limit, curl examples for capabilities, routing by constraints and placement, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, outcome contracts with their four verdicts, the partial status and the bounded improvement loop, an end-to-end keyless scenario through the CLI and curl, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile.
 - [The Execution Layer](execution-layer.md) - `Guide` - A keyless tour of the experimental execution layer: the contract, durable jobs, policies and budgets, workflows, the HTTP API, routing and outcome contracts.
 - [Claude Extension Directory Submission](extension-directory-submission.md) - `Reference` - Submission notes for the VibeFrame MCP desktop extension.
 - [Composition Engine Boundary](hyperframes.md) - `Reference` - Where VibeFrame ends and the Hyperframes composition engine begins.
+- [AI Provider Models](models.md) - `Reference` - Every provider model VibeFrame calls, generated from the model catalog, with the provider behavior the catalog cannot hold.
 - [Open Knowledge Format in VibeFrame](okf.md) - `Reference` - How VibeFrame's project and docs files map onto Google's Open Knowledge Format (OKF), and how the build workflow flows with it.
+- [VibeFrame Privacy Policy](privacy.md) - `Policy` - What the VibeFrame CLI, MCP server, and desktop extension store and send.
 - [Project Files And Flow](projects.md) - `Reference` - VibeFrame project file roles (STORYBOARD, DESIGN, characters) and the init to build to render flow.
 - [VibeFrame Docs](README.md) - `Reference` - The map of VibeFrame's documentation: which page answers which question.
 - [VibeFrame Recipes](recipes.md) - `Reference` - Copy-paste command recipes for common VibeFrame video tasks.
+- [VibeFrame Roadmap](roadmap.md) - `Roadmap` - What is being worked on now, next, and later, and what is not planned.
 - [Takes And The Spend Ledger](take-graph.md) - `Reference` - The record VibeFrame keeps of every paid generation: the take format, where takes live, how cost is attributed, promoting a take into a beat slot, extending or editing a video take, and the vibe take commands.
+- [VibeFrame Vision](vision.md) - `Vision` - Where VibeFrame is going and why: the media execution engine for humans and agents, who reaches it, its boundaries, and its principles.
 - [Media Workflows](workflows.md) - `Reference` - Declarative media workflows run by vibe run: the version 1 file format, inputs, references, conditions, retry, outcome contracts on steps with their verdicts, loop bounds and stop reasons, approval steps, budgets, parallelism, statuses, error codes, resume, and the commands to validate, plan, estimate, run, inspect, approve and resume a workflow.
 
 ## adr

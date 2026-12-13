@@ -7,7 +7,7 @@
  *
  * ## Commands: vibe pipeline animated-caption
  * ## Dependencies: ElevenLabs Scribe or OpenAI Whisper, FFmpeg, Remotion (optional)
- * @see MODELS.md for AI model configuration
+ * @see docs/models.md for AI model configuration
  */
 
 import { resolve, dirname, basename, join } from "node:path";

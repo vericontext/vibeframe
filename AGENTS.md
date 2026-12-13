@@ -1,14 +1,17 @@
 # AGENTS.md
 
-VibeFrame is a frontier-video-generation layer for coding agents: CLI-first,
-MCP-ready.
-It generates video assets on the user's own provider keys (Seedance, Grok,
-Runway, Kling, Gemini Omni) behind dry runs and a hard `--max-cost` ceiling, delegates scene
-composition to upstream Hyperframes, and builds the generation, cost, and
-review layer around it.
-Underneath it, an experimental execution layer runs media operations through
-one contract: durable jobs on a local runtime, policies and budgets, workflows,
-an HTTP API, routing, and outcome contracts (see `ARCHITECTURE.md`).
+VibeFrame is the media execution engine for humans and agents: it runs media
+operations on the user's own provider keys with a price before any spend, a
+ceiling a run cannot cross, a record of every paid run, and checked results.
+
+- Video is the first workload and the part used with live providers: a
+  CLI-first, MCP-ready project flow that generates assets (Seedance, Grok,
+  Runway, Kling, Gemini Omni), hands scene composition to Hyperframes, and
+  reviews the render.
+- The execution layer under it (operations, durable jobs, policies and
+  budgets, workflows, the HTTP API and SDK, routing, outcome contracts) is
+  experimental, verified on mock providers only. Say so wherever it comes up.
+- Layout: `docs/architecture.md`. Direction: `docs/vision.md`.
 
 ## CLI Shape
 
@@ -72,27 +75,23 @@ Pattern:
 
 ## Cost Awareness
 
-Do not maintain a separate hardcoded cost table in docs or prompts. The CLI
-stamps cost tiers on commands; use:
+Every command carries a cost tier (`vibe schema --list --filter free`); do not
+keep a separate cost table in docs or prompts. Free and local: schema, setup,
+detect, media, most FFmpeg edits. Very high: video generation and
+provider-backed transforms.
 
-```bash
-vibe schema --list
-vibe schema --list --filter free
-vibe schema generate.video
-```
+## Execution Layer Rules
 
-General expectation:
-
-- Free/local: schema, setup/doctor, detect/media, many FFmpeg edits.
-- Low: speech, transcription, inspection, simple AI-assisted edits.
-- High: image generation, storyboard/motion generation.
-- Very high: video generation and expensive provider-backed transforms.
+- An agent never approves spend: approval exists on the CLI (`vibe job
+  approve`) and over HTTP with the separate approval token, never as an MCP
+  tool.
+- Money is a decimal string, and every paid job reserves its estimate in the
+  ledger before it is sent.
+- Tests never make paid calls: use the `mock` providers or the fake provider
+  network, and keep `VIBE_NO_DOTENV=1` so the repository `.env` is not read.
 
 ## Code Quality
 
-- Run `pnpm build` after TypeScript changes.
-- Run `pnpm lint` after changes and fix errors before committing.
-- Do not leave unused imports.
 - Do not suppress lint with `// eslint-disable` or `@ts-ignore`; fix the root cause.
 - Use `exitWithError()` from `commands/output.ts` for structured errors.
 - Use `requireApiKey()` from `utils/api-key.ts` for required API keys.
@@ -104,7 +103,7 @@ General expectation:
 - Model IDs, CLI aliases, defaults, lifecycle dates, and list prices live in
   the model catalog (`packages/ai-providers/src/catalog/catalog.ts`). Read
   them through `findModel()` / `defaultModel()`; do not hardcode model IDs.
-  After editing the catalog, run `pnpm gen:models` (MODELS.md is partly
+  After editing the catalog, run `pnpm gen:models` (docs/models.md is partly
   generated).
 - Video providers implement `VideoGenerator`
   (`packages/ai-providers/src/video/`) and image providers implement
@@ -116,40 +115,19 @@ General expectation:
 
 ## Conventions
 
-- Conventional commits: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
-- Git & PR workflow: branch off `main` as `feat/<topic>`, `fix/<topic>`, or
-  `chore/<topic>`. **One PR = one coherent scope** - do not stack unrelated
-  commits onto an open PR branch. Rebase/split when scope drifts.
-- **Every commit reaches `main` via a PR - including `chore: bump version`
-  release commits.** Branch → PR → CI green → merge. Do **not** push directly to
-  `main`, even as a maintainer with admin bypass (`main` allows it, but the
-  policy does not). Release bumps go on a `chore/release-<version>` (or the
-  feature) branch and merge through the same gate as any other change.
-- **Bump at release time, not per PR.** `feat:`/`fix:` PRs merge without a
-  version bump. When you decide to release, `/release` bumps once and
-  regenerates `CHANGELOG.md` so the new version covers every commit since the
-  last tag. The push gate **warns** about unreleased work but never blocks on
-  it; the blocking check lives in `.github/workflows/release-tag.yml`, which
-  refuses to tag a version that does not describe `HEAD`.
-- Version bumps default to `patch` during `0.x`. **`patch` is the default;
-  `minor` is rare.** Use `minor` only for new public CLI command namespaces, new
-  MCP tool families, public API contract additions, or large product milestones;
-  reserve `major` for breaking changes or the 1.0 milestone. The shared push gate
-  (`scripts/pre-push-validate.sh`) **blocks** a `minor`/`major` bump unless the
-  `chore: bump version` commit carries a `Release-Type: minor: <reason>` (or
-  `major`) trailer, or `VIBE_ALLOW_MINOR=1` is set.
-- API keys belong in local config or `.env`-style files, never committed.
-- See `MODELS.md` for provider details.
-- `CHANGELOG.md` is generated with `git-cliff --tag vX.Y.Z -o CHANGELOG.md`.
-- CI never publishes npm packages. Once the version commit lands on `main` and
-  CI passes, the release tag is created **automatically** by the `Create release
-  tag` workflow. Publishing stays manual: run the `Publish to npm` workflow with
-  that tag, or have the user run `/publish`, which dispatches it and checks npm.
-  (Tags pushed by a workflow cannot trigger another workflow, so auto-tagging
-  never reaches `publish.yml`.)
-- Release state is computed in one place - `scripts/release-status.sh`. The push
-  gate, the tag workflow, and the daily drift check all call it. Do not
-  reimplement version/tag comparisons anywhere else.
+- Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`,
+  `ci:`) on a `<type>/<topic>` branch; one PR is one coherent scope.
+- Every commit reaches `main` through a PR with green CI, release bumps
+  included. Never push to `main`, even though admins can.
+- No agent attribution anywhere: no co-author lines, and no session links or
+  `Claude-Session:` trailers in commit messages or PR bodies.
+- Versions change only through `/release`, once per release, `patch` by
+  default. A `minor` or `major` bump needs a `Release-Type: minor: <reason>`
+  trailer, or the push gate blocks it. CI creates the tag; publishing to npm
+  is `/publish`, run by the user. Release state is computed only in
+  `scripts/release-status.sh`.
+- `CHANGELOG.md` is generated by `git-cliff` during `/release`; never edit it.
+- API keys live in local config or `.env` files, never in commits.
 
 ## Verification
 
@@ -160,7 +138,9 @@ Match verification to the change:
 - Scene/video work: run `vibe scene lint`, `vibe render`, and `vibe inspect render --cheap`.
 - `pnpm test` skips the Chrome/CLI-spawning integration tests for speed;
   run `pnpm -F @vibeframe/cli test:integration` when touching rendering
-  or scene code (CI always runs them).
+  or scene code (CI runs them in its `integration` jobs).
+- Docs: `pnpm docs:check` checks every link and anchor; `docs/README.md` is
+  the map every page under `docs/` must be reachable from.
 - Provider or build-pipeline changes: extend the fake provider network
   (`packages/cli/src/testing/fake-provider-network.ts`) so the real request
   and file-write path is tested without paid calls.
@@ -179,24 +159,12 @@ Claude Code, and direct terminal pushes use the same version/SSOT checks.
 
 ## Agent Hosts & Sync
 
-`vibe init` writes one `AGENTS.md` (plus a `CLAUDE.md` that imports it) that
-serves every bash-capable host; `--mcp` adds MCP config for Claude Code,
-Codex, and Cursor. It does not emit per-host files - `projectFiles` in
-`agent-host-detect.ts` is a detection list, not a scaffold list. Separately,
-`pnpm agent-sync` keeps three hosts'
-generated config (Claude Code, Codex, Cursor) in sync from one canonical source.
-Full map + workflows: `docs/agent-hosts.md`.
-
-- **Canonical (edit these):** `AGENTS.md` (this file - Codex/Cursor read it
-  natively; Claude imports it via `CLAUDE.md` = `@AGENTS.md`) and cross-host
-  skills in `.agents/skills/<name>/SKILL.md`.
-- **Generated by `pnpm agent-sync` (never edit; marked DO NOT EDIT):**
-  `.claude/skills/*`, the MCP block in `.codex/config.toml`, and
-  `mcpServers.vibeframe` in `.cursor/mcp.json`.
-- **Claude-only, NOT propagated to Codex/Cursor:** `.claude/rules/*`
-  (path-scoped), `.claude/agents/*`, `.claude/hooks/*`, `.claude/settings.json`.
-- **Where new guidance goes:** shared rules → `AGENTS.md` or `.agents/skills/`;
-  Claude-only ergonomics → `.claude/`. Keep this file lean (it loads into every
-  session and is read by every host).
-- **Enforced:** `pnpm agent-sync:check` runs in the pre-push gate and CI. After
-  editing a canonical source, run `pnpm agent-sync` and commit the result.
+- Canonical for every host: this file and `.agents/skills/<name>/SKILL.md`.
+  `CLAUDE.md` only imports this file.
+- Generated by `pnpm agent-sync`, never edited: `.claude/skills/*`, the MCP
+  block in `.codex/config.toml`, and `mcpServers.vibeframe` in
+  `.cursor/mcp.json`. `pnpm agent-sync:check` runs in the gate and CI.
+- Claude-only ergonomics (rules, hooks, agents) go in `.claude/`. Keep this
+  file lean: it loads into every session on every host.
+- User projects are different: `vibe init` writes one `AGENTS.md` and a
+  `CLAUDE.md` that imports it. Details: `docs/agent-hosts.md`.

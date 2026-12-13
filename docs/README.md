@@ -7,8 +7,15 @@ tags: [docs, index]
 
 # VibeFrame Docs
 
-Start with the [README](../README.md) for what VibeFrame is and the five commands from install to MP4.
-This page is the map of everything else.
+VibeFrame is the media execution engine for humans and agents.
+Start with the [README](../README.md) for what runs today and the five commands from install to MP4; this page is the map of everything else.
+
+## Why and where
+
+| You want to | Read |
+| --- | --- |
+| Understand what VibeFrame is for, who reaches it, and what it will not become | [Vision](vision.md) |
+| See what is being worked on now, next, and later | [Roadmap](roadmap.md) |
 
 ## Make videos
 
@@ -25,7 +32,7 @@ This page is the map of everything else.
 | You want to | Read |
 | --- | --- |
 | Every command, argument, and option (generated from the CLI) | [CLI reference](cli-reference.md), or `vibe schema --list` |
-| Which models each provider offers, their aliases, defaults, and prices (generated from the catalog) | [Models](../MODELS.md) |
+| Which models each provider offers, their aliases, defaults, and prices (generated from the catalog) | [Models](models.md) |
 | Connect Claude Code, Codex, Cursor, or Claude Desktop, and the MCP tool list | [MCP server](../packages/mcp-server/README.md#quick-setup) |
 
 ## The execution layer (experimental)
@@ -45,10 +52,12 @@ Verified on mock providers and local integration only; see [the execution layer]
 | You want to | Read |
 | --- | --- |
 | Set up, test, and use the generators | [CONTRIBUTING](../CONTRIBUTING.md) |
-| How the repository is laid out | [ARCHITECTURE](../ARCHITECTURE.md), and the decisions in [docs/adr](adr) |
+| How the repository is laid out | [Architecture](architecture.md), and the decisions in [docs/adr](adr) |
 | How this repository keeps its own Claude Code, Codex, and Cursor config in sync | [Agent hosts and sync](agent-hosts.md) |
 | What was verified for each execution-layer milestone | [Development records](development/README.md) |
 | How these files map to the Open Knowledge Format, and the generated listing | [OKF](okf.md), [index.md](index.md) |
+| Third-party code and media VibeFrame depends on | [Credits](credits.md) |
+| What VibeFrame stores and sends | [Privacy policy](privacy.md) |
 | Submit the desktop extension to Claude's directory | [Extension directory submission](extension-directory-submission.md) |
 
 Exact CLI behavior comes from the live schema, not from these pages: `vibe schema <command> --json`.

@@ -23,7 +23,7 @@ to the Anthropic Connectors Directory.
 | Description | AI video generation for Claude Desktop on your own provider keys (Seedance, Runway, Kling, Gemini Omni), behind dry runs and a hard cost cap: storyboard → generated assets → rendered MP4, all inside a local workspace folder. |
 | Icon | `icon.png` inside the bundle (400×400, also `apps/web/public/logo-400.png`) |
 | Documentation | <https://github.com/vericontext/vibeframe/blob/main/packages/mcp-server/README.md> |
-| Privacy policy | <https://vibeframe.ai/privacy> (source: repo `PRIVACY.md`) |
+| Privacy policy | <https://vibeframe.ai/privacy> (source: repo `docs/privacy.md`) |
 | Support | <https://github.com/vericontext/vibeframe/issues> |
 | Repository | <https://github.com/vericontext/vibeframe> (MIT) |
 
@@ -162,7 +162,7 @@ unless noted) · **OW** = openWorldHint:true (calls an external provider).
 
 - [x] manifest_version 0.3, `privacy_policies` (HTTPS), `icon`, `documentation`, `support`
 - [x] Every tool ships `title` + `readOnlyHint`/`destructiveHint` (+ explicit `openWorldHint`); enforced by `packages/mcp-server/src/index.test.ts`
-- [x] Privacy Policy in README + `PRIVACY.md` + <https://vibeframe.ai/privacy>
+- [x] Privacy Policy in README + `docs/privacy.md` + <https://vibeframe.ai/privacy>
 - [x] Setup/usage docs in `packages/mcp-server/README.md`
 - [x] Support channel: GitHub issues
 - [x] Human-in-the-loop: server instructions + elicitation gate paid choices before spend

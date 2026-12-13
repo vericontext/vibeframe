@@ -17,7 +17,7 @@ explicitly asks after seeing the report.
 - Report what is **true now**, verified against the repo — not what you assume.
   When you claim drift, show the two sources that disagree (file:line each).
 - Respect the repo's own sources of truth: `vibe schema --list` for CLI surface,
-  `MODELS.md` for provider/model IDs, generated files vs their generators. Never
+  `docs/models.md` for provider/model IDs, generated files vs their generators. Never
   flag a generated file as "wrong" — flag its source.
 - Separate **safe auto-fixes** (mechanical, reversible, no judgment) from
   **needs-decision** items (anything affecting public surface, behavior, or
@@ -51,7 +51,7 @@ Run the cheap checks first; go deep only where signal appears.
    should be `devDependencies` or vice versa. Note risky native/optional deps.
 6. **Test & lint health** — `pnpm lint` (0-error policy), test pass/skip counts,
    long-skipped or `.only` tests, conspicuous coverage gaps in core paths.
-7. **Tech-debt signals** — stale model IDs vs `MODELS.md`, hardcoded version
+7. **Tech-debt signals** — stale model IDs vs `docs/models.md`, hardcoded version
    fallbacks, large files that should be split, repeated logic that the repo's
    own helpers (`exitWithError`, `requireApiKey`, `resolveProvider`) should own.
 8. **Agent-host sync** — `pnpm agent-sync:check` and `scripts/sync-counts.sh

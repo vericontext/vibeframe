@@ -1,9 +1,10 @@
 # @vibeframe/cli
 
-**Let your coding agent generate real video, on your own provider keys, under a spend ceiling it cannot cross.**
+**The media execution engine for humans and agents.**
+Any media. Any model. Any agent. One execution layer.
 
-This is the `vibe` CLI of [VibeFrame](https://github.com/vericontext/vibeframe), for Claude Code, Codex, Cursor, or any bash-capable agent.
-It turns a written brief into a plan, generates the assets from frontier models (Seedance, Grok, Runway, Kling, Gemini Omni), and renders a finished MP4.
+This is the `vibe` CLI of [VibeFrame](https://github.com/vericontext/vibeframe), for people and for Claude Code, Codex, Cursor, or any bash-capable agent.
+Video is the first workload: it turns a written brief into a plan, generates the assets from frontier models (Seedance, Grok, Runway, Kling, Gemini Omni), and renders a finished MP4.
 Every paid step sits behind a dry run and a hard `--max-cost` ceiling, and every failure comes back as machine-readable recovery actions instead of a stack trace.
 
 ## Install
@@ -51,7 +52,7 @@ The same operations are available as MCP tools in [`@vibeframe/mcp-server`](http
 
 - [Project README](https://github.com/vericontext/vibeframe#readme)
 - [CLI reference](https://github.com/vericontext/vibeframe/blob/main/docs/cli-reference.md)
-- [Models and providers](https://github.com/vericontext/vibeframe/blob/main/MODELS.md)
+- [Models and providers](https://github.com/vericontext/vibeframe/blob/main/docs/models.md)
 - [All docs](https://github.com/vericontext/vibeframe/blob/main/docs/README.md)
 - [Changelog](https://github.com/vericontext/vibeframe/blob/main/CHANGELOG.md)
 

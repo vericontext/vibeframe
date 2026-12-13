@@ -1,14 +1,20 @@
 # VibeFrame
 
-**Let your coding agent make real video, on your own provider keys, under a spend ceiling it cannot cross.**
+**The media execution engine for humans and agents.**
+Any media. Any model. Any agent. One execution layer.
 
-VibeFrame is a CLI and MCP server for Claude Code, Codex, Cursor, or any agent that can run a shell.
-The agent turns a brief into a storyboard, generates the shots with Seedance, Grok, Runway, Kling, or Gemini Omni, and renders an MP4.
-Calling a provider API directly gives you none of the following:
+Media models keep getting better and more interchangeable; running them is still fragmented.
+Every application and agent that generates media rebuilds the same things around the provider call: authentication, asynchronous jobs, polling, retries, cost limits, downloads, conversions, and checking what came back.
+VibeFrame does that once, on your own provider keys:
 
-- **A price before you pay.** `--dry-run` prices the whole build without a key, and `--max-cost` is a limit the build cannot pass.
-- **A record of every paid call.** Each generation is saved with its prompt, its files, and what it cost.
-- **Next steps as JSON.** A failed step returns the commands to run next, so the agent can recover without you.
+- **A price before you pay.** Every paid run can be estimated without a key, and a ceiling it cannot cross is enforced before the request is sent.
+- **A record of every run.** The prompt, the files by hash, the provider job, and what it cost, with where that figure came from.
+- **Results that are checked.** The file that came back is measured against what was asked, and a failure returns the next steps as JSON.
+
+People reach it from a terminal, coding agents (Claude Code, Codex, Cursor) through the CLI or MCP, applications through an HTTP API and SDK, and automation through YAML workflows: one set of executors behind all of them.
+
+What runs today: **video is the first workload**, used with live providers (Seedance, Grok, Runway, Kling, Gemini Omni) through the CLI and MCP server.
+The general execution layer under it is built and tested, but verified on mock providers only; see [Experimental](#experimental).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml/badge.svg)](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml)
@@ -49,7 +55,7 @@ With no key at all, the pipeline still runs for $0 on local narration and HTML s
 
 ## Available today
 
-This is the video CLI and its MCP server, the part that has been run against live providers.
+The video workload: the CLI and its MCP server, the part that has been run against live providers.
 `vibe schema --list` prints every command and is the source of truth for what exists.
 
 ### The price comes first
@@ -110,13 +116,20 @@ The two tiers are set in `vibe.config.json`; see [docs/projects.md](docs/project
   The tool list is in [packages/mcp-server/README.md](packages/mcp-server/README.md).
 
 Scene composition and browser capture run on [Hyperframes](https://github.com/heygen-com/hyperframes); VibeFrame adds the generation, the cost control, and the record around it.
-VibeFrame is not affiliated with HeyGen ([CREDITS.md](CREDITS.md)).
+VibeFrame is not affiliated with HeyGen ([credits](docs/credits.md)).
 
 ## Experimental
 
-Underneath the video CLI, this repository is growing an execution layer for media operations: durable jobs on a local runtime, policies and shared budgets, YAML workflows, an HTTP API, routing between providers, and outcome contracts that check the file a provider returned.
-It is built and tested, but verified only on keyless mock providers and local integration.
-None of it has been run against a live paid provider.
+The execution layer: one contract for any media operation, whichever surface calls it.
+
+- **Operations** with capability descriptors, strictly validated requests, and versioned receipts (`vibe capability`, `vibe operation`).
+- **Durable jobs** on a local runtime that survive a crash without sending a paid request twice (`vibe runtime`, `vibe job`).
+- **Policies and budgets** shared by every job, with approval that only a person can give (`vibe policy`, `vibe budget`).
+- **Workflows** as YAML files of operations with references, retries, and resume (`vibe workflow`).
+- **An HTTP API and a TypeScript SDK**, so an application can submit jobs and follow their events.
+- **Routing** by cost, preference, and placement, and **outcome contracts** that check the artifact and retry within limits.
+
+It is built and tested, but verified only on keyless mock providers and local integration; none of it has run against a live paid provider yet.
 Nothing under Available today changes unless you opt in.
 
 ```bash
@@ -136,7 +149,7 @@ They are directions, not commitments.
 - A hosted runtime, so a team does not have to run one on its own machine.
 - A real Eikonexus integration, beyond the example client.
 
-The wider roadmap is in [ROADMAP.md](ROADMAP.md).
+Where this is going and why is in [the vision](docs/vision.md) and [the roadmap](docs/roadmap.md).
 
 ## Docs
 
@@ -145,10 +158,10 @@ The pages most people want first:
 
 - [Projects](docs/projects.md): project files, cues, characters, draft and final tiers, the cost cap, and the agent loop.
 - [Recipes](docs/recipes.md): worked examples, end to end.
-- [Models](MODELS.md): every provider's models, aliases, defaults, and prices.
+- [Models](docs/models.md): every provider's models, aliases, defaults, and prices.
 - [CLI reference](docs/cli-reference.md): every command and option.
 
-Also: [VISION.md](VISION.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+Also: [vision](docs/vision.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
 Contributions are welcome: bug fixes, provider integrations, CLI UX, docs, and tests.
 

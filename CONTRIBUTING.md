@@ -11,7 +11,7 @@ Please be respectful and considerate of others. We want to foster an inclusive a
 - **Node.js** >= 20
 - **pnpm** 9.15.4 (`corepack enable && corepack prepare pnpm@9.15.4 --activate`)
 - **FFmpeg** (required for video/audio commands): `brew install ffmpeg` (macOS) or see [ffmpeg.org](https://ffmpeg.org/download.html)
-- **API keys** (optional, only for AI features you're working on): Copy `.env.example` to `.env` and fill in relevant keys. See [MODELS.md](MODELS.md) for which commands need which keys.
+- **API keys** (optional, only for AI features you're working on): Copy `.env.example` to `.env` and fill in relevant keys. See [docs/models.md](docs/models.md) for which commands need which keys.
 
 ## Getting Started
 
@@ -32,7 +32,7 @@ Please be respectful and considerate of others. We want to foster an inclusive a
 | `@vibeframe/sdk`          | `packages/sdk`          | Typed client for the runtime's HTTP API (used from the workspace, not published)                              |
 | `@vibeframe/web`          | `apps/web`              | Next.js site at vibeframe.ai                                                                                  |
 
-[ARCHITECTURE.md](ARCHITECTURE.md) maps the directories inside each package and how a request flows through them.
+[docs/architecture.md](docs/architecture.md) maps the directories inside each package and how a request flows through them.
 
 ## Running Tests
 
@@ -174,8 +174,8 @@ pnpm -F @vibeframe/cli test
 
 - `AGENTS.md` - agent rules and the CLI shape (`CLAUDE.md` only imports it)
 - `packages/mcp-server/README.md` - the tool tables, when an MCP tool changes
-- `ROADMAP.md`: only when public product direction changes
-- `MODELS.md`: if adding a new AI model/provider
+- `docs/roadmap.md`: only when public product direction changes
+- `docs/models.md`: if adding a new AI model/provider
 
 ## Commit Message Guidelines
 

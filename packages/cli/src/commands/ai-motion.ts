@@ -7,7 +7,7 @@
  *
  * Extracted from ai.ts as part of modularisation.
  * ai.ts re-exports all public types and functions from this module.
- * @see MODELS.md for AI model configuration
+ * @see docs/models.md for AI model configuration
  */
 
 import { type Command } from "commander";

@@ -32,9 +32,9 @@ export default function PrivacyPage() {
               extension. The canonical source lives in the repository as{" "}
               <a
                 className="underline"
-                href="https://github.com/vericontext/vibeframe/blob/main/PRIVACY.md"
+                href="https://github.com/vericontext/vibeframe/blob/main/docs/privacy.md"
               >
-                PRIVACY.md
+                docs/privacy.md
               </a>
               .
             </p>

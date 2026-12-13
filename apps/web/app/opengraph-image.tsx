@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "VibeFrame - frontier video generation for coding agents";
+export const alt = "VibeFrame - the media execution engine for humans and agents";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -188,7 +188,7 @@ export default async function Image() {
             color: "#71717a",
           }}
         >
-          <span>Frontier video generation for coding agents</span>
+          <span>The media execution engine for humans and agents</span>
           <span>•</span>
           <span>MIT</span>
           <span>•</span>

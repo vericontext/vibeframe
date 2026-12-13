@@ -281,7 +281,7 @@ vibe build film --stage assets \
 Review the keyframes before animating: cross-scene prop drift (a kettle
 changing color between scenes) is cheap to fix at the still stage and
 expensive after. If Seedance rejects a face-visible keyframe (HTTP 422
-likeness filter - see MODELS.md), route that shot through Runway:
+likeness filter - see docs/models.md), route that shot through Runway:
 
 ```bash
 vibe generate video "<the scene's motion prompt>" \

@@ -1,8 +1,15 @@
+---
+type: Reference
+title: "VibeFrame Architecture"
+description: "How the repository is laid out: packages, the execution layer, generated files and their generators."
+tags: [architecture]
+---
+
 # VibeFrame Architecture
 
 This page maps the repository: which package and directory owns what, how a request flows through the execution layer, and which files are generated.
-Why the pieces are shaped this way is in the decision records under [docs/adr](docs/adr), and how the existing executors move behind the execution contract is in [the migration plan](docs/development/migration-plan.md).
-What is built and how each part was verified is in [the implementation status](docs/development/implementation-status.md).
+Why the pieces are shaped this way is in the decision records under [docs/adr](adr), and how the existing executors move behind the execution contract is in [the migration plan](development/migration-plan.md).
+What is built and how each part was verified is in [the implementation status](development/implementation-status.md).
 
 The execution layer described here (the contract, jobs, policies, workflows, the HTTP API, routing and outcome contracts) is experimental: it is verified on mock providers, a fake provider network and local integration only.
 The video CLI around it is the released part.
@@ -105,7 +112,7 @@ Outside the workspace:
 | --- | --- | --- |
 | `docs/cli-reference.md` | `pnpm gen:reference` | `pnpm gen:reference:check` |
 | `packages/cli/schemas/api/openapi.json` | `pnpm gen:openapi` | `pnpm gen:openapi:check` |
-| `MODELS.md` (in part) | `pnpm gen:models` | `pnpm gen:models:check` |
+| `docs/models.md` (in part) | `pnpm gen:models` | `pnpm gen:models:check` |
 | `.claude/skills/*`, the MCP blocks in `.codex/config.toml` and `.cursor/mcp.json` | `pnpm agent-sync` | `pnpm agent-sync:check` |
 | `CHANGELOG.md` | `git-cliff` at release time | never edited by hand |
 

@@ -5,7 +5,7 @@
  * prices used to be spread across provider classes, CLI commands, and docs,
  * so each model update meant editing a dozen files and missing some. Alias
  * resolvers, default lookups, and cost estimates now read this table, and
- * MODELS.md's catalog section is generated from it (`pnpm gen:models`).
+ * docs/models.md's catalog section is generated from it (`pnpm gen:models`).
  *
  * Facts were verified against provider docs and live `/models` listings on
  * 2026-10-04; see `.agents/references/providers/` for sources.
@@ -67,7 +67,7 @@ export interface ModelSpec {
   replacement?: string;
   /** Upper-bound list price, for estimates and docs. */
   price?: ModelPrice;
-  /** One short line for MODELS.md. */
+  /** One short line for docs/models.md. */
   note?: string;
   /**
    * Output lengths the model accepts, in whole seconds: an inclusive range,

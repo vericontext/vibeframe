@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Credits"
+description: "Third-party code, models, and media VibeFrame depends on, and their licenses."
+tags: [credits, licenses]
+---
+
 # Credits
 
 VibeFrame builds on a generation of open-source video, AI, and agent tooling.
@@ -38,7 +45,7 @@ maintainers, not HeyGen.
 13 third-party AI services power the generation, transcription, and
 analysis steps. Each is used under its own terms; VibeFrame handles
 provider routing and key management but does not redistribute provider
-SDK source. See [MODELS.md](MODELS.md) for the full list and per-provider
+SDK source. See [MODELS.md](models.md) for the full list and per-provider
 notes.
 
 - Anthropic Claude (Opus / Sonnet / Haiku families)
@@ -87,7 +94,7 @@ above):
 - `vibe scene` 5-preset emit fallback path — generated wholly within
   VibeFrame; no Hyperframes skill content involved on this path.
 
-VibeFrame is licensed under [MIT](LICENSE). The MIT / Apache 2.0
+VibeFrame is licensed under [MIT](../LICENSE). The MIT / Apache 2.0
 combination is widely deployed and OSI-compatible.
 
 ---

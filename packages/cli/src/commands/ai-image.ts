@@ -10,7 +10,7 @@
  * orchestrator (the `vibe ai *` namespace was never `addCommand`'d to
  * `program`).
  *
- * @see MODELS.md for AI model configuration
+ * @see docs/models.md for AI model configuration
  */
 
 import { readFile } from "node:fs/promises";

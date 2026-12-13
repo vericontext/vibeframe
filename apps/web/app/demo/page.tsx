@@ -293,7 +293,7 @@ export default function DemoPage() {
               GitHub
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/ROADMAP.md"
+              href="https://github.com/vericontext/vibeframe/blob/main/docs/roadmap.md"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >

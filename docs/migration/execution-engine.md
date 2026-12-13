@@ -107,6 +107,6 @@ The HTTP API, the SDK and runtime profiles are walked through in [docs/execution
 ## Where to read more
 
 - [README.md](../../README.md): what is available today, what is experimental and what is planned.
-- [ARCHITECTURE.md](../../ARCHITECTURE.md): which package and directory owns what.
+- [ARCHITECTURE.md](../architecture.md): which package and directory owns what.
 - [docs/workflows.md](../workflows.md) and [docs/execution-api.md](../execution-api.md): the workflow format and the HTTP API.
 - [SECURITY.md](../../SECURITY.md): the runtime's tokens, bind safety, path and URL rules, and what is not protected.
