@@ -1,0 +1,75 @@
+{
+ "refused": {
+  "code": "COST_CAP_EXCEEDED",
+  "error": "Estimated cost $6.21 exceeds --max-cost $5.00."
+ },
+ "draftEstimate": 0.57,
+ "stillsUsd": 0.238,
+ "draftsUsd": 0.88,
+ "shots": [
+  {
+   "beat": "slate",
+   "take": "take_mxlv0ysd_1422417c",
+   "model": "grok-imagine-video-1.5",
+   "usd": 0.71
+  },
+  {
+   "beat": "dolly",
+   "take": "take_mxlv0ysd_c6bc6938",
+   "model": "grok-imagine-video-1.5",
+   "usd": 0.71
+  },
+  {
+   "beat": "takes",
+   "take": "take_mxlv0yse_a871bbb4",
+   "model": "grok-imagine-video-1.5",
+   "usd": 0.71
+  },
+  {
+   "beat": "premiere",
+   "take": "take_mxlv0yse_f8368bf0",
+   "model": "grok-imagine-video-1.5",
+   "usd": 0.71
+  }
+ ],
+ "takesDrafts": [
+  {
+   "take": "take_mxluytse_93357fe8",
+   "usd": 0.11,
+   "model": "grok-imagine-video-1.5-lite"
+  },
+  {
+   "take": "take_mxluzuq4_82dade70",
+   "usd": 0.11,
+   "model": "grok-imagine-video-1.5-lite"
+  }
+ ],
+ "log": {
+  "takes": 20,
+  "totalUsd": 4.043,
+  "byBasis": {
+   "reported": 3.72,
+   "metered": 0.085,
+   "estimate": 0.238,
+   "upper-bound": 0
+  },
+  "byKind": [
+   {
+    "key": "video",
+    "takes": 12,
+    "usd": 3.72
+   },
+   {
+    "key": "image",
+    "takes": 7,
+    "usd": 0.238
+   },
+   {
+    "key": "audio",
+    "takes": 1,
+    "usd": 0.085
+   }
+  ]
+ },
+ "ceiling": 5
+}

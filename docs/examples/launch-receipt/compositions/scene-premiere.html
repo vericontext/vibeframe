@@ -1,0 +1,51 @@
+<template id="scene-premiere-template">
+  <div id="scene-premiere-root" data-composition-id="scene-premiere" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+    <style>
+      #scene-premiere-root { position: relative; width: 1920px; height: 1080px; background: #0D0B09; overflow: hidden; font-family: Inter, sans-serif; color: #F3ECE2; }
+      #scene-premiere-root .clip { position: absolute; inset: 0; }
+      #scene-premiere-root .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      #premiere-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      #premiere-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: linear-gradient(to top, rgba(13,11,9,0.88), rgba(13,11,9,0)); }
+      #premiere-label { position: absolute; left: 72px; bottom: 132px; padding: 20px 26px; border-radius: 14px; background: rgba(13,11,9,0.72); border: 1px solid rgba(243,236,226,0.14); }
+      #premiere-label .n { font-size: 20px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9389; }
+      #premiere-label .m { margin-top: 8px; font-size: 28px; }
+      #premiere-label .t { margin-top: 6px; font-size: 22px; color: #9C9389; }
+      #premiere-label .c { margin-top: 10px; font-size: 40px; font-weight: 600; color: #F0A04B; }
+      #premiere-bar { position: absolute; left: 72px; right: 72px; bottom: 64px; height: 14px; border-radius: 7px; background: rgba(243,236,226,0.16); }
+      #premiere-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 64.96%; border-radius: 7px; background: #F0A04B; }
+      #premiere-cap { position: absolute; right: -2px; top: -10px; bottom: -10px; width: 3px; background: #F3ECE2; }
+      #premiere-spent { position: absolute; left: 72px; bottom: 88px; font-size: 26px; color: #F3ECE2; }
+      #premiere-ceil { position: absolute; right: 72px; bottom: 88px; font-size: 22px; color: #9C9389; }
+
+    </style>
+    <video id="premiere-video" class="clip" src="assets/video-premiere.mp4" data-start="0" data-duration="5" data-track-index="0" data-media-start="0" muted playsinline></video>
+    <div class="clip" id="premiere-overlay" data-start="0" data-duration="5" data-track-index="1">
+      <div id="premiere-shade"></div>
+      <div id="premiere-label">
+        <div class="n">Shot 4 of 4 &middot; final take</div>
+        <div class="m mono">grok-imagine-video-1.5 &middot; 720p</div>
+        <div class="t mono">take_mxlv0yse_f8368bf0</div>
+        <div class="c mono">$0.71</div>
+      </div>
+      <div id="premiere-spent" class="mono">spent <span id="premiere-num">$3.25</span></div>
+      <div id="premiere-ceil" class="mono">ceiling $5.00</div>
+      <div id="premiere-bar"><div id="premiere-fill"></div><div id="premiere-cap"></div></div>
+
+      <div id="premiere-anchor" style="position:absolute;width:1px;height:1px;opacity:1"></div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      (function () {
+        const tl = gsap.timeline({ paused: true });
+        tl.from('#premiere-label', { autoAlpha: 0, y: 12, duration: 0.45, ease: 'power2.out' }, 0.3);
+        tl.to('#premiere-fill', { width: '79.16%', duration: 1.0, ease: 'power2.out' }, 0.8);
+        const n4 = { v: 3.2479999999999998 };
+        tl.to(n4, { v: 3.9579999999999997, duration: 1.0, ease: 'power2.out', onUpdate: function () { document.getElementById('premiere-num').textContent = '$' + n4.v.toFixed(2); } }, 0.8);
+
+        tl.set("#premiere-anchor", { opacity: 1 }, 5 - 0.001);
+        window.__timelines["scene-premiere"] = tl;
+      })();
+    </script>
+  </div>
+</template>

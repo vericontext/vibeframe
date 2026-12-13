@@ -1,6 +1,6 @@
 # The Paper Boat
 
-The project behind the 36-second film on [vibeframe.ai](https://vibeframe.ai) and at the top of the README.
+An earlier showcase: a 36-second film made with the CLI ([watch it](https://vibeframe.ai/media/vibeframe-paper-boat.mp4)).
 A paper boat leaves a rainy window sill and rides the water to the open sea at dawn, in eight five-second shots with two narrated lines and a generated score.
 
 It needs `XAI_API_KEY` (clips), `GOOGLE_API_KEY` (stills), and `ELEVENLABS_API_KEY` (narration and score).

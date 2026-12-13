@@ -46,6 +46,10 @@ The map for people is [README.md](README.md).
 - [Migration Plan: Executors Behind The Execution Contract](development/migration-plan.md) - `Reference` - How VibeFrame's existing executors move behind a versioned execution contract one operation at a time, what stays as it is, and the compatibility rules every step keeps.
 - [Development Records](development/README.md) - `Reference` - Records from building the execution layer: the starting audit, the migration plan, and the ledger of what each milestone verified and how.
 
+## examples/launch-receipt
+
+- [The Receipt](examples/launch-receipt/STORYBOARD.md) - `Storyboard`
+
 ## examples/paper-boat
 
 - [The Paper Boat](examples/paper-boat/STORYBOARD.md) - `Storyboard`

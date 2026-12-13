@@ -22,7 +22,7 @@ Start with the [README](../README.md) for what runs today and the five commands 
 | You want to | Read |
 | --- | --- |
 | Understand the project files, cues, characters, draft and final tiers, the cost cap, and the agent loop | [Projects](projects.md) |
-| Copy a worked example end to end | [Recipes](recipes.md), and the project behind the demo film in [examples/paper-boat](examples/paper-boat/README.md) |
+| Copy a worked example end to end | [Recipes](recipes.md), the project behind the launch film in [examples/launch-receipt](examples/launch-receipt/README.md), and an earlier film in [examples/paper-boat](examples/paper-boat/README.md) |
 | See what every paid call cost, compare takes, and put a better one back | [Takes and the spend ledger](take-graph.md) |
 | Write prompts that keep a character the same across shots | [AI video prompting](ai-video-prompting.md) |
 | Render HTML scenes with no key, or know where Hyperframes takes over | [Composition engine boundary](hyperframes.md) |
