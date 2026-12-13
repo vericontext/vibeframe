@@ -86,10 +86,11 @@ export function klingResponse(data: unknown): Response {
 
 /**
  * Default happy-path routes for the providers a project build uses:
- * ElevenLabs (narration, music, Scribe transcription), Gemini narration,
- * OpenAI images and Whisper transcription, ImgBB uploads, fal
- * (Seedance queue protocol and storage uploads), Runway and Kling (both
- * Kling API generations: submit and polling), and a CDN for media downloads.
+ * ElevenLabs (narration, music, Scribe transcription), Gemini narration
+ * and images, OpenAI images and Whisper transcription, Grok images, ImgBB
+ * uploads, fal (Seedance queue protocol and storage uploads), Runway and
+ * Kling (both Kling API generations: submit and polling), and a CDN for
+ * media downloads.
  */
 export function createFakeProviderNetwork(): FakeProviderNetwork {
   const net = new FakeProviderNetwork();
@@ -113,6 +114,15 @@ export function createFakeProviderNetwork(): FakeProviderNetwork {
       return geminiAudioResponse();
     })
     .on("POST", "api.openai.com", /^\/v1\/images\/(generations|edits)$/, () =>
+      jsonResponse({ data: [{ b64_json: FAKE_PNG.toString("base64") }] })
+    )
+    // Gemini images; other generateContent requests (text, analysis) need their own route.
+    .on("POST", "generativelanguage.googleapis.com", /^\/v1beta\/models\/[^/]+:generateContent$/, (req) => {
+      const modalities = (req.body as { generationConfig?: { responseModalities?: string[] } } | undefined)?.generationConfig?.responseModalities;
+      if (!modalities?.includes("IMAGE")) throw new Error("FakeProviderNetwork: no default route for this Gemini generateContent request");
+      return jsonResponse({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: FAKE_PNG.toString("base64") } }] } }] });
+    })
+    .on("POST", "api.x.ai", /^\/v1\/images\/(generations|edits)$/, () =>
       jsonResponse({ data: [{ b64_json: FAKE_PNG.toString("base64") }] })
     )
     .on("POST", "api.imgbb.com", /^\/1\/upload$/, () =>

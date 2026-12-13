@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1",
-  "executionId": "exec_mxl6j4lg_7f734d3a",
+  "executionId": "exec_mxl8tu5s_30748821",
   "operation": "image.generate",
   "status": "completed",
   "request": {
@@ -29,9 +29,9 @@
     }
   ],
   "timing": {
-    "startedAt": "2026-12-13T01:43:07.012Z",
-    "finishedAt": "2026-12-13T01:43:07.013Z",
-    "durationMs": 1
+    "startedAt": "2026-12-13T02:47:25.936Z",
+    "finishedAt": "2026-12-13T02:47:25.938Z",
+    "durationMs": 2
   },
   "cost": {
     "usd": 0,
@@ -76,5 +76,76 @@
       "usd": "0.00",
       "basis": "none"
     }
+  },
+  "routing": {
+    "version": "1",
+    "operation": "image.generate",
+    "requested": {
+      "provider": "mock",
+      "model": null
+    },
+    "policy": "explicit",
+    "placement": {
+      "requested": null,
+      "policyLocalOnly": false,
+      "effective": "any"
+    },
+    "candidates": [
+      {
+        "provider": "openai",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "gemini",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "grok",
+        "model": null,
+        "location": "remote",
+        "estimate": null,
+        "eligible": false,
+        "reason": {
+          "code": "not_requested",
+          "message": "The request named mock."
+        }
+      },
+      {
+        "provider": "mock",
+        "model": null,
+        "location": "local",
+        "estimate": {
+          "status": "estimated",
+          "usd": "0.00",
+          "basis": "none",
+          "source": "mock:mock"
+        },
+        "eligible": true,
+        "reason": {
+          "code": "eligible",
+          "message": "Can run the request."
+        }
+      }
+    ],
+    "winner": {
+      "provider": "mock",
+      "model": null,
+      "location": "local"
+    },
+    "rule": "explicit: the request named mock"
   }
 }

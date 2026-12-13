@@ -24,6 +24,21 @@ export {
   type ValidatedOperation,
 } from "./execute.js";
 export { estimateFor } from "./estimate.js";
+export {
+  PLACEMENTS,
+  ROUTING_DECISION_VERSION,
+  ROUTING_POLICIES,
+  ROUTING_REASON_CODES,
+  decideRouting,
+  parseRouting,
+  type Placement,
+  type RoutingCandidate,
+  type RoutingDecision,
+  type RoutingPolicy,
+  type RoutingReason,
+  type RoutingReasonCode,
+  type RoutingRequest,
+} from "./routing.js";
 export { VIDEO_OUTPUT_TYPES, prepareVideoGenerate, type VideoGeneratePlan } from "./video-generate.js";
 export { artifactFor, detectMime, headerDimensions, validateOutput, type ExpectedOutput } from "./artifacts.js";
 export { canonicalMockRequest, crc32, renderMockPng, type MockImageRequest } from "./mock-image.js";

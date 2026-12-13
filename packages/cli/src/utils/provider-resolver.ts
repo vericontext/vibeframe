@@ -62,11 +62,24 @@ function providerKeyForEnvVar(envVar: string): string | null {
   return null;
 }
 
-function hasCandidateKey(candidate: ProviderCandidate): boolean {
+/** True when the resolver counts `candidate` as having a key: none needed, one in the environment, or one in config.yaml. */
+export function hasCandidateKey(candidate: ProviderCandidate): boolean {
   if (candidate.envVar === null) return true;
   if (hasApiKey(candidate.envVar)) return true;
   const providerKey = providerKeyForEnvVar(candidate.envVar);
   return providerKey ? Boolean(configProviderKeys?.has(providerKey)) : false;
+}
+
+/**
+ * The order `resolveProvider` tries a category's providers in: the
+ * config.yaml default first (when it names one of them), then the
+ * registry's priority order. Routing uses it as its default order and
+ * tie-break, so there is one provider order, not two.
+ */
+export function defaultProviderOrder(category: "image" | "video" | "speech"): ProviderCandidate[] {
+  const candidates = getProvidersFor(category);
+  const preferred = configDefaults?.[category] ? candidates.find((c) => c.name === configDefaults![category]) : undefined;
+  return preferred ? [preferred, ...candidates.filter((c) => c !== preferred)] : candidates;
 }
 
 /**
@@ -76,23 +89,6 @@ function hasCandidateKey(candidate: ProviderCandidate): boolean {
 export function resolveProvider(
   category: "image" | "video" | "speech"
 ): { name: string; label: string } | null {
-  const candidates = getProvidersFor(category);
-  if (candidates.length === 0) return null;
-
-  // Check config default first
-  if (configDefaults?.[category]) {
-    const preferred = candidates.find((c) => c.name === configDefaults![category]);
-    if (preferred && hasCandidateKey(preferred)) {
-      return { name: preferred.name, label: preferred.label };
-    }
-  }
-
-  // Fall back to first available
-  for (const candidate of candidates) {
-    if (hasCandidateKey(candidate)) {
-      return { name: candidate.name, label: candidate.label };
-    }
-  }
-
-  return null;
+  const found = defaultProviderOrder(category).find(hasCandidateKey);
+  return found ? { name: found.name, label: found.label } : null;
 }

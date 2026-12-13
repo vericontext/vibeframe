@@ -151,6 +151,10 @@
         }
       }
     },
+    "routing": {
+      "description": "How the provider was chosen: every candidate with its eligibility and reason, the winner and the rule. Absent on receipts from before routing.",
+      "$ref": "#/$defs/routingDecision"
+    },
     "error": {
       "type": "object",
       "additionalProperties": false,
@@ -163,6 +167,126 @@
     }
   },
   "$defs": {
+    "routingDecision": {
+      "description": "A routing decision (execution/routing.ts). Deterministic: the same request, policy and provider availability give the same decision. Candidates are in the capability descriptor's order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "operation", "requested", "policy", "placement", "candidates", "winner", "rule"],
+      "properties": {
+        "version": { "const": "1" },
+        "operation": { "type": "string", "minLength": 1 },
+        "requested": {
+          "description": "The provider and model the request named; null when it named none.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "model"],
+          "properties": {
+            "provider": { "$ref": "#/$defs/nullableId" },
+            "model": { "$ref": "#/$defs/nullableId" }
+          }
+        },
+        "policy": {
+          "description": "explicit: the request named the provider. default: the resolver's order. cheapest: the lowest catalog estimate. preference: the request's order.",
+          "enum": ["explicit", "default", "cheapest", "preference"]
+        },
+        "prefer": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requested", "policyLocalOnly", "effective"],
+          "properties": {
+            "requested": { "enum": ["local_only", "cloud_only", "prefer_local", "prefer_cloud", "any", null] },
+            "policyLocalOnly": { "type": "boolean" },
+            "effective": {
+              "description": "The stricter of the request's placement and the policy's localOnly; none when the request asks for cloud only under a local-only policy.",
+              "enum": ["local_only", "cloud_only", "prefer_local", "prefer_cloud", "any", "none"]
+            }
+          }
+        },
+        "maxCostUsd": { "$ref": "#/$defs/usd" },
+        "candidates": { "type": "array", "items": { "$ref": "#/$defs/routingCandidate" } },
+        "winner": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "model", "location"],
+              "properties": {
+                "provider": { "$ref": "#/$defs/nullableId" },
+                "model": { "$ref": "#/$defs/nullableId" },
+                "location": { "enum": ["local", "remote"] }
+              }
+            }
+          ]
+        },
+        "rule": { "type": "string", "minLength": 1 },
+        "placementFallback": {
+          "description": "Under prefer_local or prefer_cloud: true when the preferred side had no eligible candidate and the other side's was used.",
+          "type": "boolean"
+        }
+      }
+    },
+    "routingCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "location", "estimate", "eligible", "reason"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/nullableId" },
+        "model": { "$ref": "#/$defs/nullableId" },
+        "location": { "enum": ["local", "remote"] },
+        "estimate": {
+          "description": "The catalog estimate; null when the candidate was not priced.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "basis", "source"],
+              "properties": {
+                "status": { "enum": ["estimated", "unknown"] },
+                "usd": { "$ref": "#/$defs/usd" },
+                "basis": { "type": "string", "minLength": 1 },
+                "source": { "type": "string", "minLength": 1 }
+              },
+              "if": { "properties": { "status": { "const": "unknown" } } },
+              "then": { "properties": { "usd": false } },
+              "else": { "required": ["usd"] }
+            }
+          ]
+        },
+        "eligible": { "type": "boolean" },
+        "reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "enum": [
+                "eligible",
+                "named_only",
+                "not_requested",
+                "failed_attempt",
+                "not_listed",
+                "unsupported_parameter",
+                "unknown_model",
+                "retired_model",
+                "unsupported_request",
+                "missing_key",
+                "backend_unavailable",
+                "placement",
+                "policy",
+                "unknown_cost",
+                "over_max_cost"
+              ]
+            },
+            "message": { "type": "string", "minLength": 1 },
+            "rule": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "nullableId": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1 }] },
     "usd": {
       "description": "A non-negative amount of USD as a plain decimal string with at most six decimals, such as \"0.04\".",
       "type": "string",

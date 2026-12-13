@@ -283,6 +283,29 @@ export function policyError(code: PolicyErrorCode, msg: string, suggestion?: str
   };
 }
 
+// ── Routing ──────────────────────────────────────────────────────────────
+
+/**
+ * The refusals of routing, each with a fixed exit code. `NO_ELIGIBLE_PROVIDER`
+ * means no candidate can serve the request; `PROVIDER_NOT_ELIGIBLE` means the
+ * provider the request named is excluded by the request's own routing
+ * constraints (placement, maximum cost), and is never replaced by another.
+ * `data.routing` carries the whole routing decision, one reason per
+ * candidate. Neither is retryable as is: the request, the policy or the
+ * machine's setup has to change first.
+ */
+const ROUTING_ERROR_EXIT = {
+  NO_ELIGIBLE_PROVIDER: ExitCode.GENERAL,
+  PROVIDER_NOT_ELIGIBLE: ExitCode.GENERAL,
+} as const;
+
+export type RoutingErrorCode = keyof typeof ROUTING_ERROR_EXIT;
+
+/** A structured routing refusal; `data.routing` is the routing decision. */
+export function routingError(code: RoutingErrorCode, msg: string, suggestion: string | undefined, data: Record<string, unknown>): StructuredError {
+  return { success: false, error: msg, code, exitCode: ROUTING_ERROR_EXIT[code], suggestion, retryable: false, data };
+}
+
 // ── Workflows ────────────────────────────────────────────────────────────
 
 /**

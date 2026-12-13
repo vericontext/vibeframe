@@ -9,8 +9,9 @@
  * the policy, approval and path or URL rules and for a request a web page
  * sent, 404 for anything not found, 409 for idempotency and job-state
  * conflicts, 413 for a body too large, 415 for a JSON body not sent as
- * JSON, 502 for a remote artifact URL that could not be fetched, and 500
- * otherwise.
+ * JSON, 422 for a request routing finds no eligible provider for (or whose
+ * named provider its own routing constraints exclude), 502 for a remote
+ * artifact URL that could not be fetched, and 500 otherwise.
  */
 
 import { ExitCode, type StructuredError } from "../commands/output.js";
@@ -42,6 +43,8 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   WORKFLOW_NOT_RESUMABLE: 409,
   PAYLOAD_TOO_LARGE: 413,
   UNSUPPORTED_MEDIA_TYPE: 415,
+  NO_ELIGIBLE_PROVIDER: 422,
+  PROVIDER_NOT_ELIGIBLE: 422,
   REMOTE_FETCH_FAILED: 502,
 };
 

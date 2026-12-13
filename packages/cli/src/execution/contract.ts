@@ -12,6 +12,7 @@
 
 import type { StructuredError } from "../commands/output.js";
 import type { CostStatus, PolicyDecision, Reservation } from "../policy/accounting.js";
+import type { RoutingDecision, RoutingRequest } from "./routing.js";
 
 export const CONTRACT_VERSION = "1";
 
@@ -97,6 +98,12 @@ export interface ExecutionRequest {
   schemaVersion?: typeof CONTRACT_VERSION;
   operation: string;
   params: Record<string, unknown>;
+  /**
+   * How to choose the provider when the params name none: a selection
+   * policy, an execution placement and a maximum cost (see routing.ts). A
+   * provider named in the params is honoured or refused, never replaced.
+   */
+  routing?: RoutingRequest;
 }
 
 export interface ExecutionContext {
@@ -113,6 +120,12 @@ export interface ExecutionContext {
   allowedRoots?: string[];
   /** The number of the attempt about to start (the first is 1), for the policy's maximum attempts. Omitted outside a job. */
   attempts?: number;
+  /**
+   * Providers this job already failed on: routing treats each as not
+   * eligible (`failed_attempt`). Set by the job engine when it falls back
+   * to the next candidate.
+   */
+  excludeProviders?: string[];
 }
 
 export type ArtifactMediaType = "image" | "video" | "audio" | "other";
@@ -215,6 +228,8 @@ export interface Receipt {
   runtime?: RuntimeIdentity;
   /** What the policy decided, what the budget held, and where the cost ended up. */
   accounting?: ReceiptAccounting;
+  /** How the provider was chosen: every candidate with its reason, the winner and the rule. Absent on receipts from before routing. */
+  routing?: RoutingDecision;
   error?: { code: string; message: string; kind?: string };
 }
 

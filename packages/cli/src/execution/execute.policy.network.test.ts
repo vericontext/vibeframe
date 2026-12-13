@@ -208,6 +208,7 @@ describe("with the policy allowing the request", () => {
       executionMode: "sync",
       decision: { outcome: "allowed", rules: ["allowed_providers"] },
       estimate: { status: "estimated", usd: "0.00", basis: "none", source: "mock:mock" },
+      routing: expect.objectContaining({ policy: "explicit", winner: { provider: "mock", model: null, location: "local" } }),
     });
     expectNothingHappened();
   });
