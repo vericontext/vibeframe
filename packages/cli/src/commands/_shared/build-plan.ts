@@ -787,9 +787,11 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
   }
 
   // Character sheets are generated once per build (project-level), before
-  // per-beat video. Estimate cost for referenced, prompt-based characters that
-  // are not already on disk so `--max-cost` gates them.
-  if (validationOk && includeAssets && !skipVideo) {
+  // per-beat video and keyframes. Estimate cost for referenced, prompt-based
+  // characters that are not already on disk so `--max-cost` gates them. The
+  // build makes them whenever clips or keyframes run, so a stills-only run
+  // (`--skip-video`) pays for them too.
+  if (validationOk && includeAssets && !(skipVideo && skipKeyframe)) {
     const referenced = new Set<string>();
     for (const beat of sourceBeats) {
       for (const name of beatCharacterNames(beat.cues)) referenced.add(name);
