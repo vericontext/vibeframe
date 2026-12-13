@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4 and M5 sections, which record what those milestones built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5 and M6 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -255,6 +255,45 @@ This section was added at commit `bd5b091` and describes what was built; the dec
 M5 delivers the HTTP API and SDK item of the later direction for the operations and workflows that are behind the contract.
 What a caller can reach over HTTP grows with the contract: each executor that moves behind it is reachable from the API, the SDK and `--runtime-url` with no route change, through the job and workflow routes.
 
+## The M6 slice
+
+M6 makes the M5 execution API usable as the execution backend of an outside creative application, and operable on another host.
+This section was added at commit `e2be790` and describes what was built; the decisions and their reasons are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md), and the integration guide is [the Eikonexus integration page](../integrations/eikonexus.md).
+The real Eikonexus application has not been integrated, and no remote host was used.
+
+### What moved in M6
+
+- **Jobs carry an opaque caller context.**
+  `POST /v1/jobs` takes `caller: {application?, correlationId?, externalProjectRef?}`, each a non-empty string of at most 256 characters, checked for shape and length only and stored verbatim as `job.caller`.
+  The top-level `correlationId` became an alias of `caller.correlationId` (different values are a 400), and the job's `correlationId` is the effective one.
+  `GET /v1/jobs` filters on it with `?correlationId=`, before paging.
+  Every event of the job carries `caller` when it is served, in the stream, after a resume and in the JSON list.
+- **The runtime has a stable identity.**
+  `<state-dir>/runtime-id` holds an `rt_` id created on the first start; `GET /v1/health`, `vibe runtime status` and the ready line report it.
+- **Job receipts name their caller and their runtime.**
+  The engine passes the job's caller context and the runtime id to `buildReceipt`, so receipts of completed and failed jobs carry `caller` (when the job had one) and `runtime: {id}`.
+  `receipt.schema.json` declares both as optional members and stays at version `"1"`; real receipts of this milestone are committed as fixtures with a compatibility test, including one with an unknown newer major that is refused.
+- **The job store is at schema 5**, an identity migration from 4 that adds the optional `caller` field.
+- **Named remote runtime profiles.**
+  The six `vibe job` commands that reach a runtime by URL also take `--runtime-profile <name>` or `VIBEFRAME_RUNTIME_PROFILE`, naming `runtimes.<name>: {url, tokenEnv | tokenFile}` in the user config, which holds a reference to the token and never the token.
+  `vibe job submit` gained `--caller-application`, `--caller-correlation-id` and `--caller-project-ref`, and `vibe job list` gained `--correlation-id`.
+- **The SDK** types and sends `caller` on submit, reads it on jobs, events and receipts, lists by `correlationId`, and returns `runtimeId` from `health()`.
+- **An example client** in `examples/eikonexus-integration/` performs the whole flow over HTTP with Node built-ins only, from a directory it shares with no runtime, and its tests run it as separate processes against a separately started runtime.
+
+### What stays in M6
+
+- Every route, method, status code, error code, command, flag, MCP tool and JSON envelope of M1 to M5 keeps its behavior; M6 adds no route, no command path and no MCP tool.
+- A submission without `caller`, and one with only the M5 top-level `correlationId`, behave as before.
+- Caller context decides nothing: the policy, the budget, the paths and the provider parameters are what they would be without it, and VibeFrame keeps no state per application or project.
+- Workflow runs and synchronous `vibe operation execute` receipts carry no caller context and no runtime id.
+- The receipt and take versions stay `"1"`, the take format is unchanged, and the take graph stays the only spend record.
+- The CLI has no artifact upload or download command, and nothing terminates TLS, relays traffic or installs the runtime as a service.
+
+### Relation to the later direction
+
+M6 turns the HTTP API of M5 into something an outside application can build on: it can tie work to its own records, find it again, verify what came back and where it ran, and reach a runtime on another host.
+Capability-aware routing, outcome contracts, improvement loops, resource-aware concurrency and local execution adapters remain for later milestones, and they reach integrations through the same job, event and receipt shapes.
+
 ## What stays
 
 These are not replaced by the contract; the contract is built on them.
@@ -293,7 +332,8 @@ A change that would break one needs its own decision record and a major version.
 - **MCP tool names**: the 68 existing tool names stay, including names whose command moved (`edit_animated_caption`); new tools follow `<group>_<action>`.
 - **Take format**: takes keep `TAKE_SCHEMA_VERSION` `"1"` and their write rules: a take is written once (a `submitted` take is written once more when it settles), and every write appends its ledger line.
   The contract adds no fields to takes.
-- **Receipt format**: receipts carry their own schema version, independent of the take version, and change only by a version bump with a matching schema file.
+- **Receipt format**: receipts carry their own schema version, independent of the take version.
+  Within a version a change only adds an optional member or an enum value, in the same commit as the schema file; anything else is a new major version with its own schema file, which consumers refuse until they support it ([ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md#receipt-schema-evolution-and-version-policy)).
 - **No model ids in contract code**: descriptors and handlers read the catalog.
 - **No credentials in receipts**: a receipt never contains an API key or a value derived from one.
 - **Generated files**: `docs/cli-reference.md`, `MODELS.md` and the agent host configs are regenerated with their scripts, never edited by hand, and their `--check` commands stay green.

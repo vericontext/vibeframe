@@ -1,13 +1,13 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4) And The Execution API (M5)"
-description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, and the M5 HTTP execution API and SDK actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5) And Integration Readiness (M6)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, the M5 HTTP execution API and SDK, and the M6 caller context, runtime identity and remote operation actually do, and how each claim was verified."
+tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, integration, remote, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4) And The Execution API (M5)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5) And Integration Readiness (M6)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, and in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, and in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -1038,7 +1038,7 @@ Run the route tests with `pnpm -F @vibeframe/cli exec vitest run src/api`.
 | Every command path listed before M5 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path" |
 | The `--describe` schemas of `vibe job submit`, `inspect`, `list`, `cancel`, `retry`, `events` and `vibe runtime start` gain the new options and lose nothing. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates for those commands; their snapshots in `commands/__snapshots__/envelope-snapshots.test.ts.snap` gained lines and none was removed (commit `c1e5c8d`) |
 | An approval over MCP is still refused with `APPROVAL_NOT_ALLOWED`, leaving the job waiting with nothing sent, while the CLI and HTTP may approve (HTTP recorded as `approvedBy.via: "http"`). | MOCK-VERIFIED | `runtime/approval.network.test.ts`: "refuses an approval from an agent (via mcp) with APPROVAL_NOT_ALLOWED, leaving the job waiting with nothing sent"; `runtime/engine.http.test.ts`: "still refuses an approval from an agent over mcp with APPROVAL_NOT_ALLOWED, leaving the job waiting", "approves over http, recording approvedBy.via http, and delivers the result into the allowed root" |
-| A version 3 journal migrates to version 4 by the identity, its jobs unchanged. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 3 by an identity migration that names the http origin and the correlation id", "migrates a hand-written schema version 3 journal to version 4 on open, its jobs unchanged" |
+| A version 3 journal migrates to version 4 by the identity, its jobs unchanged. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 3 by an identity migration that names the http origin and the correlation id", "migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged" (its name said version 4 until M6 moved the store to schema 5) |
 | No M1 to M4 assertion was removed or loosened. | UNVERIFIED | The only M1 to M4 test lines M5 changed are the two `STORE_SCHEMA_VERSION` expectations in `jobs/workflow-store.test.ts` (3 to 4); the tester reads `git diff bf7ec34..HEAD -- '*.test.ts'` and runs the suite |
 
 #### AC-17 to AC-19: project checks, documents and a fresh clone
@@ -1095,3 +1095,228 @@ These are out of scope for M5 and are not claimed anywhere above:
 - the caller context block for integrations beyond a correlation id;
 - artifact retention and cleanup;
 - live paid provider runs and verification against a real remote host.
+
+## M6: Caller context, runtime identity and remote operation
+
+This section maps every M6 done-when item (AC-1 to AC-22) to the tests that cover it.
+It was written on 2026-12-13 against commit `e2be790` (`feat: add the Eikonexus integration example client with process tests and receipt fixtures`).
+The design and its reasons are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md); the M6 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the integration guide is [the Eikonexus integration page](../integrations/eikonexus.md), and the API guide [the execution API page](../execution-api.md).
+
+The tags are the ones defined above, used as M5 used them:
+
+- A test that serves the API on a loopback socket in the test process and runs jobs on the mock provider or the fake provider network is MOCK-VERIFIED.
+- A test of pure logic, or of committed files against a schema, with no socket is UNIT-VERIFIED.
+- A test that runs the runtime as its own OS process (the built CLI, or the runtime fixture on the fake provider network) and its clients as other OS processes is LOCAL-INTEGRATION-VERIFIED.
+  This is the local verification of remote operation: a runtime in a separate process with separate state and working directories on one machine, reached over loopback (over `127.0.0.1` when it binds `0.0.0.0`).
+  It is not verification against a runtime on a real remote host, which is UNVERIFIED wherever it is claimed below.
+
+No claim here uses a remote-runtime or live-provider verification tag; this ledger defines none.
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep -F` in the file named beside it.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M6, and the real Eikonexus application has not been integrated.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| Route body member | `POST /v1/jobs` `caller: {application?, correlationId?, externalProjectRef?}` | `callerContext()` in `api/routes.ts`, then `engine.submit({ caller })` |
+| Route query parameter | `GET /v1/jobs?correlationId=<id>` | `parseJobsQuery()`, `store.listJobs({ correlationId })` |
+| Route members | `caller` on `Job` and on every `JobEvent` (SSE, resume, JSON list); `runtimeId` on `GET /v1/health` | `jobEvents()`, `eventFrame()`, the health handler |
+| Receipt members | `caller` and `runtime: {id}` on job receipts, optional in `receipt.schema.json` (still `"1"`) | `buildReceipt(..., { jobId, caller, runtimeId })` through `receiptOptions()` in `runtime/engine.ts` |
+| State file | `<state-dir>/runtime-id` | `ensureRuntimeId()`, `readRuntimeId()` in `jobs/paths.ts` |
+| Store | schema 5 (`from: 4` identity migration), optional `Job.caller` | `jobs/store.ts` |
+| Runtime output | `runtimeId` in the ready line of `vibe runtime start` and in `vibe runtime status --json` | `startRuntime()`, `executeRuntimeStatus()` |
+| Job options | `vibe job submit\|inspect\|list\|events\|cancel\|retry --runtime-profile <name>`, or `VIBEFRAME_RUNTIME_PROFILE` | `runtimeTarget()` in `commands/job.ts`, `resolveRuntimeProfile()` in `config/runtime-profiles.ts` |
+| Job options | `vibe job submit --caller-application <name> --caller-correlation-id <id> --caller-project-ref <ref>`; `vibe job list --correlation-id <id>` | `executeJobSubmit({ caller })`, `executeJobList({ correlationId })` |
+| User config | `runtimes.<name>: {url, tokenEnv \| tokenFile}` in `config.yaml` | `VibeConfig.runtimes`, `RuntimeProfile` in `config/schema.ts` |
+| SDK | `jobs.submit({ caller })`, `jobs.list({ correlationId })`, `health().runtimeId`, `caller` on `Job`, `JobEvent` and `Receipt`, `runtime` on `Receipt` | `packages/sdk/src/client.ts`, `packages/sdk/src/types.ts` |
+| Example | `examples/eikonexus-integration/` (`client.mjs run\|leave\|collect\|check-receipt`, `api.mjs`, `receipt.mjs`) | the HTTP API only |
+| Fixtures | `packages/cli/src/execution/fixtures/receipts/` (`completed.json`, `failed.json`, `pre-m6.json`, `newer-major.json`) | `execution/receipt-compat.test.ts` |
+
+- M6 adds no route, no command path and no MCP tool.
+- The OpenAPI document `packages/cli/schemas/api/openapi.json` is regenerated with `pnpm gen:openapi`, and `docs/cli-reference.md` with `pnpm gen:reference`.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/`, `examples/` or `docs/`.
+
+#### AC-1: caller context on submission
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A `caller` with spaces, non-ASCII, path-like and URL-like values is stored and returned byte for byte by the submit answer, `GET /v1/jobs/{id}` and `GET /v1/jobs`. | MOCK-VERIFIED | `api/caller.test.ts`: "stores the caller object and returns it byte-for-byte from the submit answer, the job and the listing" |
+| A `caller` that is not an object, a non-string, empty or over-long member, and an unknown member are each a structured 400, and the job count is unchanged. | MOCK-VERIFIED | `api/caller.test.ts`: "refuses an invalid caller with a structured 400 and creates no job" |
+| A submission without `caller`, and one with only the top-level `correlationId`, still succeed. | MOCK-VERIFIED | `api/caller.test.ts`: "still accepts the M5 forms: no caller, and a top-level correlationId alone" |
+| The top-level `correlationId` is an alias: the same value in both is accepted, different values are a 400. | MOCK-VERIFIED | `api/caller.test.ts`: "treats the top-level correlationId as an alias: the same value in both is accepted, different values are a 400" |
+| The guide's `curl` sequence shows the same caller object in the job and in the listing. | UNVERIFIED | The tester runs [the integration page](../integrations/eikonexus.md#submit-a-job-with-caller-context); its examples were captured from one local run, which this ledger does not record as a result |
+
+#### AC-2: listing by correlation id
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `GET /v1/jobs?correlationId=` returns exactly the matching jobs (several when they share it, none for an unknown value), composes with `state`, `limit` and `cursor`, and matches both submission forms. | MOCK-VERIFIED | `api/caller.test.ts`: "returns exactly the matching jobs, none for an unknown id, and composes with state, limit and cursor" |
+| The store keeps the caller context through close and reopen, outside the request hash, and lists by correlation id. | UNIT-VERIFIED | `jobs/store.test.ts`: "keeps a job's caller context verbatim through close and reopen, outside the request hash, and lists by correlation id" |
+| The parameter, `caller` and `runtimeId` are declared in the committed OpenAPI document, which equals what the generator renders from the served routes. | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)", "documents every route in the table and nothing else"; the planner's `openapi declares caller, the correlation filter and the health identity` check |
+
+#### AC-3: caller context on events
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every SSE frame of a job submitted with caller context carries it, live and replayed, and so do the JSON event list and the frames after a resume with `Last-Event-ID`; a job without caller context has none on its events. | MOCK-VERIFIED | `api/caller.test.ts`: "attaches the caller to every SSE frame (live and replayed), to the JSON list, and to the frames after a resume", "sends no caller on the events of a job submitted without one" |
+| `curl -N` on the events of a job submitted with caller context shows it on every frame. | UNVERIFIED | The tester runs [the integration page](../integrations/eikonexus.md#events-and-resume) |
+
+#### AC-4: caller context and runtime identity on receipts
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A completed and a failed job each have a receipt, from both receipt routes, whose `caller` deep-equals and byte-equals what was submitted and whose `runtime.id` equals `runtimeId` from `GET /v1/health`, and each validates with Ajv against the committed schema; a job without caller context has `runtime` and no `caller`. | MOCK-VERIFIED | `api/caller.test.ts`: "carries the caller verbatim and the runtime id from health, for a completed and a failed job, valid against the schema" |
+
+#### AC-5: caller context is opaque
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Two otherwise identical mock jobs, one with path-like caller values, get the same decision, estimate and output sha256, and no file or directory under the state directory is named after a caller value. | MOCK-VERIFIED | `api/caller.test.ts`: "gives the same decision, estimate and output with and without path-like caller values, and names no file after them" |
+| No runtime code branches on, parses, or builds a path, URL or provider parameter from a caller value. | UNVERIFIED | Code reading of `git grep -n caller -- packages/cli/src`: the values are validated (`callerContext()` in `api/routes.ts`, `isCallerContext()` in `runtime/runtime.ts`, `callerFailure()` in `runtime/executors.ts`), stored (`submit` in `jobs/store.ts`), compared by equality (`listJobs` in `jobs/store.ts`, `passes()` in `runtime/executors.ts`) and copied (`jobEvents()`, `eventFrame()`, `buildReceipt()`, `printJob()`); no test asserts the absence of other uses |
+
+#### AC-6: a stable runtime identity
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| From the built CLI as separate processes, `GET /v1/health`, `vibe runtime status --json` and the ready line report the same id; it is unchanged after a stop and a start on the same state directory, status reports it while no runtime runs, a second state directory reports another id, and the id opens no route. | LOCAL-INTEGRATION-VERIFIED | `runtime/identity.process.test.ts`: "is the same in health, runtime status and the ready line, survives a restart, and differs for another state directory" |
+
+#### AC-7: schemas and compatibility
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The receipt schema declares `caller` and `runtime` as optional members and refuses malformed ones; a synchronous receipt carries neither. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate a job receipt carrying caller context and the runtime identity, and reject malformed ones"; the planner's `receipt schema declares caller and runtime as optional` check |
+| A receipt without them (the shape of M1 to M5) still validates. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the current fixtures validate against the committed receipt schema (Ajv 2020, strict)" (`pre-m6.json` is one of them) |
+| A version 4 journal opens with its jobs unchanged and is migrated to version 5 by an identity migration that names the caller context; a version 3 journal reaches version 5. | UNIT-VERIFIED | `jobs/store.test.ts`: "is reached from 4 by an identity migration that names the caller context", "opens a hand-written schema version 4 journal with its jobs unchanged, and migrates it to version 5", "migrates a hand-written schema version 3 journal to version 5 on open, its jobs unchanged" |
+| The OpenAPI document matches the routes. | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)", "documents only method and path pairs the server serves: none is a route 404 or a 405 with a valid token" |
+| Against a runtime spawned from the built CLI, the SDK submits with `caller`, reads it back from the job, its events and its receipt, lists by correlation id, and reads `runtimeId` from health. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "submits with caller context, reads it back from the job, its events and its receipt, lists by correlation id, and reads the runtime id from health" |
+| `pnpm gen:openapi:check` and `pnpm typecheck` exit 0. | UNVERIFIED | The tester's gate checks; this ledger records no result |
+
+#### AC-8: receipt fixtures and an unknown major
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A completed and a failed receipt with caller context and runtime identity, one without them, and a newer major are committed. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "are all committed: a completed and a failed receipt with caller and runtime, one without them, and a newer major" |
+| The current fixtures validate with Ajv 2020 strict, and the newer-major fixture fails on `schemaVersion` alone. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the current fixtures validate against the committed receipt schema (Ajv 2020, strict)", "the newer-major fixture fails validation on schemaVersion alone" |
+| The fixtures are real output: a receipt produced now by a runtime has the members of the committed fixture of its kind. | MOCK-VERIFIED | `execution/receipt-compat.test.ts`: "a receipt produced now has the members of the committed fixture of its kind" |
+| The example client's `check-receipt`, run as its own process, refuses the newer major with a non-zero exit and a message naming both versions, and accepts the current fixtures. | LOCAL-INTEGRATION-VERIFIED | `execution/receipt-compat.test.ts`: "the example client's check-receipt refuses the newer major naming both versions, and accepts the current ones" |
+
+#### AC-9: the example client's whole flow
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With the runtime fixture as its own process and the client as another, run from a fresh empty directory, `run` exits 0 and reports discover, estimate, upload, submit with caller context, follow, approve, resume, cancel, receipt, download and correlate; the approved job has `approvedBy.via: "http"`, the second job is `cancelled`, and the downloaded file's sha256 equals the receipt's output. | LOCAL-INTEGRATION-VERIFIED | `api/example-client.process.test.ts`: "runs the whole flow against a separate runtime: discover, estimate, upload, submit, follow, approve, cancel, download, receipt, correlate" |
+| With a wrong token the client exits non-zero, prints `RUNTIME_UNAUTHORIZED` and writes nothing. | LOCAL-INTEGRATION-VERIFIED | `api/example-client.process.test.ts`: "runs the whole flow against a separate runtime: discover, estimate, upload, submit, follow, approve, cancel, download, receipt, correlate" |
+| The README's run commands give the same output. | UNVERIFIED | The tester follows `examples/eikonexus-integration/README.md` |
+
+#### AC-10: the example client is independent of VibeFrame internals
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Its files import only `node:` built-ins and each other, there is no dependency to install, and no file names a path under `packages/`. | UNIT-VERIFIED | `api/example-client.process.test.ts`: "imports only Node built-ins and its own files, and has no dependency to install"; the planner's `example client imports only node built-ins and its own files` check |
+| The flow runs from a copy of the directory placed in a temp root outside the repository. | LOCAL-INTEGRATION-VERIFIED | `api/example-client.process.test.ts`: "runs from a copy outside the repository, in roots of its own" |
+
+#### AC-11: a client that leaves, and a fresh one that collects
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A `leave` process submits, approves and exits 0 while its job is held in `waiting_external` (asserted before the gate opens); after the gate opens, a fresh `collect` process given only the URL, the API token and the correlation id finds the job by listing, waits for it, downloads the artifact with the job's hash and prints a receipt whose correlation id matches. | LOCAL-INTEGRATION-VERIFIED | `api/example-client.process.test.ts`: "keeps a job running after its client leaves, and a fresh client collects it by correlation id alone" |
+
+#### AC-12: no shared filesystem
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The runtime and the client have separate temp roots, the runtime its own state and working directories and no `--api-allow-root`, and the client only the URL and tokens; no submitted param and no `cwd` names a client directory, the input is in the runtime's artifact store, the client's directory holds only the download, and the runtime's root holds no client file. | LOCAL-INTEGRATION-VERIFIED | `api/example-client.process.test.ts`: "runs from a copy outside the repository, in roots of its own", "runs the whole flow against a separate runtime: discover, estimate, upload, submit, follow, approve, cancel, download, receipt, correlate", "keeps a job running after its client leaves, and a fresh client collects it by correlation id alone" |
+
+#### AC-13: remote profile selection
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| From the built CLI, with two runtimes as separate processes and two profiles, `submit`, `inspect`, `list`, `events`, `cancel` and `retry` reach the selected runtime by `--runtime-profile` and by `$VIBEFRAME_RUNTIME_PROFILE`, the job lands only in that runtime's store, and the caller's own state directory stays empty. | LOCAL-INTEGRATION-VERIFIED | `api/cli-profiles.test.ts`: "reaches the selected runtime with submit, inspect, list, events, cancel and retry, by flag and by $VIBEFRAME_RUNTIME_PROFILE" |
+| A profile's token reaches only its URL: a recording server receives its own profile's token and never `--runtime-token`, `$VIBEFRAME_RUNTIME_TOKEN` or another profile's token. | LOCAL-INTEGRATION-VERIFIED | `api/cli-profiles.test.ts`: "sends a profile's token only to its URL, and --runtime-token, $VIBEFRAME_RUNTIME_TOKEN and other profiles' tokens never to it" |
+| An unknown profile, a profile with `--runtime-url` or `--state-dir`, and two environment selectors are structured usage errors that send no request. | LOCAL-INTEGRATION-VERIFIED | `api/cli-profiles.test.ts`: "refuses an unknown profile, a profile with --runtime-url or --state-dir, and two environment selectors, as usage errors that send nothing" |
+| No token text appears in any command's stdout or stderr. | LOCAL-INTEGRATION-VERIFIED | `api/cli-profiles.test.ts`: "prints no token in any command's stdout or stderr" |
+| A profile's token comes from `tokenEnv` at call time or an owner-only `tokenFile`; both sources, an inline token or other unknown field, a bad URL, an unset variable, and a missing, empty, directory or group- or world-readable file are refused. | UNIT-VERIFIED | `config/runtime-profiles.test.ts`: "reads the token from tokenEnv at call time", "reads the token from an owner-only tokenFile, absolute or relative to the config directory", "gives a profile without a token source no token", "refuses an unknown profile and names the defined ones", "refuses both token sources, an unknown field such as an inline token, and a missing or bad url", "refuses a tokenEnv that is not set, and does not fall back to anything else", "refuses a token file that is group or world readable, without reading it", "refuses a missing token file, a directory, and an empty one" |
+| `job list --help` shows the option, and `pnpm gen:reference:check` exits 0. | UNVERIFIED | The planner's `job commands offer the profile, caller and correlation options` check and the tester's gate; this ledger records no result |
+
+#### AC-14: a runtime bound to a non-loopback address
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The built CLI started with `--api-host 0.0.0.0` and both tokens from the environment, called over `127.0.0.1`, answers 200 with the API token, 401 without it, with a wrong one and with the approval token off the approve route, and 403 `APPROVAL_NOT_ALLOWED` for an approval with the API token, the job left waiting; the approval token approves. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "serves the API token over 127.0.0.1, refuses requests without it with 401, and refuses approval with the API token with 403" |
+| With `--api-no-auth` on `0.0.0.0` it still refuses to start with `API_BIND_UNSAFE`, also with both tokens in the environment. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "still refuses to start with --api-no-auth on 0.0.0.0 (API_BIND_UNSAFE), with both tokens in the environment"; the M5 test `api/process.test.ts`: "refuses a non-loopback --api-host with --api-no-auth: exit non-zero, API_BIND_UNSAFE, nothing listening and no lock" already covered the refusal without tokens in the environment |
+| The same holds for a runtime on a real remote host, reached over a real network. | UNVERIFIED | No remote host was used |
+
+#### AC-15 and AC-16: the integration guide and remote operation
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `docs/integrations/eikonexus.md` covers the ownership boundary, authentication, discovery, estimate, submission with caller context, correlation and replay, events, artifact transfer, receipts, errors and compatibility, states that the real application has not been integrated and that no remote host was used, is listed in `docs/docs.json`, and links both ways with `docs/execution-api.md`. | UNVERIFIED | No test covers documents; the planner's `integration guide exists, is listed and states the limits` check |
+| Its examples are real answers: they were captured from the page's command sequence against a runtime and the fixture started as the page describes, on one machine. | UNVERIFIED | The tester reruns the sequence; this ledger records no run result |
+| Remote operation is documented: tokens on the runtime host and the client, runtime profiles, artifact transfer, a private network or VPN over a public bind, TLS in front of plain HTTP off loopback, and the host asleep or powered off. | UNVERIFIED | [Remote operation](../integrations/eikonexus.md#remote-operation) and [the execution API page's security section](../execution-api.md#security); no test covers documents |
+| On a restart on the same state directory, recovery leaves the job states the guide lists: a waiting provider job is polled and completed without a second submit, a local job cut off in `running` fails with `RUNTIME_INTERRUPTED`, and a paid call cut off is `unknown_external_state`. | MOCK-VERIFIED | M2's `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart"; `runtime/engine.test.ts`: "fails a job interrupted in running with RUNTIME_INTERRUPTED after a crash"; `runtime/recovery.network.test.ts`: "leaves a submit the provider accepted before its handle was stored in unknown_external_state" |
+| A job in `waiting_approval` keeps waiting across a restart, and a runtime on a host that wakes from sleep carries on polling without a recovery pass. | UNVERIFIED | Code reading of `recover()` in `runtime/engine.ts` (it touches no `waiting_approval` job); no test stops a runtime with a job waiting for approval, and no test suspends a host |
+| Remote operation works against a runtime on a real remote host, over a real private network, VPN or TLS proxy. | UNVERIFIED | No remote host was used; every test binds loopback or `0.0.0.0` on one machine |
+
+#### AC-17: this section
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every claim above has exactly one tag and the test names behind it, each found with `grep -F` in its file; remote-operation claims are tagged as local separate-process verification, real remote-host verification is UNVERIFIED, and no test count or suite result is recorded. | UNVERIFIED | No test covers documents; the judge reads this section |
+
+#### AC-18: the application name stays out of the product
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The name appears only under `docs/`, `examples/`, Markdown files, tests and test fixtures: no non-test file under `packages/*/src`, `packages/cli/schemas`, `scripts` or `apps`, and not in the generated OpenAPI document or CLI reference; nothing depends on or points into the Eikonexus or Eidorythm repositories. | UNVERIFIED | The planner's `application name only in docs, examples and tests` check and `git grep -il eikonexus`; this ledger records no result |
+
+#### AC-19: project checks
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check`, `pnpm gen:openapi:check`, `pnpm agent-sync:check` and `bash scripts/sync-counts.sh --check` exit 0. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+
+#### AC-20: nothing built in M1 to M5 regresses
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every command path listed before M6 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path" |
+| The M5 SDK example still runs end to end. | MOCK-VERIFIED | `packages/sdk/src/example.test.ts`: "generates an image on the mock provider, downloads it and prints the completed receipt" |
+| The `--describe` schemas of the six `vibe job` commands gain the new options and lose none. | LOCAL-INTEGRATION-VERIFIED | `commands/envelope-snapshots.test.ts`: the cases its "CLI --describe schemas (drift detection)" block generates; their snapshots in `commands/__snapshots__/envelope-snapshots.test.ts.snap` gained the new options, and the only lines removed are the descriptions of `--runtime-url`, `--runtime-token` and `job list` that now name the profile (commit `34d5e3e`) |
+| No M1 to M5 assertion was removed or loosened. | UNVERIFIED | The only earlier test lines M6 changed are the `STORE_SCHEMA_VERSION` and journal header expectations in `jobs/workflow-store.test.ts` and in the schema 4 block of `jobs/store.test.ts` (4 to 5), and that block's test name; the tester reads `git diff ca59923..HEAD -- '*.test.ts' '*.snap'` and runs the suite |
+
+#### AC-21: the ADR and the migration slice
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| ADR 0007 records the caller context shape, bounds and alias rule, the runtime identity, the receipt schema evolution and version policy, and the profiles and token references, and the migration plan has an M6 slice. | UNVERIFIED | [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md) and [the migration plan](../architecture/migration-plan.md); no test covers documents |
+
+#### AC-22: CLI convenience for remote use
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe job submit` attaches caller context with `--caller-application`, `--caller-correlation-id` and `--caller-project-ref`, and `vibe job list --correlation-id` filters by it, over a profile and on the local path. | LOCAL-INTEGRATION-VERIFIED | `api/cli-profiles.test.ts`: "reaches the selected runtime with submit, inspect, list, events, cancel and retry, by flag and by $VIBEFRAME_RUNTIME_PROFILE", "attaches caller context and lists by correlation id on the local path too" |
+| The CLI uploads an input to and downloads an output from a runtime selected by URL or profile. | UNVERIFIED | Not built: no CLI upload or download command exists (see below) |
+
+### Keyless command sequence
+
+[The integration page](../integrations/eikonexus.md) is the keyless sequence for M6: it starts a runtime with `vibe runtime start` on a scratch state directory and the runtime fixture (a test-only entry point on the fake provider network), and with `curl`, the example client and the `vibe job` commands over two profiles it walks discovery, upload, estimate, submission with caller context, correlation, replay, events and resume, approval, cancel, leaving and collecting, download and receipts, with no key, no paid call and no network beyond loopback.
+[The execution API page](../execution-api.md) shows the same additions in the M5 sequence, and `examples/eikonexus-integration/README.md` runs the example client.
+
+### Not built in M6
+
+These are out of scope for M6 and are not claimed anywhere above:
+
+- the real Eikonexus integration: nothing in Eikonexus or Eidorythm was changed, read as a dependency or run against;
+- CLI commands to upload an artifact to or download one from a runtime;
+- creative project state in VibeFrame: project or asset registries, routes, quotas, budgets or views per application or project;
+- caller context on workflow runs and on synchronous `vibe operation execute` receipts;
+- an event stream across jobs or filtered by correlation id, webhooks and callbacks, and new HTTP routes for workflow approve, resume or reject;
+- TLS termination, relays or tunnels, multiple users, scopes beyond the API and approval tokens, rate limiting, CORS and browser clients;
+- capability-aware routing, outcome contracts, improvement loops, resource-aware concurrency and local execution adapters;
+- clients in other languages, a client generated from the OpenAPI document, and publishing the SDK or the example;
+- new MCP tools, signed receipts, provenance standards, and artifact retention and cleanup;
+- verification against a real remote host or a live paid provider.

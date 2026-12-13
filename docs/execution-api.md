@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "HTTP Execution API And SDK"
-description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, curl examples for capabilities, jobs, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url."
-tags: [api, sdk, runtime, jobs, security]
+description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, curl examples for capabilities, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile."
+tags: [api, sdk, runtime, jobs, security, remote]
 ---
 
 # HTTP Execution API And SDK
@@ -12,7 +12,8 @@ An application can use it to discover operations, providers and models, validate
 It answers with the same structured error codes as the CLI and the MCP tools, because the same runtime, policy and budget answer all three.
 `@vibeframe/sdk` is a typed TypeScript client for it, and the `vibe job` commands can reach a runtime by its URL too.
 
-The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md).
+The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md), and the caller context, the runtime id and runtime profiles in [ADR 0007](./adr/0007-caller-context-runtime-identity-and-remote-profiles.md).
+An application that uses the runtime as its execution backend, possibly on another host, should also read [the integration guide](./integrations/eikonexus.md), which covers caller context, correlation, receipts, compatibility and remote operation end to end.
 
 ## Before you start
 
@@ -96,8 +97,12 @@ With the token:
 curl -s -H "$AUTH" "$URL/v1/capabilities" | jq '[.capabilities[].operation]'
 curl -s -H "$AUTH" "$URL/v1/providers" | jq '[.providers[].id]'
 curl -s -H "$AUTH" "$URL/v1/models" | jq '.models[0]'
-curl -s -H "$AUTH" "$URL/v1/health" | jq '{status, version, stateDir}'
+curl -s -H "$AUTH" "$URL/v1/health" | jq '{status, version, runtimeId, stateDir}'
 ```
+
+`runtimeId` (`rt_` and 32 hex digits) is the runtime's stable id: it is created in `<state-dir>/runtime-id` on the first start, stays the same across restarts on that state directory, and differs for another one.
+`vibe runtime status --json` and the ready line of `vibe runtime start` report it too, and every job receipt carries it as `runtime.id`.
+It is an identifier, not a credential, and opens nothing.
 
 ### Validate and estimate
 
@@ -124,6 +129,19 @@ Sending the same request with the same `Idempotency-Key` again returns the same 
 The key can also go in the body as `idempotencyKey`.
 `correlationId` is your own reference; it is kept on the job and returned by job get and job list.
 
+A job may also carry the caller's context, `caller: {application, correlationId, externalProjectRef}`, each field optional and a non-empty string of at most 256 characters:
+
+```sh
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"operation":"image.generate","params":{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"caller.png"},"caller":{"application":"my-app","correlationId":"order-43","externalProjectRef":"projects/boats"}}' \
+  "$URL/v1/jobs" | jq -c '{correlationId: .job.correlationId, caller: .job.caller}'
+```
+
+The runtime stores `caller` as given and returns it on the job, on every event of the job and on its receipt, and never interprets it.
+A `caller` that is not an object, has a field it does not know, or a value that is not such a string is a 400 `USAGE_ERROR`, and no job is created.
+The top-level `correlationId` is an alias of `caller.correlationId`: send one, or the same value in both (different values are a 400), and the job's `correlationId` is the effective one.
+A replay with the same idempotency key returns the first job with the caller context it was first submitted with.
+
 The job runs in a runtime-owned workspace, `<state-dir>/workspaces/<id>`, so a relative `output` such as `boat.png` lands there, not in your directory.
 To write into an allowed root instead, send an absolute `cwd` inside it:
 
@@ -142,6 +160,11 @@ curl -s -H "$AUTH" "$URL/v1/jobs?state=completed" | jq '[.jobs[].id]'
 ```
 
 `limit` is 1 to 200 (default 50), and `state` takes one state or several separated by commas.
+`correlationId` lists only the jobs whose correlation id equals it exactly, and composes with `state`, `limit` and `cursor`:
+
+```sh
+curl -s -H "$AUTH" "$URL/v1/jobs?correlationId=order-42" | jq '[.jobs[].id]'
+```
 
 Cancel and retry are `POST /v1/jobs/{id}/cancel` and `/retry`.
 On a job that is already completed, they are refused with 409 and the reason:
@@ -198,6 +221,7 @@ curl -s -N -H "$AUTH" -H "Last-Event-ID: 2" "$URL/v1/jobs/$JOB/events"
 
 `?lastEventId=2` does the same for clients that cannot set the header.
 Ids are store-wide sequence numbers, so one job's ids increase but can skip numbers; compare them, never count them.
+For a job submitted with caller context, every event carries it as `caller`, in the stream, after a resume and in the JSON list.
 Closing the stream never cancels the job.
 With `Accept: application/json` the same route returns the events once as a list:
 
@@ -219,6 +243,7 @@ curl -s -H "$AUTH" "$URL/v1/receipts/$EXEC" | jq .receipt.status
 ```
 
 An unknown artifact or receipt id is a 404 with `ARTIFACT_NOT_FOUND` or `RECEIPT_NOT_FOUND`.
+A job's receipt carries `runtime: {id}`, the runtime that ran it, and its `caller` when the job had one; both are optional members of the receipt schema, which stays at version `"1"`.
 
 ### Upload and import artifacts
 
@@ -264,7 +289,8 @@ A workflow's approval steps are approved at the CLI with `vibe workflow approve 
 
   It prints `API_BIND_UNSAFE` and exits 2, and nothing listens.
 - The API is plain HTTP.
-  If you bind a non-loopback address, put it behind TLS (a reverse proxy) or on a private network you trust: otherwise the token crosses the network in clear text.
+  If you bind a non-loopback address, put it behind TLS (a reverse proxy) or on a private network or VPN you trust: otherwise the token crosses the network in clear text.
+  [Remote operation in the integration guide](./integrations/eikonexus.md#remote-operation) covers the tokens on the runtime host and the client, the bind address, and what a host that is asleep or powered off does to running jobs.
 - Files an API caller names (a job's file parameters, a `cwd`, an import `path`) must stay inside the job's workspace, the artifact store (inputs only), or a directory given with `--api-allow-root`, after `..` and symlinks are resolved.
 - Remote URLs must be `http` or `https` and reach only public addresses, at every redirect.
 - The API serves programs, not web pages: a request with an `Origin` header is refused with 403 `ORIGIN_NOT_ALLOWED`, a JSON body must be sent as `application/json` (415 `UNSUPPORTED_MEDIA_TYPE` otherwise), and on a runtime without a token a `Host` that is not `localhost`, `127.x.x.x` or `[::1]` is refused with 403 `HOST_NOT_ALLOWED`.
@@ -371,6 +397,33 @@ A wrong or missing token exits 1 with `RUNTIME_UNAUTHORIZED`, and a URL where no
 Without a URL the commands behave as before.
 `vibe job approve` and `vibe job reject` stay local.
 
+### Named runtime profiles
+
+Instead of a URL and a token on every command, define the runtime once in the user config (`config.yaml` under `$VIBEFRAME_CONFIG_HOME`, else `~/.vibeframe`), naming where its token is, never the token:
+
+```yaml
+runtimes:
+  studio:
+    url: http://10.0.0.5:8787
+    tokenFile: studio-token            # owner-only (chmod 600), relative to the config directory
+  render-box:
+    url: http://10.0.0.6:8787
+    tokenEnv: RENDER_BOX_RUNTIME_TOKEN
+```
+
+Then select it with `--runtime-profile <name>` or `VIBEFRAME_RUNTIME_PROFILE` on the same six commands:
+
+```sh
+vibe job list --runtime-profile studio --json
+VIBEFRAME_RUNTIME_PROFILE=render-box vibe job inspect "$JOB" --json
+```
+
+The profile's token goes only to the profile's URL, and `--runtime-token` and `VIBEFRAME_RUNTIME_TOKEN` are never sent to it.
+An unknown profile, a profile with `--runtime-url`, `--state-dir` or `--runtime-token`, and `VIBEFRAME_RUNTIME_PROFILE` together with `VIBEFRAME_RUNTIME_URL` are usage errors that send nothing.
+Profiles are read from the user config only, never from a project's config.
+
+`vibe job submit` attaches caller context with `--caller-application`, `--caller-correlation-id` and `--caller-project-ref`, and `vibe job list --correlation-id <id>` filters by it, with a profile, a URL or the local state directory.
+
 ## The OpenAPI document
 
 `packages/cli/schemas/api/openapi.json` is the OpenAPI 3.1 document of every route.
@@ -385,4 +438,4 @@ Running jobs reach a safe point first, and open event streams end without cancel
 
 Everything on this page was exercised against the mock provider, the fake provider network used by the tests, and loopback sockets on one machine.
 Nothing here was verified against a live provider or a runtime on a real remote host.
-The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk).
+The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk), and for the caller context, the runtime id and runtime profiles in [its M6 section](./development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation).
