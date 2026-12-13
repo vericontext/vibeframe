@@ -129,6 +129,13 @@ export interface ExecutionContext {
   /** The number of the attempt about to start (the first is 1), for the policy's maximum attempts. Omitted outside a job. */
   attempts?: number;
   /**
+   * Set by the job engine: the request runs as a durable job, whose artifact
+   * store keeps its outputs. A provider that writes its result on this
+   * machine (the mock video provider) may then be given no output, as a
+   * remote provider may, and the result is kept only in the store.
+   */
+  inJob?: boolean;
+  /**
    * Providers this job already failed on: routing treats each as not
    * eligible (`failed_attempt`). Set by the job engine when it falls back
    * to the next candidate.

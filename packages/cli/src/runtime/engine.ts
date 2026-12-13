@@ -770,7 +770,7 @@ class Engine implements JobEngine {
     }
 
     // The policy is decided here, in the contract, from the policy file of this runtime's state directory.
-    const prepared = await prepareOperation(requestOf(request), { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots });
+    const prepared = await prepareOperation(requestOf(request), { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, inJob: true });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
 
     // A routed request names no provider: the job records the one routing chose.
@@ -1195,6 +1195,7 @@ class Engine implements JobEngine {
       stateDir: this.stateDir,
       allowedRoots: this.allowedRoots,
       attempts,
+      inJob: true,
       ...(excludeProviders.length > 0 ? { excludeProviders } : {}),
       ...(replaceOutput ? { replaceOutput } : {}),
     });

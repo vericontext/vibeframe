@@ -52,9 +52,9 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { closeSync, createReadStream, existsSync, lstatSync, openSync, readSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 import { createLocalImageGenerator, findModel, isProviderError, modelLifecycle } from "@vibeframe/ai-providers";
 
@@ -63,6 +63,8 @@ import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
 import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS } from "../commands/_shared/video-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
+import { putArtifact } from "../jobs/artifact-store.js";
+import { artifactTempDir } from "../jobs/paths.js";
 import {
   failureFromError,
   generalError,
@@ -704,28 +706,56 @@ function resolveMockVideoTarget(descriptor: CapabilityDescriptor, params: Params
  * The mock video provider: the image (in bounds, present, an image by its
  * content) held still for `duration` seconds, written as H.264 to the
  * output (in bounds, .mp4 or .mov, not taken). Free, keyless, and local.
+ * In a durable job the output may be left out, as it may for a remote
+ * provider: the video is rendered into the artifact store's staging
+ * directory and kept only in the store (a remote application collects it
+ * by download), and nothing is written into the workspace.
  */
 async function prepareMockVideo(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
-  if (params.image === undefined || params.output === undefined) {
-    return refuse(usageError(`The ${MOCK_PROVIDER} provider of video.generate requires image and output.`, "Give an image to animate and an output ending in .mp4 or .mov."));
+  const keepOnly = params.output === undefined && ctx.inJob === true && ctx.stateDir !== undefined;
+  if (params.image === undefined) {
+    return refuse(usageError(`The ${MOCK_PROVIDER} provider of video.generate requires an image to animate.`, "Give image, a PNG or JPEG in bounds."));
+  }
+  if (params.output === undefined && !keepOnly) {
+    return refuse(
+      usageError(
+        `The ${MOCK_PROVIDER} provider of video.generate requires an output outside a durable job.`,
+        "Give an output ending in .mp4 or .mov, or submit it as a job (vibe job submit video.generate), which may leave the output out and keep the video in its artifact store.",
+      ),
+    );
   }
   const image = await checkVideoImage(params.image as string, ctx);
   if ("failure" in image) return image;
   if (!ffmpegToolsAvailable()) return refuse(FFMPEG_MISSING());
+  const duration = (params.duration as number | undefined) ?? MOCK_VIDEO_DEFAULT_DURATION_SEC;
+  const render = (target: { output: string; mime: string }) =>
+    runToOutput(
+      image.path,
+      target,
+      "FFmpeg mock video",
+      (size) => renderMockVideo({ image: image.path, output: target.output, duration, ...(size ? { size } : {}) }),
+      (input) => (input.width !== undefined && input.height !== undefined ? evenSize(input.width, input.height) : undefined),
+    );
+  if (keepOnly) {
+    const stateDir = ctx.stateDir as string;
+    return {
+      run: async () => {
+        const staged = join(artifactTempDir(stateDir), `mock-video-${randomBytes(8).toString("hex")}.mp4`);
+        try {
+          const outcome = await render({ output: staged, mime: "video/mp4" });
+          if (outcome.outputs.length === 0) return { ...outcome, provider: MOCK_PROVIDER };
+          const kept = await putArtifact(stateDir, createReadStream(staged), { mimeType: "video/mp4" });
+          return { ...outcome, provider: MOCK_PROVIDER, outputs: outcome.outputs.map((output) => ({ ...output, path: kept.path })) };
+        } finally {
+          await rm(staged, { force: true });
+        }
+      },
+    };
+  }
   const target = prepareOutput("video.generate", params, ctx, image.path, descriptor.outputMediaTypes);
   if ("failure" in target) return target;
-  const duration = (params.duration as number | undefined) ?? MOCK_VIDEO_DEFAULT_DURATION_SEC;
   return {
-    run: async () => {
-      const outcome = await runToOutput(
-        image.path,
-        target,
-        "FFmpeg mock video",
-        (size) => renderMockVideo({ image: image.path, output: target.output, duration, ...(size ? { size } : {}) }),
-        (input) => (input.width !== undefined && input.height !== undefined ? evenSize(input.width, input.height) : undefined),
-      );
-      return { ...outcome, provider: MOCK_PROVIDER };
-    },
+    run: async () => ({ ...(await render(target)), provider: MOCK_PROVIDER }),
   };
 }
 
@@ -1511,21 +1541,24 @@ export function accountedCost(cost: ReceiptCost): AttemptCost {
 export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
   const asked = request.params && typeof request.params === "object" && !Array.isArray(request.params) ? request.params : {};
   if (executionModeOf(request.operation, asked) === "async") return { ok: false, failure: asyncOnly(request.operation) };
+  // What the request alone rules out is said before anything about this machine (FFmpeg) or the policy.
+  const requested = checkRequest(request);
+  if ("failure" in requested) return { ok: false, failure: requested.failure };
+  if (requested.outcome && attemptLimit(requested.outcome) > 1) {
+    return {
+      ok: false,
+      failure: usageError(
+        `outcome.attempts.max is ${attemptLimit(requested.outcome)}, but operation execute makes one attempt and never tries again.`,
+        `Submit it as a durable job, which may make further attempts: vibe job submit ${requested.descriptor.operation} --params '<json>' --outcome '<json>'.`,
+      ),
+    };
+  }
   const prepared = await prepareOperation(request, ctx);
   if (!prepared.ok) return { ok: false, failure: prepared.failure };
   if (prepared.mode === "async") return { ok: false, failure: asyncOnly(prepared.descriptor.operation) };
   const gated = syncGate(prepared);
   if (gated) return { ok: false, failure: gated };
   const { descriptor, params, outcome: contract } = prepared;
-  if (contract && attemptLimit(contract) > 1) {
-    return {
-      ok: false,
-      failure: usageError(
-        `outcome.attempts.max is ${attemptLimit(contract)}, but operation execute makes one attempt and never tries again.`,
-        `Submit it as a durable job, which may make further attempts: vibe job submit ${descriptor.operation} --params '<json>' --outcome '<json>'.`,
-      ),
-    };
-  }
 
   const startedAt = new Date();
   const executionId = newExecutionId(startedAt);
