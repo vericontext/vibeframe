@@ -2748,9 +2748,17 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "description": "Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted",
         "type": "string",
       },
+      "execution": {
+        "description": "Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any",
+        "type": "string",
+      },
       "idempotencyKey": {
         "description": "Same key and request returns the existing job; same key with a different request is refused",
         "type": "string",
+      },
+      "maxCostUsd": {
+        "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
+        "type": "number",
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or video.generate",
@@ -2758,6 +2766,18 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
       },
       "params": {
         "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "prefer": {
+        "description": "Providers in the order to try them, comma-separated (implies --routing-policy preference)",
+        "type": "string",
+      },
+      "routing": {
+        "description": "The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields",
+        "type": "string",
+      },
+      "routingPolicy": {
+        "description": "How to choose the provider when --params names none: cheapest or preference",
         "type": "string",
       },
       "runtimeProfile": {
@@ -2842,12 +2862,32 @@ exports[`CLI --describe schemas (drift detection) > vibe operation estimate --de
   "note": "Catalog cost estimate and policy verdict without running anything.",
   "parameters": {
     "properties": {
+      "execution": {
+        "description": "Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any",
+        "type": "string",
+      },
+      "maxCostUsd": {
+        "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
+        "type": "number",
+      },
       "operation": {
         "description": "Operation id, e.g. image.generate or video.generate",
         "type": "string",
       },
       "params": {
         "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "prefer": {
+        "description": "Providers in the order to try them, comma-separated (implies --routing-policy preference)",
+        "type": "string",
+      },
+      "routing": {
+        "description": "The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields",
+        "type": "string",
+      },
+      "routingPolicy": {
+        "description": "How to choose the provider when --params names none: cheapest or preference",
         "type": "string",
       },
     },
@@ -2868,12 +2908,32 @@ exports[`CLI --describe schemas (drift detection) > vibe operation execute --des
   "note": "Execution contract entrypoint; returns a versioned receipt.",
   "parameters": {
     "properties": {
+      "execution": {
+        "description": "Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any",
+        "type": "string",
+      },
+      "maxCostUsd": {
+        "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
+        "type": "number",
+      },
       "operation": {
         "description": "Operation id, e.g. image.generate or media.resize",
         "type": "string",
       },
       "params": {
         "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "prefer": {
+        "description": "Providers in the order to try them, comma-separated (implies --routing-policy preference)",
+        "type": "string",
+      },
+      "routing": {
+        "description": "The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields",
+        "type": "string",
+      },
+      "routingPolicy": {
+        "description": "How to choose the provider when --params names none: cheapest or preference",
         "type": "string",
       },
     },
@@ -2894,12 +2954,32 @@ exports[`CLI --describe schemas (drift detection) > vibe operation validate --de
   "note": "Execution contract and policy check without running anything.",
   "parameters": {
     "properties": {
+      "execution": {
+        "description": "Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any",
+        "type": "string",
+      },
+      "maxCostUsd": {
+        "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
+        "type": "number",
+      },
       "operation": {
         "description": "Operation id, e.g. image.generate or media.resize",
         "type": "string",
       },
       "params": {
         "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "prefer": {
+        "description": "Providers in the order to try them, comma-separated (implies --routing-policy preference)",
+        "type": "string",
+      },
+      "routing": {
+        "description": "The request's routing member as a JSON object (policy, prefer, execution, maxCostUsd); --routing-policy, --prefer, --execution and --max-cost-usd override its fields",
+        "type": "string",
+      },
+      "routingPolicy": {
+        "description": "How to choose the provider when --params names none: cheapest or preference",
         "type": "string",
       },
     },
@@ -3548,7 +3628,7 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
   "cost": "free",
   "description": "Start the runtime in the foreground until SIGINT or SIGTERM",
   "name": "runtime.start",
-  "note": "Foreground local runtime that runs durable jobs.",
+  "note": "Foreground local runtime that runs durable jobs; --local-concurrency bounds how many local jobs run at once.",
   "parameters": {
     "properties": {
       "apiAllowRoot": {
@@ -3579,6 +3659,10 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
         "description": "How many jobs run at once (default 4)",
         "type": "number",
       },
+      "localConcurrency": {
+        "description": "How many local jobs (FFmpeg work, local providers) run at once, at most --concurrency; more wait queued while remote jobs still start (default: derived from CPUs and memory)",
+        "type": "number",
+      },
       "pollInterval": {
         "description": "How often queued jobs start and waiting jobs are polled, in ms (default 5000)",
         "type": "number",
@@ -3601,9 +3685,9 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
 exports[`CLI --describe schemas (drift detection) > vibe runtime status --describe 1`] = `
 {
   "cost": "free",
-  "description": "Show whether a runtime is running on the state directory, and its job counts",
+  "description": "Show whether a runtime is running on the state directory, its job counts, and what the machine can run locally",
   "name": "runtime.status",
-  "note": "Local runtime liveness and job counts.",
+  "note": "Local runtime liveness, job counts and local capabilities (FFmpeg, CPU, memory, disk, local endpoints, local concurrency).",
   "parameters": {
     "properties": {
       "stateDir": {

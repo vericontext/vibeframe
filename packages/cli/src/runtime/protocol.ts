@@ -13,12 +13,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 import type { StructuredError } from "../commands/output.js";
+import type { LocalResources } from "./local-resources.js";
 
 /** The longest request or response line either side accepts. */
 export const MAX_LINE_BYTES = 1024 * 1024;
 
 export const RUNTIME_METHODS = [
   "ping",
+  "capabilities",
   "submit",
   "cancel",
   "retry",
@@ -45,6 +47,11 @@ export interface PingResult {
   nonce: string;
   pid: number;
   counts: Record<string, number>;
+}
+
+/** What `capabilities` answers: what the runtime's machine can run locally, and its local concurrency limit. */
+export interface CapabilitiesResult {
+  capabilities: LocalResources;
 }
 
 /** Constant-time token comparison. Hashing first makes both sides the same length. */

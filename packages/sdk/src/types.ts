@@ -569,6 +569,41 @@ export interface Health {
   counts: Partial<Record<JobState, number>>;
 }
 
+// ── runtime capabilities ───────────────────────────────────────────────────
+
+/** A local tool the runtime found, with the version it reports (null when unavailable or unstated). */
+export interface LocalTool {
+  available: boolean;
+  version: string | null;
+}
+
+/** A configured local generation endpoint, by its origin only (no credentials, path or query). */
+export interface LocalEndpointStatus {
+  kind: "image";
+  source: "env" | "config";
+  /** `scheme://host:port`; null when the configured value is not an http(s) URL. */
+  origin: string | null;
+  /** False for a value that is not an http(s) URL on a loopback host; such an endpoint is never used or contacted. */
+  valid: boolean;
+  /** Whether one bounded request got any HTTP answer. */
+  reachable: boolean;
+  /** Why an invalid endpoint is not used. */
+  problem?: string;
+}
+
+/** What the runtime's machine can run locally (`GET /v1/runtime/capabilities`). */
+export interface RuntimeCapabilities {
+  ffmpeg: LocalTool;
+  ffprobe: LocalTool;
+  cpuCount: number;
+  memory: { totalBytes: number; freeBytes: number | null };
+  /** Free space on the file system that holds the runtime's state directory. */
+  disk: { freeBytes: number | null };
+  localEndpoints: LocalEndpointStatus[];
+  /** How many local jobs run at once; more wait queued while remote jobs still start. */
+  localConcurrency: { limit: number; source: "derived" | "option" };
+}
+
 // ── client ─────────────────────────────────────────────────────────────────
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

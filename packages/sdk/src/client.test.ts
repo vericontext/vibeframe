@@ -234,6 +234,30 @@ describe("the SDK against a runtime from the built CLI", () => {
     expect((await client.jobs.list()).jobs).toEqual([]);
   });
 
+  it("reads the runtime's capabilities with the local concurrency it was started with, the same as runtime status reports, and no token", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box, ["--concurrency", "3", "--local-concurrency", "2"]);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+
+    const capabilities = await client.runtimeCapabilities();
+    expect(capabilities.localConcurrency).toEqual({ limit: 2, source: "option" });
+    expect(typeof capabilities.ffmpeg.available).toBe("boolean");
+    expect(typeof capabilities.ffprobe.available).toBe("boolean");
+    expect(capabilities.cpuCount).toBeGreaterThanOrEqual(1);
+    expect(capabilities.memory.totalBytes).toBeGreaterThan(0);
+    expect(Array.isArray(capabilities.localEndpoints)).toBe(true);
+    expect(JSON.stringify(capabilities)).not.toContain(runtime.apiToken);
+
+    const status = await runCli(box, ["runtime", "status", "--state-dir", box.stateDir, "--json"]);
+    expect(status.code, status.stderr).toBe(0);
+    expect(status.stdout).not.toContain(runtime.apiToken);
+    const reported = (JSON.parse(status.stdout) as { data: { running: boolean; capabilities: typeof capabilities } }).data;
+    expect(reported.running).toBe(true);
+    expect(reported.capabilities.localConcurrency).toEqual(capabilities.localConcurrency);
+    expect(reported.capabilities.cpuCount).toBe(capabilities.cpuCount);
+    expect(reported.capabilities.ffmpeg).toEqual(capabilities.ffmpeg);
+  });
+
   it("throws POLICY_DENIED with status 403 and data.rule for a policy refusal, and creates no job", async () => {
     const box = sandbox();
     const set = await runCli(box, ["policy", "set", "--allow-operations", "media.inspect", "--state-dir", box.stateDir, "--json"]);

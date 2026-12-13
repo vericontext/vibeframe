@@ -5,7 +5,9 @@
  * A request becomes a job only after the execution contract accepts it
  * (`prepareOperation`); an idempotency key with the same request returns
  * the job it already names. Queued jobs start oldest first while fewer than
- * `concurrency` jobs hold an active state.
+ * `concurrency` jobs hold an active state; of those, at most
+ * `localConcurrency` may be local jobs, and a local job over that limit
+ * stays queued while a later remote job may still start.
  *
  * A sync operation runs inside the engine (`running`) to its receipt. An
  * async one (`video.generate`) is submitted once: `submitting` is persisted
@@ -182,6 +184,12 @@ export interface JobEngineOptions {
   stateDir: string;
   /** How many jobs may hold an active state at once. */
   concurrency: number;
+  /**
+   * How many of those may be local jobs (an operation that runs on this
+   * machine, or a local provider) at once; a queued local job over it waits
+   * while later remote jobs still start. Default: `concurrency`.
+   */
+  localConcurrency?: number;
   /** How often the runtime ticks the engine (and so polls waiting jobs). */
   pollIntervalMs: number;
   /**
@@ -226,6 +234,8 @@ export interface RecoveryReport {
 
 export interface JobEngine {
   readonly concurrency: number;
+  /** How many local jobs may hold an active state at once (at most `concurrency`). */
+  readonly localConcurrency: number;
   readonly pollIntervalMs: number;
   submit(input: JobSubmitInput): Promise<EngineResult<{ job: Job; replay: boolean }>>;
   cancel(jobId: string): Promise<EngineResult<{ job: Job }>>;
@@ -486,6 +496,7 @@ function byAge(a: Job, b: Job): number {
 
 class Engine implements JobEngine {
   readonly concurrency: number;
+  readonly localConcurrency: number;
   readonly pollIntervalMs: number;
   private readonly store: JobStore;
   private readonly stateDir: string;
@@ -508,6 +519,11 @@ class Engine implements JobEngine {
     this.store = options.store;
     this.stateDir = options.stateDir;
     this.concurrency = options.concurrency;
+    const localConcurrency = options.localConcurrency ?? options.concurrency;
+    if (!Number.isInteger(localConcurrency) || localConcurrency < 1 || localConcurrency > options.concurrency) {
+      throw new Error("localConcurrency must be a positive integer not above concurrency");
+    }
+    this.localConcurrency = localConcurrency;
     this.pollIntervalMs = options.pollIntervalMs;
     this.openGenerator = options.openGenerator ?? openWorkspaceVideoGenerator;
     this.now = options.now ?? (() => new Date());
@@ -681,13 +697,20 @@ class Engine implements JobEngine {
     if (this.stopped) return;
     const counts = this.store.countsByState();
     let active = ACTIVE_STATES.reduce((sum, state) => sum + counts[state], 0);
+    // The local limit binds only when it is below the overall one.
+    const bounded = this.localConcurrency < this.concurrency;
+    let activeLocal = bounded ? this.store.listJobs({ state: [...ACTIVE_STATES] }).filter((job) => this.runsLocally(job)).length : 0;
     const queued = this.store.listJobs({ state: "queued" }).filter((job) => !this.tasks.has(job.id)).sort(byAge);
     for (const job of queued) {
       if (active >= this.concurrency) break;
+      const local = bounded && this.runsLocally(job);
+      // A local job over the local limit stays queued; a later remote job may still take a free slot.
+      if (local && activeLocal >= this.localConcurrency) continue;
       // The provider's mode where it has its own: the mock video provider runs sync, in this process.
       const mode = executionModeOf(job.operation, job.request.params);
       this.launch(job.id, () => (mode === "async" ? this.submitExternal(job) : this.runSync(job)));
       active += 1;
+      if (local) activeLocal += 1;
     }
   }
 
@@ -1773,6 +1796,21 @@ class Engine implements JobEngine {
       }
     }
     return linked;
+  }
+
+  /**
+   * True when a job runs on this machine, for the local concurrency limit:
+   * the location its routing decision gives the provider it runs on (or the
+   * winner), else the `ranLocally` rule.
+   */
+  private runsLocally(job: Job): boolean {
+    const routing = job.routing;
+    if (routing) {
+      const candidate = routing.candidates.find((entry) => entry.provider === (job.provider ?? null));
+      const location = candidate?.location ?? routing.winner?.location;
+      if (location !== undefined) return location === "local";
+    }
+    return this.ranLocally(job);
   }
 
   /** True when an interrupted run cost nothing outside this machine: a local operation, or a mock, free, or local provider. */

@@ -72,9 +72,17 @@ HTTP. A request from a web page (one with an Origin header) is refused. An API
 job's files stay in its runtime workspace, the artifact store, and the
 directories given with --api-allow-root.
 
+Local jobs (FFmpeg work and local providers) are bounded separately by
+--local-concurrency, by default min(concurrency, CPUs / 2, memory GiB / 2)
+and at least 1; a local job over the limit waits queued while remote jobs
+still start. "vibe runtime status --json" and GET /v1/runtime/capabilities
+report the limit with the FFmpeg tools, CPU count, memory, free disk and
+configured local endpoints.
+
 Examples:
   $ vibe runtime start
   $ vibe runtime start --state-dir ./.vibe-runtime --concurrency 2 --json
+  $ vibe runtime start --concurrency 8 --local-concurrency 2
   $ vibe runtime start --api-port 8787 --api-allow-root ./media
   $ vibe runtime status --json
 `);
@@ -84,6 +92,10 @@ runtimeCommand
   .description("Start the runtime in the foreground until SIGINT or SIGTERM")
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--concurrency <n>", `How many jobs run at once (default ${DEFAULT_CONCURRENCY})`)
+  .option(
+    "--local-concurrency <n>",
+    "How many local jobs (FFmpeg work, local providers) run at once, at most --concurrency; more wait queued while remote jobs still start (default: derived from CPUs and memory)",
+  )
   .option("--poll-interval <ms>", `How often queued jobs start and waiting jobs are polled, in ms (default ${DEFAULT_POLL_INTERVAL_MS})`)
   .option("--api-host <host>", `Address the HTTP execution API binds (default ${DEFAULT_API_HOST})`)
   .option("--api-port <port>", "Port of the HTTP execution API (default 0: an ephemeral port)")
@@ -98,6 +110,7 @@ runtimeCommand
   .action(async (options: {
     stateDir?: string;
     concurrency?: string | number;
+    localConcurrency?: string | number;
     pollInterval?: string | number;
     apiHost?: string;
     apiPort?: string;
@@ -110,6 +123,10 @@ runtimeCommand
     const startedAt = Date.now();
     const concurrency = positiveInteger("--concurrency", options.concurrency, DEFAULT_CONCURRENCY);
     const pollIntervalMs = positiveInteger("--poll-interval", options.pollInterval, DEFAULT_POLL_INTERVAL_MS);
+    const localConcurrency = options.localConcurrency === undefined ? undefined : positiveInteger("--local-concurrency", options.localConcurrency, concurrency);
+    if (localConcurrency !== undefined && localConcurrency > concurrency) {
+      exitWithError(usageError(`--local-concurrency (${localConcurrency}) must not be above --concurrency (${concurrency}).`));
+    }
     const explicit = options.stateDir !== undefined;
 
     let runtime: RuntimeHandle;
@@ -117,6 +134,7 @@ runtimeCommand
       runtime = await startRuntime({
         ...(explicit ? { stateDir: options.stateDir } : {}),
         concurrency,
+        ...(localConcurrency !== undefined ? { localConcurrency } : {}),
         pollIntervalMs,
         log: (message) => process.stderr.write(`[runtime] ${message}\n`),
         api: {
@@ -150,6 +168,7 @@ runtimeCommand
       stateDir: runtime.stateDir,
       runtimeId: runtime.runtimeId,
       concurrency,
+      localConcurrency: runtime.localConcurrency,
       pollIntervalMs,
       recovery: runtime.recovery,
       apiUrl: runtime.api.url,
@@ -165,7 +184,7 @@ runtimeCommand
     } else {
       const recovered = runtime.recovery.actions.length + runtime.recovery.resumed.length;
       console.log(
-        `${chalk.green("Runtime ready")}  ${runtime.runtimeId}  pid ${runtime.pid}  ${runtime.host}:${runtime.port}  ${runtime.stateDir}  concurrency ${concurrency}${recovered > 0 ? `  recovered ${recovered} job(s)` : ""}`,
+        `${chalk.green("Runtime ready")}  ${runtime.runtimeId}  pid ${runtime.pid}  ${runtime.host}:${runtime.port}  ${runtime.stateDir}  concurrency ${concurrency}  local concurrency ${runtime.localConcurrency.limit} (${runtime.localConcurrency.source})${recovered > 0 ? `  recovered ${recovered} job(s)` : ""}`,
       );
       const auth =
         runtime.api.token === null
@@ -198,7 +217,7 @@ runtimeCommand
 
 runtimeCommand
   .command("status")
-  .description("Show whether a runtime is running on the state directory, and its job counts")
+  .description("Show whether a runtime is running on the state directory, its job counts, and what the machine can run locally")
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .action(async (options: { stateDir?: string }) => {
     const startedAt = Date.now();
@@ -225,6 +244,16 @@ runtimeCommand
     if (status.runtimeId !== undefined) console.log(`  runtime id: ${status.runtimeId}`);
     const counts = Object.entries(status.counts).filter(([, n]) => n > 0);
     console.log(`  jobs: ${counts.length > 0 ? counts.map(([state, n]) => `${state} ${n}`).join(", ") : "none"}`);
+    const local = status.capabilities;
+    const tool = (name: string, t: { available: boolean; version: string | null }) => `${name} ${t.available ? (t.version ?? "available") : "missing"}`;
+    const gib = (bytes: number | null) => (bytes === null ? "unknown" : `${(bytes / 1024 ** 3).toFixed(1)} GiB`);
+    console.log(
+      `  local: ${tool("ffmpeg", local.ffmpeg)}, ${tool("ffprobe", local.ffprobe)}, ${local.cpuCount} CPUs, memory ${gib(local.memory.totalBytes)} (free ${gib(local.memory.freeBytes)}), disk free ${gib(local.disk.freeBytes)}, local concurrency ${local.localConcurrency.limit} (${local.localConcurrency.source})`,
+    );
+    for (const endpoint of local.localEndpoints) {
+      const state = endpoint.valid ? (endpoint.reachable ? "reachable" : "unreachable") : `invalid: ${endpoint.problem ?? ""}`;
+      console.log(`  ${endpoint.kind} endpoint ${endpoint.origin ?? "(not a URL)"} from ${endpoint.source}: ${state}`);
+    }
   });
 
 applyTiers(runtimeCommand, { start: "free", status: "free" });

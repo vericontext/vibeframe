@@ -37,6 +37,7 @@ import {
   type OperationRequest,
   type ProviderSummary,
   type Receipt,
+  type RuntimeCapabilities,
   type SubmitJobRequest,
   type SubmitJobResult,
   type SubscribeOptions,
@@ -222,6 +223,11 @@ export class VibeFrameClient {
   async health(): Promise<Health> {
     const { status, version, runtimeId, pid, stateDir, counts } = await this.#json<Health>("GET", "/v1/health");
     return { status, version, runtimeId, pid, stateDir, counts };
+  }
+
+  /** What the runtime's machine can run locally: FFmpeg tools, CPU, memory, free disk, local endpoints and the local concurrency limit. */
+  async runtimeCapabilities(): Promise<RuntimeCapabilities> {
+    return (await this.#json<{ capabilities: RuntimeCapabilities }>("GET", "/v1/runtime/capabilities")).capabilities;
   }
 
   /** Send one request; a non-2xx answer is thrown as a `VibeFrameApiError`. */

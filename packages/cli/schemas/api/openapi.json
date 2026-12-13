@@ -137,6 +137,252 @@
         ]
       }
     },
+    "/v1/runtime/capabilities": {
+      "get": {
+        "operationId": "getRuntimeCapabilities",
+        "summary": "What the runtime's machine can run locally: FFmpeg and ffprobe, CPU count, memory, free disk under the state directory, the configured local endpoints (by origin) with their reachability, and the local concurrency limit.",
+        "parameters": [
+          {
+            "name": "VibeFrame-Schema-Version",
+            "in": "header",
+            "required": false,
+            "description": "The schema version the client speaks; only \"1\" is supported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runtime's local resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "capabilities"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "string",
+                      "const": "1"
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "description": "What the runtime's machine can run locally. A probe that fails is reported as unavailable, null or unreachable.",
+                      "required": [
+                        "ffmpeg",
+                        "ffprobe",
+                        "cpuCount",
+                        "memory",
+                        "disk",
+                        "localEndpoints",
+                        "localConcurrency"
+                      ],
+                      "properties": {
+                        "ffmpeg": {
+                          "type": "object",
+                          "required": [
+                            "available",
+                            "version"
+                          ],
+                          "properties": {
+                            "available": {
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The version the tool reports; null when unavailable or unstated."
+                            }
+                          }
+                        },
+                        "ffprobe": {
+                          "type": "object",
+                          "required": [
+                            "available",
+                            "version"
+                          ],
+                          "properties": {
+                            "available": {
+                              "type": "boolean"
+                            },
+                            "version": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The version the tool reports; null when unavailable or unstated."
+                            }
+                          }
+                        },
+                        "cpuCount": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "memory": {
+                          "type": "object",
+                          "required": [
+                            "totalBytes",
+                            "freeBytes"
+                          ],
+                          "properties": {
+                            "totalBytes": {
+                              "type": "integer"
+                            },
+                            "freeBytes": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "disk": {
+                          "type": "object",
+                          "description": "Free space on the file system that holds the runtime's state directory.",
+                          "required": [
+                            "freeBytes"
+                          ],
+                          "properties": {
+                            "freeBytes": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "localEndpoints": {
+                          "type": "array",
+                          "description": "The configured local generation endpoints (loopback http(s) URLs only), each by its origin only.",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "kind",
+                              "source",
+                              "origin",
+                              "valid",
+                              "reachable"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "image"
+                                ]
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "env",
+                                  "config"
+                                ]
+                              },
+                              "origin": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "scheme://host:port; null when the configured value is not an http(s) URL."
+                              },
+                              "valid": {
+                                "type": "boolean",
+                                "description": "False for a value that is not an http(s) URL on a loopback host; such an endpoint is never used or contacted."
+                              },
+                              "reachable": {
+                                "type": "boolean",
+                                "description": "Whether one bounded request got any HTTP answer."
+                              },
+                              "problem": {
+                                "type": "string",
+                                "description": "Why an invalid endpoint is not used."
+                              }
+                            }
+                          }
+                        },
+                        "localConcurrency": {
+                          "type": "object",
+                          "description": "How many local jobs run at once; more wait queued while remote jobs still start.",
+                          "required": [
+                            "limit",
+                            "source"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "derived",
+                                "option"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed request, or a schema version this runtime does not speak (`SCHEMA_VERSION_UNSUPPORTED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No bearer token, or the wrong one (`RUNTIME_UNAUTHORIZED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A request from a web page, which carries an Origin header (`ORIGIN_NOT_ALLOWED`), or, on a runtime without authentication, a Host that is not a loopback name (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The runtime failed to handle the request (`RUNTIME_ERROR`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "listCapabilities",

@@ -1973,7 +1973,7 @@ Cost tier: `high`
 Start the runtime in the foreground until SIGINT or SIGTERM
 
 Product surface: `agent`
-Note: Foreground local runtime that runs durable jobs.
+Note: Foreground local runtime that runs durable jobs; --local-concurrency bounds how many local jobs run at once.
 
 Cost tier: `free`
 
@@ -1981,6 +1981,7 @@ Cost tier: `free`
 
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 - `concurrency` _(number)_ - How many jobs run at once (default 4)
+- `localConcurrency` _(number)_ - How many local jobs (FFmpeg work, local providers) run at once, at most --concurrency; more wait queued while remote jobs still start (default: derived from CPUs and memory)
 - `pollInterval` _(number)_ - How often queued jobs start and waiting jobs are polled, in ms (default 5000)
 - `apiHost` _(string)_ - Address the HTTP execution API binds (default 127.0.0.1)
 - `apiPort` _(string)_ - Port of the HTTP execution API (default 0: an ephemeral port)
@@ -1992,10 +1993,10 @@ Cost tier: `free`
 
 #### `vibe runtime status`
 
-Show whether a runtime is running on the state directory, and its job counts
+Show whether a runtime is running on the state directory, its job counts, and what the machine can run locally
 
 Product surface: `agent`
-Note: Local runtime liveness and job counts.
+Note: Local runtime liveness, job counts and local capabilities (FFmpeg, CPU, memory, disk, local endpoints, local concurrency).
 
 Cost tier: `free`
 

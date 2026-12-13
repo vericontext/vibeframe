@@ -252,7 +252,7 @@ export const runtimeStatusTool = defineTool({
   title: "Runtime Status",
   annotations: { readOnly: true, openWorld: false },
   description:
-    "Report whether a local runtime is running on the state directory (pid and port when it is), the job counts per state, and the command that starts one when none is running. The runtime itself is started by the user with `vibe runtime start`; there is no tool for that.",
+    "Report whether a local runtime is running on the state directory (pid and port when it is), the job counts per state, the command that starts one when none is running, and `capabilities`: what the machine can run locally (FFmpeg and ffprobe, CPU count, memory, free disk, configured local endpoints by origin with reachability, and the local concurrency limit; more local jobs than the limit wait queued). The runtime itself is started by the user with `vibe runtime start`; there is no tool for that.",
   schema: z.object({}),
   async execute() {
     const result = await settle("runtime_status", () => executeRuntimeStatus());

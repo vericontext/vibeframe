@@ -46,6 +46,7 @@ import { ArtifactIntegrityError, artifactPath, putArtifact } from "../jobs/artif
 import { workspacesDir } from "../jobs/paths.js";
 import type { Job, JobEvent, JobStore } from "../jobs/store.js";
 import type { JobEngine } from "../runtime/engine.js";
+import type { LocalResources } from "../runtime/local-resources.js";
 import { isInside, realPathOf, staysInside } from "../utils/path-confine.js";
 import { estimateWorkflow } from "../workflow/estimate.js";
 import type { WorkflowOrchestrator } from "../workflow/orchestrator.js";
@@ -66,6 +67,8 @@ export interface RouteContext {
   stateDir: string;
   /** The runtime's stable id. */
   runtimeId: string;
+  /** What the runtime's machine can run locally (`runtime/local-resources.ts`). */
+  capabilities(): Promise<LocalResources>;
   config: ApiConfig;
   /** Path parameters, decoded. */
   params: Record<string, string>;
@@ -304,6 +307,57 @@ export const COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
 };
 
 const JOB_RESPONSE = envelope({ job: ref("Job") }, ["job"]);
+
+const LOCAL_TOOL_SCHEMA: JsonSchema = {
+  type: "object",
+  required: ["available", "version"],
+  properties: { available: { type: "boolean" }, version: { type: ["string", "null"], description: "The version the tool reports; null when unavailable or unstated." } },
+};
+
+/** What the runtime's machine can run locally; no credential, path or query of a configured endpoint appears in it. */
+const RUNTIME_CAPABILITIES_SCHEMA: JsonSchema = {
+  type: "object",
+  description: "What the runtime's machine can run locally. A probe that fails is reported as unavailable, null or unreachable.",
+  required: ["ffmpeg", "ffprobe", "cpuCount", "memory", "disk", "localEndpoints", "localConcurrency"],
+  properties: {
+    ffmpeg: LOCAL_TOOL_SCHEMA,
+    ffprobe: LOCAL_TOOL_SCHEMA,
+    cpuCount: { type: "integer", minimum: 1 },
+    memory: {
+      type: "object",
+      required: ["totalBytes", "freeBytes"],
+      properties: { totalBytes: { type: "integer" }, freeBytes: { type: ["integer", "null"] } },
+    },
+    disk: {
+      type: "object",
+      description: "Free space on the file system that holds the runtime's state directory.",
+      required: ["freeBytes"],
+      properties: { freeBytes: { type: ["integer", "null"] } },
+    },
+    localEndpoints: {
+      type: "array",
+      description: "The configured local generation endpoints (loopback http(s) URLs only), each by its origin only.",
+      items: {
+        type: "object",
+        required: ["kind", "source", "origin", "valid", "reachable"],
+        properties: {
+          kind: { type: "string", enum: ["image"] },
+          source: { type: "string", enum: ["env", "config"] },
+          origin: { type: ["string", "null"], description: "scheme://host:port; null when the configured value is not an http(s) URL." },
+          valid: { type: "boolean", description: "False for a value that is not an http(s) URL on a loopback host; such an endpoint is never used or contacted." },
+          reachable: { type: "boolean", description: "Whether one bounded request got any HTTP answer." },
+          problem: { type: "string", description: "Why an invalid endpoint is not used." },
+        },
+      },
+    },
+    localConcurrency: {
+      type: "object",
+      description: "How many local jobs run at once; more wait queued while remote jobs still start.",
+      required: ["limit", "source"],
+      properties: { limit: { type: "integer", minimum: 1 }, source: { type: "string", enum: ["derived", "option"] } },
+    },
+  },
+};
 
 // ── handler helpers ────────────────────────────────────────────────────────
 
@@ -783,6 +837,17 @@ export const routes: readonly Route[] = [
       },
     },
     handler: (ctx) => ok(200, { status: "ok", version: pkg.version, runtimeId: ctx.runtimeId, pid: process.pid, stateDir: ctx.stateDir, counts: ctx.store.countsByState() }),
+  },
+  {
+    method: "GET",
+    path: "/v1/runtime/capabilities",
+    operationId: "getRuntimeCapabilities",
+    summary:
+      "What the runtime's machine can run locally: FFmpeg and ffprobe, CPU count, memory, free disk under the state directory, the configured local endpoints (by origin) with their reachability, and the local concurrency limit.",
+    auth: "bearer",
+    body: "none",
+    responses: { 200: { description: "The runtime's local resources.", schema: envelope({ capabilities: RUNTIME_CAPABILITIES_SCHEMA }, ["capabilities"]) } },
+    handler: async (ctx) => ok(200, { capabilities: await ctx.capabilities() }),
   },
   {
     method: "GET",

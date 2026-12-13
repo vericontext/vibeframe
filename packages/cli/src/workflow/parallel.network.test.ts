@@ -67,6 +67,8 @@ async function runHeld(parallelism: number): Promise<{ observed: Observed; runId
   const held = new Map<string, () => void>();
   h = await openWorkflowHarness({
     concurrency: 4,
+    // The steps are mock (local) jobs: the local limit must not be what bounds them here, the workflow's parallelism is.
+    localConcurrency: 4,
     hooks: {
       beforeRun: (job: Job) => {
         // `h` is set by the time a step starts: the runtime starts no job before the run below.

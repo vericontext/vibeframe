@@ -37,6 +37,9 @@ import type { BudgetSnapshot } from "../policy/accounting.js";
 import { loadPolicy, unknownCostMode, writePolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { staysInside } from "../utils/path-confine.js";
 import { callRuntime, probeNonce, runtimeStartHint } from "./client.js";
+import { detectLocalResources, resolveLocalConcurrency, type LocalResources } from "./local-resources.js";
+import type { CapabilitiesResult } from "./protocol.js";
+import { DEFAULT_CONCURRENCY } from "./runtime.js";
 
 /** Every executor takes the state directory: flag, else `VIBEFRAME_RUNTIME_DIR`, else the default. */
 export interface StateDirOption {
@@ -567,6 +570,20 @@ export interface RuntimeStatusResult {
   counts: Record<JobState, number>;
   /** How to start a runtime on this directory, when none is running. */
   startHint?: string;
+  /**
+   * What the machine can run locally, with the local concurrency limit: the
+   * running runtime's own, else detected here with the limit a runtime
+   * started with the default concurrency would derive. No secret is in it.
+   */
+  capabilities: LocalResources;
+}
+
+/** The running runtime's capabilities, or null when it cannot say (it stopped in between, or predates the method). */
+async function runtimeCapabilities(stateDir: string): Promise<LocalResources | null> {
+  const called = await callRuntime(stateDir, "capabilities");
+  if (!called.ok) return null;
+  const { capabilities } = called.result as Partial<CapabilitiesResult>;
+  return capabilities && typeof capabilities === "object" ? capabilities : null;
 }
 
 export async function executeRuntimeStatus(options: StateDirOption = {}): Promise<RuntimeStatusResult> {
@@ -574,6 +591,9 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
   const liveness = await runtimeLiveness(stateDir, probeNonce);
   const counts = readStore(stateDir, (store) => store.countsByState());
   const runtimeId = readRuntimeId(stateDir);
+  const capabilities =
+    (liveness.running ? await runtimeCapabilities(stateDir) : null) ??
+    (await detectLocalResources(stateDir, { localConcurrency: resolveLocalConcurrency(DEFAULT_CONCURRENCY) }));
   return {
     success: true,
     running: liveness.running,
@@ -584,5 +604,6 @@ export async function executeRuntimeStatus(options: StateDirOption = {}): Promis
     ...(runtimeId !== undefined ? { runtimeId } : {}),
     counts,
     ...(liveness.running ? {} : { startHint: runtimeStartHint(stateDir) }),
+    capabilities,
   };
 }
