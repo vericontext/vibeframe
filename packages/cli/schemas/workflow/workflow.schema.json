@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vibeframe.ai/schemas/workflow/workflow.schema.json",
   "title": "VibeFrame workflow definition",
-  "description": "A versioned, declarative media workflow: typed inputs and steps that run execution-contract operations (or pause for approval), with references between steps, simple conditions, per-step retry and a budget. References are written ${{ inputs.<name> }}, ${{ steps.<id>.output }} and ${{ steps.<id>.result.<key> }}; nothing else is substituted. This schema fixes the shape; `vibe workflow validate` also checks parameters against each operation's capability descriptor, references, cycles, artifact types and inputs.",
+  "description": "A versioned, declarative media workflow: typed inputs and steps that run execution-contract operations (or pause for approval), with references between steps, simple conditions, per-step retry, per-step outcome contracts and a budget. References are written ${{ inputs.<name> }}, ${{ steps.<id>.output }} and ${{ steps.<id>.result.<key> }}; nothing else is substituted. This schema fixes the shape; `vibe workflow validate` also checks parameters against each operation's capability descriptor, references, cycles, artifact types and inputs.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "name", "steps"],
@@ -81,6 +81,10 @@
           "uniqueItems": true
         },
         "when": { "$ref": "#/$defs/when" },
+        "outcome": {
+          "description": "The step's outcome contract: what its artifact must be, how many attempts its job may make and what they may cost together. Not on an approval step. A step with one does not use retry.maxAttempts; its job's improvement loop makes the attempts the contract allows. An unmet outcome fails the step, and its dependents do not run.",
+          "$ref": "#/$defs/outcome"
+        },
         "retry": {
           "type": "object",
           "additionalProperties": false,
@@ -103,6 +107,66 @@
         "equals": { "$ref": "#/$defs/scalar" },
         "notEquals": { "$ref": "#/$defs/scalar" },
         "in": { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requirements": {
+          "description": "Each requirement is measured on the output with ffprobe; a requirement the operation's output cannot have (a duration on an image) is refused.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "format": { "description": "The MIME type of the output's bytes, one of the operation's output media types, e.g. video/mp4.", "type": "string", "minLength": 1 },
+            "resolution": {
+              "description": "The exact pixel size of the output.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["width", "height"],
+              "properties": {
+                "width": { "type": "integer", "minimum": 1 },
+                "height": { "type": "integer", "minimum": 1 }
+              }
+            },
+            "aspectRatio": { "description": "W:H, e.g. 16:9, met within 1%.", "type": "string", "pattern": "^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$" },
+            "durationSeconds": {
+              "description": "An inclusive range of seconds, met within 0.1 s on each side; min must not be above max.",
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "min": { "type": "number", "minimum": 0 },
+                "max": { "type": "number", "minimum": 0 }
+              }
+            },
+            "audio": { "description": "required: the output has an audio stream. absent: it has none.", "enum": ["required", "absent"] },
+            "artifactCount": { "description": "How many output artifacts the run must deliver.", "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        },
+        "attempts": {
+          "description": "How many attempts a durable job may make to meet the requirements; default 1. operation execute makes one attempt and refuses a maximum above 1.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max"],
+          "properties": {
+            "max": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        },
+        "maxSpendUsd": {
+          "description": "The most every attempt together may cost, as a decimal string of USD. A first attempt estimated above it, or not priced, is refused before it runs.",
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+        },
+        "semantic": {
+          "description": "The semantic evaluator to run once every deterministic verdict passed; none by default. Its result is probabilistic.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["evaluator"],
+          "properties": {
+            "evaluator": { "type": "string", "minLength": 1 }
+          }
+        }
       }
     }
   }

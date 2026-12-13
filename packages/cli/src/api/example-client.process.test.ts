@@ -36,6 +36,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { Receipt } from "../execution/contract.js";
 import type { Job } from "../jobs/store.js";
 import { isInside } from "../utils/path-confine.js";
@@ -345,6 +346,37 @@ describe("examples/eikonexus-integration", () => {
     expectNoClientPath(job);
     expectNoClientFileInRuntime([download]);
   }, TEST_TIMEOUT_MS);
+
+  it.skipIf(!ffmpegToolsAvailable())(
+    "runs the whole flow on the free mock provider: no output on the runtime's host, and a running job that cannot be cancelled is reported, not failed",
+    async () => {
+      await startRuntime();
+      const cwd = clientCwd("mock");
+      const run = await runClient(["run", "--provider", "mock", "--correlation-id", "corr-mock"], cwd, {
+        VIBEFRAME_RUNTIME_URL: apiUrl,
+        VIBEFRAME_RUNTIME_TOKEN: API_TOKEN,
+      });
+      expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
+      const steps = stepsOf(run.stdout);
+      for (const step of ["upload", "submit", "follow", "submit-second", "cancel", "receipt", "download", "correlate", "done"]) {
+        expect(steps, run.stdout).toContain(step);
+      }
+      // The mock provider starts at once on the runtime's machine, so the second job is not cancellable.
+      expect(steps, run.stdout).toContain("not-cancelled");
+      const jobs = await jobsByCorrelation("corr-mock");
+      expect(jobs.map((job) => job.state).sort()).toEqual(["completed", "completed"]);
+      // The videos are kept only in the artifact store: no workspace on the runtime's host holds a file.
+      const workspaces = join(stateDir, "workspaces");
+      const files = existsSync(workspaces) ? readdirSync(workspaces, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()) : [];
+      expect(files).toEqual([]);
+      // The downloaded output is the one the receipt names.
+      const [job] = jobs.filter((candidate) => candidate.receipt?.caller?.externalProjectRef !== undefined && !candidate.receipt.caller.externalProjectRef.endsWith("/discarded"));
+      const downloaded = readdirSync(cwd).filter((name) => name.endsWith(".mp4"));
+      expect(downloaded).toHaveLength(1);
+      expect(sha256Of(join(cwd, downloaded[0]))).toBe(job.receipt!.outputs[0].hash.value);
+    },
+    TEST_TIMEOUT_MS,
+  );
 
   it("imports only Node built-ins and its own files, and has no dependency to install", () => {
     const files = readdirSync(EXAMPLE);

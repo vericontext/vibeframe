@@ -10,6 +10,12 @@
  * job with no receipt, from its reservation), never floats. It carries no
  * key and nothing derived from one.
  *
+ * A step with an outcome contract carries its job's receipt with the
+ * outcome section (execution/outcome.ts): the contract, the four verdicts,
+ * the evidence of every attempt and the stop reason. That receipt may be
+ * `partial` (the artifact is whole but misses a requirement); the step is
+ * then `failed`, and the run does not end `completed`.
+ *
  * A step is reported by its last job. When a resume ran a step again as a
  * new job (its request or input files changed), the job it replaced is
  * listed in the run record's `supersededJobIds`, not here, and its cost is
@@ -54,7 +60,7 @@ export interface WorkflowStepReceipt {
   status: WorkflowStepStatus;
   jobId?: string;
   executionId?: string;
-  /** The execution receipt of the step's job, when the job produced one. */
+  /** The execution receipt of the step's job, when the job produced one; under an outcome contract it has the outcome section. */
   receipt?: Receipt;
   artifacts: WorkflowReceiptArtifact[];
   cost: WorkflowStepCost;

@@ -16,16 +16,29 @@ export interface TimeRange {
 
 export interface FfprobeStream {
   codec_type?: string;
+  codec_name?: string;
   width?: number;
   height?: number;
+  duration?: string;
 }
 
 export interface FfprobeInfo {
   streams?: FfprobeStream[];
   format?: {
+    format_name?: string;
     duration?: string;
     size?: string;
   };
+}
+
+/**
+ * How ffprobe and the decode pass open a file: input options placed before
+ * the input (the execution contract passes SAFE_INPUT_ARGS, which limit the
+ * protocols and demuxers a caller-supplied file may use) and a time limit.
+ */
+export interface ProbeOptions {
+  inputArgs?: readonly string[];
+  timeoutMs?: number;
 }
 
 /** A black run shorter than this is not reported. */
@@ -112,17 +125,43 @@ export function parseFreezedetectOutput(output: string, videoDurationSec?: numbe
   return ranges;
 }
 
-export async function ffprobe(videoPath: string): Promise<FfprobeInfo> {
-  const { stdout } = await execSafe("ffprobe", [
-    "-v",
-    "error",
-    "-print_format",
-    "json",
-    "-show_format",
-    "-show_streams",
-    videoPath,
-  ]);
+export async function ffprobe(videoPath: string, options: ProbeOptions = {}): Promise<FfprobeInfo> {
+  const { stdout } = await execSafe(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      ...(options.inputArgs ?? []),
+      "-print_format",
+      "json",
+      "-show_format",
+      "-show_streams",
+      videoPath,
+    ],
+    options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {},
+  );
   return JSON.parse(stdout) as FfprobeInfo;
+}
+
+/**
+ * Decode every stream of a file to nowhere and stop at the first error.
+ * Returns undefined when it decodes, else FFmpeg's first error line: a
+ * file whose container parses but whose streams do not decode fails here.
+ */
+export async function decodeError(path: string, options: ProbeOptions = {}): Promise<string | undefined> {
+  try {
+    const { stderr } = await execSafe(
+      "ffmpeg",
+      ["-hide_banner", "-nostdin", "-v", "error", "-xerror", ...(options.inputArgs ?? []), "-i", path, "-map", "0", "-f", "null", "-"],
+      { maxBuffer: 10 * 1024 * 1024, ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}) },
+    );
+    const first = stderr.split("\n").find((line) => line.trim().length > 0);
+    return first?.trim();
+  } catch (error) {
+    const err = error as { stderr?: string; message?: string };
+    const first = (err.stderr ?? "").split("\n").find((line) => line.trim().length > 0);
+    return (first ?? err.message ?? "ffmpeg could not decode the file").trim();
+  }
 }
 
 export async function detectBlackFrames(videoPath: string): Promise<TimeRange[]> {

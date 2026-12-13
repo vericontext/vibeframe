@@ -2764,6 +2764,10 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "description": "Operation id, e.g. image.generate or video.generate",
         "type": "string",
       },
+      "outcome": {
+        "description": "The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts",
+        "type": "string",
+      },
       "params": {
         "description": "Operation parameters as a JSON object",
         "type": "string",
@@ -2797,7 +2801,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "type": "string",
       },
       "wait": {
-        "description": "Wait until the job is finished (or its outcome is unknown) and print its final state",
+        "description": "Wait until the job is finished (or its outcome is unknown) and print its final state; a job that ends failed, cancelled or unknown exits 1 with JOB_NOT_COMPLETED and the job in data",
         "type": "boolean",
       },
     },
@@ -2874,6 +2878,10 @@ exports[`CLI --describe schemas (drift detection) > vibe operation estimate --de
         "description": "Operation id, e.g. image.generate or video.generate",
         "type": "string",
       },
+      "outcome": {
+        "description": "The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts",
+        "type": "string",
+      },
       "params": {
         "description": "Operation parameters as a JSON object",
         "type": "string",
@@ -2920,6 +2928,10 @@ exports[`CLI --describe schemas (drift detection) > vibe operation execute --des
         "description": "Operation id, e.g. image.generate or media.resize",
         "type": "string",
       },
+      "outcome": {
+        "description": "The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts",
+        "type": "string",
+      },
       "params": {
         "description": "Operation parameters as a JSON object",
         "type": "string",
@@ -2964,6 +2976,10 @@ exports[`CLI --describe schemas (drift detection) > vibe operation validate --de
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or media.resize",
+        "type": "string",
+      },
+      "outcome": {
+        "description": "The request's outcome contract as a JSON object: requirements (format, resolution, aspectRatio, durationSeconds, audio, artifactCount), attempts ({"max": n}), maxSpendUsd and semantic ({"evaluator": name}); the output is measured against it and the receipt records the verdicts",
         "type": "string",
       },
       "params": {

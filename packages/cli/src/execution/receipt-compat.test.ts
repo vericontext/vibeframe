@@ -19,6 +19,14 @@
  * `/runtime-root` so the files carry no machine path. To regenerate them,
  * run this file with `VIBE_UPDATE_RECEIPT_FIXTURES=1`.
  *
+ * `m8-outcome.json` is the receipt of a run under an outcome contract: a
+ * mock video clip (made from a mock image with the local FFmpeg) checked
+ * against every requirement kind, with the mock semantic evaluator. It
+ * carries the outcome section (the contract, the four verdicts, the
+ * semantic record, the attempt evidence and the stop reason). It is
+ * produced in its own test, which needs FFmpeg, with its temp root
+ * replaced by `/runtime-root` too.
+ *
  * `pre-m7.json` is frozen, never regenerated: the completed receipt as the
  * implementation wrote it before routing (committed at the end of M6, with
  * no `routing` member), so a receipt a client stored then must keep
@@ -34,12 +42,14 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import { startApiRuntime, type ApiRuntime } from "../testing/api-runtime.js";
 import { createFakeProviderNetwork, jsonResponse, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
 import type { Receipt } from "./contract.js";
@@ -56,7 +66,9 @@ const PRODUCED = ["completed", "failed", "pre-m6", "m7-routing"] as const;
 type Produced = (typeof PRODUCED)[number];
 /** Receipts written before routing, kept as they were committed. */
 const FROZEN = ["pre-m7.json"] as const;
-const CURRENT = [...PRODUCED.map((kind) => `${kind}.json`), ...FROZEN];
+/** The receipt of a run under an outcome contract, produced in its own test (it needs FFmpeg). */
+const OUTCOME_FIXTURE = "m8-outcome.json";
+const CURRENT = [...PRODUCED.map((kind) => `${kind}.json`), OUTCOME_FIXTURE, ...FROZEN];
 const NEWER_MAJOR = "newer-major.json";
 const ROOT_PLACEHOLDER = "/runtime-root";
 
@@ -169,6 +181,39 @@ async function produceReceipts(): Promise<Record<Produced, Receipt>> {
   };
 }
 
+/**
+ * The receipt of a mock video clip under an outcome contract that states
+ * every requirement kind and selects the mock semantic evaluator.
+ */
+async function produceOutcomeReceipt(): Promise<Receipt> {
+  const root = mkdtempSync(join(tmpdir(), "vibe-receipt-compat-m8-"));
+  try {
+    const cwd = join(root, "work");
+    mkdirSync(cwd);
+    const ctx = { cwd, via: "cli" as const, stateDir: join(root, "state") };
+    const frame = await executeOperation({ operation: "image.generate", params: { provider: "mock", prompt: "a paper boat", width: 64, height: 36, output: "frame.png" } }, ctx);
+    if (!frame.ok) throw new Error(`${frame.failure.code}: ${frame.failure.error}`);
+    const clip = await executeOperation(
+      {
+        operation: "video.generate",
+        params: { provider: "mock", prompt: "a paper boat drifts", image: "frame.png", output: "boat.mp4", duration: 2 },
+        outcome: {
+          requirements: { format: "video/mp4", resolution: { width: 64, height: 36 }, aspectRatio: "16:9", durationSeconds: { min: 1, max: 3 }, audio: "absent", artifactCount: 1 },
+          attempts: { max: 1 },
+          maxSpendUsd: "0.00",
+          semantic: { evaluator: "mock" },
+        },
+      },
+      ctx,
+    );
+    if (!clip.ok) throw new Error(`${clip.failure.code}: ${clip.failure.error}`);
+    const text = JSON.stringify(clip.receipt).split(realpathSync(root)).join(ROOT_PLACEHOLDER).split(root).join(ROOT_PLACEHOLDER);
+    return JSON.parse(text) as Receipt;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function writeFixtures(produced: Record<Produced, Receipt>): void {
   mkdirSync(FIXTURES, { recursive: true });
   const write = (name: string, value: unknown) => writeFileSync(join(FIXTURES, name), `${JSON.stringify(value, null, 2)}\n`);
@@ -192,6 +237,32 @@ describe("receipt fixtures", () => {
       expect(membersOf(produced[kind]), kind).toEqual(membersOf(fixture(`${kind}.json`)));
     }
   }, 60_000);
+
+  it.skipIf(!ffmpegToolsAvailable())("an outcome receipt produced now has the members of the committed m8 fixture", async () => {
+    const produced = await produceOutcomeReceipt();
+    if (UPDATE) writeFileSync(join(FIXTURES, OUTCOME_FIXTURE), `${JSON.stringify(produced, null, 2)}\n`);
+    expect(produced.status).toBe("completed");
+    expect(membersOf(produced)).toEqual(membersOf(fixture(OUTCOME_FIXTURE)));
+  }, 60_000);
+
+  it("the m8 fixture carries the outcome section: the contract, four verdicts, a probabilistic semantic record, the attempt evidence and the stop reason", () => {
+    const m8 = fixture(OUTCOME_FIXTURE);
+    expect(m8.status).toBe("completed");
+    const outcome = m8.outcome;
+    if (!outcome) throw new Error("m8-outcome.json has no outcome section");
+    expect(Object.keys(outcome.verdicts)).toEqual(["execution", "integrity", "technical", "compliance"]);
+    for (const verdict of Object.values(outcome.verdicts)) expect(verdict.status).toBe("passed");
+    expect(outcome.semantic).toMatchObject({ status: "passed", evaluator: { id: "mock" }, probabilistic: true });
+    expect(m8.validation.semantic.status).toBe("performed");
+    expect(outcome.attempts).toHaveLength(1);
+    expect(outcome).toMatchObject({ submissions: 1, stopReason: "outcome_met" });
+    expect(JSON.stringify(m8)).not.toMatch(/\/(private|var|tmp)\//);
+    // Every earlier fixture has no outcome section and says semantic evaluation was not performed.
+    for (const name of CURRENT.filter((file) => file !== OUTCOME_FIXTURE)) {
+      expect("outcome" in fixture(name), name).toBe(false);
+      expect(fixture(name).validation.semantic.status, name).toBe("not-performed");
+    }
+  });
 
   it("are all committed: a completed and a failed receipt with caller and runtime, one without them, a routed one, one from before routing, and a newer major", () => {
     expect(readdirSync(FIXTURES).sort()).toEqual([...CURRENT, NEWER_MAJOR].sort());

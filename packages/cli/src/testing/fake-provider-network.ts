@@ -213,8 +213,13 @@ export interface SimulatedRequestLogEntry {
   path: string;
   /** The provider job the request is about; absent on a submit, which has none yet. */
   jobId?: string;
+  /** A submit's request body as the provider received it (the prompt and the generation parameters). */
+  body?: unknown;
   at: string;
 }
+
+/** How the simulation answers one submit (see `SimulateAsyncVideoOptions.submit`). */
+export type SimulatedSubmit = "accept" | "timeout-after-accept" | "network-error-after-accept" | "rate-limited" | "invalid-request" | "auth";
 
 export interface SimulateAsyncVideoOptions {
   /** Polls a job answers "running" before it completes (once released). Default 1. */
@@ -231,9 +236,27 @@ export interface SimulateAsyncVideoOptions {
    * which `providerRequest` would otherwise retry. `rate-limited` answers
    * 429 (a retryable `rate-limit` refusal) and `invalid-request` answers
    * 400 (a non-retryable `invalid-request` refusal); both are recorded as
-   * submits and start no job.
+   * submits and start no job. `auth` answers 401 (a non-retryable `auth`
+   * refusal, as a key the provider does not accept) the same way.
    */
-  submit?: "accept" | "timeout-after-accept" | "network-error-after-accept" | "rate-limited" | "invalid-request";
+  submit?: SimulatedSubmit;
+  /**
+   * How each submit is answered, in the order the submits arrive (across
+   * both providers): the first submit takes the first entry, and so on.
+   * Past the end of the list, `submit` applies.
+   */
+  submits?: SimulatedSubmit[];
+  /**
+   * The bytes a finished job serves: a real encoded clip of a chosen
+   * length, or corrupt bytes. Default: FAKE_MP4.
+   */
+  video?: Buffer;
+  /**
+   * The bytes each accepted job serves, in the order the jobs were
+   * accepted (across both providers); past the end of the list, the last
+   * entry. Takes precedence over `video`.
+   */
+  videos?: Buffer[];
   /** `ok` cancels the job (Runway `DELETE` answers 204); `refuse` answers 400 and the job keeps running. */
   cancel?: "ok" | "refuse";
   /**
@@ -270,9 +293,11 @@ export interface SimulateAsyncVideoOptions {
 export interface SimulatedAsyncVideo {
   /** Requests each provider received in this process. */
   counts: Record<SimulatedVideoProvider, SimulatedRequestCounts>;
-  /** The bytes a finished job serves, and their sha-256 (hex). */
+  /** The bytes a finished job serves by default (`video`, else FAKE_MP4), and their sha-256 (hex). */
   video: Buffer;
   sha256: string;
+  /** The body of every submit each provider received, in order, refused ones included. */
+  submitBodies: Array<{ provider: SimulatedVideoProvider; body: unknown }>;
   /** Let held jobs complete. */
   release(): void;
 }
@@ -326,30 +351,46 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
   const failing = new Set<string>();
   const accepted = { runway: 0, grok: 0 };
   let released = !options.held;
-  const video = FAKE_MP4;
+  const video = options.video ?? FAKE_MP4;
   const digest = sha256Of(video);
+  /** The bytes each accepted job serves. */
+  const served = new Map<string, Buffer>();
+  const submitBodies: Array<{ provider: SimulatedVideoProvider; body: unknown }> = [];
   let submitted = 0;
+  let received = 0;
 
-  const record = (provider: SimulatedVideoProvider, kind: SimulatedRequestKind, req: { method: string; path: string }, jobId?: string) => {
+  const record = (provider: SimulatedVideoProvider, kind: SimulatedRequestKind, req: { method: string; path: string; body?: unknown }, jobId?: string) => {
     counts[provider][COUNT_OF[kind]] += 1;
     if (options.requestLog) {
-      const entry: SimulatedRequestLogEntry = { provider, kind, method: req.method, path: req.path, ...(jobId ? { jobId } : {}), at: new Date().toISOString() };
+      const entry: SimulatedRequestLogEntry = {
+        provider,
+        kind,
+        method: req.method,
+        path: req.path,
+        ...(jobId ? { jobId } : {}),
+        ...(kind === "submit" && req.body !== undefined ? { body: req.body } : {}),
+        at: new Date().toISOString(),
+      };
       appendFileSync(options.requestLog, `${JSON.stringify(entry)}\n`);
     }
   };
 
   /** A submit: the new job's id, or the refusal to answer with. */
-  const submit = (provider: SimulatedVideoProvider, req: { method: string; path: string }): string | Response => {
+  const submit = (provider: SimulatedVideoProvider, req: { method: string; path: string; body?: unknown }): string | Response => {
     record(provider, "submit", req);
-    if (options.submit === "timeout-after-accept") {
+    submitBodies.push({ provider, body: req.body });
+    const answer = options.submits?.[received++] ?? options.submit;
+    if (answer === "timeout-after-accept") {
       const error = new Error("The operation was aborted due to timeout");
       error.name = "TimeoutError";
       throw error;
     }
-    if (options.submit === "network-error-after-accept") throw new TypeError("fetch failed: socket hang up");
-    if (options.submit === "rate-limited") return jsonResponse({ error: "Rate limit exceeded: too many requests." }, 429);
-    if (options.submit === "invalid-request") return jsonResponse({ error: "The request is not valid for this model." }, 400);
+    if (answer === "network-error-after-accept") throw new TypeError("fetch failed: socket hang up");
+    if (answer === "rate-limited") return jsonResponse({ error: "Rate limit exceeded: too many requests." }, 429);
+    if (answer === "invalid-request") return jsonResponse({ error: "The request is not valid for this model." }, 400);
+    if (answer === "auth") return jsonResponse({ error: "Incorrect API key provided." }, 401);
     const id = `sim-${provider}-${++submitted}-${randomBytes(4).toString("hex")}`;
+    served.set(id, options.videos?.[Math.min(submitted, options.videos.length) - 1] ?? video);
     accepted[provider] += 1;
     if (accepted[provider] <= (options.failFirst?.[provider] ?? 0)) failing.add(id);
     return id;
@@ -401,14 +442,16 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
     })
     .on("GET", "fake.media", /^\/sim\/(runway|grok)\/[^/]+\.mp4$/, (req) => {
       const [, , provider, file] = req.path.split("/");
-      record(provider as SimulatedVideoProvider, "download", req, file.replace(/\.mp4$/, ""));
-      const body = options.download === "truncated" ? video.subarray(0, Math.floor(video.length / 2)) : video;
-      const declared = options.download === "corrupt-digest" ? sha256Of(Buffer.concat([video, Buffer.from("corrupt")])) : digest;
+      const jobId = file.replace(/\.mp4$/, "");
+      record(provider as SimulatedVideoProvider, "download", req, jobId);
+      const bytes = served.get(jobId) ?? video;
+      const body = options.download === "truncated" ? bytes.subarray(0, Math.floor(bytes.length / 2)) : bytes;
+      const declared = options.download === "corrupt-digest" ? sha256Of(Buffer.concat([bytes, Buffer.from("corrupt")])) : sha256Of(bytes);
       return new Response(new Uint8Array(body), {
         status: 200,
         headers: {
           "content-type": "video/mp4",
-          "content-length": String(video.length),
+          "content-length": String(bytes.length),
           "repr-digest": `sha-256=:${declared.toString("base64")}:`,
         },
       });
@@ -418,6 +461,7 @@ export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: Si
     counts,
     video,
     sha256: digest.toString("hex"),
+    submitBodies,
     release: () => {
       released = true;
     },

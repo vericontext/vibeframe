@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { StructuredError } from "../commands/output.js";
 import { renderMockPng } from "../execution/mock-image.js";
 import { createFakeProviderNetwork, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
@@ -111,6 +112,23 @@ describe("validateWorkflow accepts", () => {
     expect(byId.final.when).toEqual({ ref: "inputs.transcode", equals: true });
   });
 
+  // validate checks the first steps can run, and a contract cannot be measured where FFmpeg is missing.
+  it.skipIf(!ffmpegToolsAvailable())("an outcome contract on a step, parsed by the contract and kept on the normalized step", async () => {
+    const still = { requirements: { format: "image/png", resolution: { width: 64, height: 36 }, aspectRatio: "16:9" }, maxSpendUsd: "0.05" };
+    const clip = { requirements: { format: "video/mp4", durationSeconds: { min: 1.5, max: 2.5 }, audio: "absent", artifactCount: 1 }, attempts: { max: 3 }, semantic: { evaluator: "mock" } };
+    let definition = withStep(example(), 0, { ...example().steps[0], outcome: still });
+    definition = withStep(definition, 1, { ...example().steps[1], outcome: clip, retry: { maxAttempts: 2 } });
+    const result = await validateWorkflow(definition, {}, ctx);
+    if (!result.ok) throw new Error(`${result.failure.code}: ${result.failure.error}`);
+    const byId = Object.fromEntries(result.validated.workflow.steps.map((s) => [s.id, s]));
+    expect(byId.still.outcome).toEqual(still);
+    expect(byId.clip.outcome).toEqual(clip);
+    // A step without a contract has no outcome member at all, so its definition hashes as before.
+    expect(Object.hasOwn(byId.final, "outcome")).toBe(false);
+    expect(await validateSteps(result.validated, ctx)).toEqual({ ok: true });
+    expect(net.requests).toHaveLength(0);
+  });
+
   it("environment-variable syntax as literal text, never read", async () => {
     process.env.WORKFLOW_SECRET_PROBE = "s3cret-value";
     try {
@@ -147,6 +165,36 @@ describe("validateWorkflow refuses", () => {
     const extra = await refused(withStep(example(), 1, { ...example().steps[1], run: "echo hi" }));
     expect(extra.code).toBe("WORKFLOW_INVALID");
     expect(extra.data).toMatchObject({ step: "clip" });
+  });
+
+  it("a malformed outcome contract with WORKFLOW_INVALID naming the step and the path, with the contract's own message", async () => {
+    const cases: Array<{ index: number; outcome: unknown; says: RegExp }> = [
+      { index: 0, outcome: "4 seconds", says: /outcome must be a JSON object/ },
+      { index: 0, outcome: { retries: 2 }, says: /unknown member "retries"/ },
+      { index: 0, outcome: { requirements: { durationSeconds: { min: 1 } } }, says: /durationSeconds cannot apply to image\.generate/ },
+      { index: 0, outcome: { requirements: { format: "video/mp4" } }, says: /format of image\.generate must be one of/ },
+      { index: 1, outcome: { requirements: { durationSeconds: { min: 6, max: 4 } } }, says: /min \(6\) is above its max \(4\)/ },
+      { index: 1, outcome: { attempts: { max: 11 } }, says: /outcome\.attempts must be/ },
+      { index: 1, outcome: { maxSpendUsd: 0.5 }, says: /maxSpendUsd must be a non-negative decimal string/ },
+      { index: 1, outcome: { semantic: { evaluator: "oracle" } }, says: /not a known evaluator/ },
+      { index: 2, outcome: { requirements: { audio: "loud" } }, says: /audio must be "required" or "absent"/ },
+    ];
+    for (const { index, outcome, says } of cases) {
+      const step = example().steps[index];
+      const failure = await refused(withStep(example(), index, { ...step, outcome }));
+      expect(failure.code).toBe("WORKFLOW_INVALID");
+      expect(failure.error).toMatch(says);
+      expect(failure.error).toContain(`step "${String(step.id)}"`);
+      expect(failure.data).toMatchObject({ step: step.id, path: `steps[${index}].outcome` });
+    }
+  });
+
+  it("an outcome contract on an approval step, which writes no artifact", async () => {
+    const definition = example();
+    definition.steps = [definition.steps[0], { id: "review", operation: "approval", needs: ["still"], outcome: { attempts: { max: 1 } } }, definition.steps[1], definition.steps[2]];
+    const failure = await refused(definition);
+    expect(failure.code).toBe("WORKFLOW_INVALID");
+    expect(failure.data).toMatchObject({ step: "review", path: "steps[1].outcome" });
   });
 
   it("a step that mixes action and operation with WORKFLOW_MIXED_FORMAT", async () => {
@@ -359,6 +407,22 @@ describe("validateSteps", () => {
     expect(taken.failure.code).toBe("USAGE_ERROR");
     expect(taken.failure.data).toMatchObject({ step: "still" });
     expect(net.requests).toHaveLength(0);
+  });
+
+  it("checks a first step's outcome contract with the contract, so a first attempt over its maxSpendUsd is refused with the step named", async () => {
+    const over: Definition = {
+      version: 1,
+      name: "over the contract",
+      steps: [{ id: "clip", operation: "video.generate", params: { provider: "grok", prompt: "a boat drifts", duration: 5, output: "clip.mp4" }, outcome: { maxSpendUsd: "0.000001" } }],
+    };
+    const result = await validateWorkflow(over, {}, ctx);
+    if (!result.ok) throw new Error(result.failure.error);
+    const refused = await validateSteps(result.validated, ctx);
+    if (refused.ok) throw new Error("expected the first attempt over maxSpendUsd to be refused");
+    expect(refused.failure.code).toBe("POLICY_DENIED");
+    expect(refused.failure.data).toMatchObject({ step: "clip", rule: "outcome_max_spend", maxSpendUsd: "0.000001" });
+    expect(net.requests).toHaveLength(0);
+    expect(readdirSync(cwd)).toEqual([]);
   });
 
   it("leaves out a step whose condition is false, and refuses it with its own code once the condition holds", async () => {

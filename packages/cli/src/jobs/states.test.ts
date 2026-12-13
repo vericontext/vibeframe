@@ -14,7 +14,9 @@ import {
   TERMINAL_STATES,
   TRANSITIONS,
   canTransition,
+  edgeReasons,
   isRetryTransition,
+  type GatedReason,
   type JobState,
 } from "./states.js";
 
@@ -27,7 +29,7 @@ describe("job state transition table", () => {
         const edge = TRANSITIONS[from].find((e) => e.to === to);
         for (const reason of REASONS) {
           const expected =
-            edge !== undefined && (edge.reason === undefined || edge.reason === reason);
+            edge !== undefined && (edge.reason === undefined || [edge.reason].flat().includes(reason as GatedReason));
           expect(
             canTransition(from, to, reason),
             `${from} -> ${to} (${reason ?? "no reason"})`
@@ -106,9 +108,11 @@ describe("job state transition table", () => {
       if (["failed", "cancelled", "unknown_external_state"].includes(from)) continue;
       // A routing fallback waits for approval with its own gating reason (below).
       const fallbackFrom = from === "running" || from === "submitting";
+      // So does the next attempt under an outcome contract, from any state an attempt ends in.
+      const improveFrom = fallbackFrom || from === "waiting_external" || from === "collecting";
       for (const reason of REASONS) {
         expect(canTransition(from, "waiting_approval", reason), `${from} (${reason ?? "none"})`).toBe(
-          fallbackFrom && reason === "fallback"
+          (fallbackFrom && reason === "fallback") || (improveFrom && reason === "improve")
         );
       }
     }
@@ -118,7 +122,7 @@ describe("job state transition table", () => {
     for (const from of ["running", "submitting"] as const) {
       for (const to of ["queued", "waiting_approval"] as const) {
         for (const reason of REASONS) {
-          expect(canTransition(from, to, reason), `${from} -> ${to} (${reason ?? "none"})`).toBe(reason === "fallback");
+          expect(canTransition(from, to, reason), `${from} -> ${to} (${reason ?? "none"})`).toBe(reason === "fallback" || reason === "improve");
         }
       }
     }
@@ -139,6 +143,31 @@ describe("job state transition table", () => {
     expect(ACTIVE_STATES).not.toContain("waiting_approval" satisfies JobState);
     expect(TERMINAL_STATES).not.toContain("waiting_approval" satisfies JobState);
     expect(ACTIVE_STATES).not.toContain("unknown_external_state" satisfies JobState);
+  });
+
+  it("moves a job whose attempt ended back to queued or waiting_approval under an outcome contract only with improve, a new attempt", () => {
+    const attemptEnds = ["running", "submitting", "waiting_external", "collecting"] as const;
+    for (const from of attemptEnds) {
+      for (const to of ["queued", "waiting_approval"] as const) {
+        expect(canTransition(from, to, "improve"), `${from} -> ${to}`).toBe(true);
+        expect(canTransition(from, to), `${from} -> ${to} (none)`).toBe(false);
+        expect(canTransition(from, to, "retry"), `${from} -> ${to} (retry)`).toBe(false);
+      }
+    }
+    for (const from of JOB_STATES) {
+      for (const to of JOB_STATES) {
+        const edge = TRANSITIONS[from].find((e) => e.to === to);
+        const improves = edge !== undefined && (edgeReasons(edge) ?? []).includes("improve");
+        expect(improves, `${from} -> ${to}`).toBe((attemptEnds as readonly string[]).includes(from) && (to === "queued" || to === "waiting_approval"));
+      }
+    }
+    for (const reason of REASONS) {
+      expect(canTransition("waiting_external", "queued", reason)).toBe(reason === "improve");
+      expect(canTransition("collecting", "queued", reason)).toBe(reason === "improve");
+    }
+    expect(GATED_REASONS).toContain("improve");
+    expect(isRetryTransition("improve")).toBe(true);
+    expect(new InvalidTransitionError("job_x", "running", "queued").message).toContain('"fallback" or "improve"');
   });
 
   it("names the refused move in a stable error", () => {

@@ -50,6 +50,7 @@ import {
 import type { VideoJob, VideoUsage } from "@vibeframe/ai-providers";
 
 import type { CallerContext, Receipt, ReceiptCost } from "../execution/contract.js";
+import type { AttemptEvidence, OutcomeContract, StopDetail, StopReason } from "../execution/outcome.js";
 import type { RoutingDecision, RoutingRequest } from "../execution/routing.js";
 import { crc32 } from "../execution/mock-image.js";
 import type {
@@ -145,6 +146,29 @@ export interface JobRequest {
   via: JobVia;
   /** How to choose the provider when the params name none (see execution/routing.ts). Absent on a request without routing. */
   routing?: RoutingRequest;
+  /** What the artifact must be and how many attempts may try to meet it (see execution/outcome.ts). Absent on a request without one. */
+  outcome?: OutcomeContract;
+}
+
+/**
+ * Where a job under an outcome contract stands in its bounded improvement
+ * loop: the evidence of every attempt that ended, why the loop stopped
+ * once it has, and the next attempt it queued while that one has not
+ * started or waits for approval.
+ */
+export interface JobOutcomeState {
+  /** The evidence of every attempt that ended, oldest first. */
+  attempts: AttemptEvidence[];
+  /** Why no further attempt is made; absent while the loop may still make one. */
+  stopReason?: StopReason;
+  stopDetail?: StopDetail;
+  /** The next attempt, queued or waiting for approval: its number and the estimate it was priced at. */
+  pending?: { attempt: number; estimateUsd?: string; waiting?: "approval" };
+  /**
+   * The receipt of the last attempt that ended, kept while the next one is
+   * pending, so a rejection can end the job with it. Absent once the job ended.
+   */
+  receipt?: Receipt;
 }
 
 export interface JobHistoryEntry {
@@ -231,6 +255,8 @@ export interface Job {
    * the job took or refused. Absent on jobs written before routing.
    */
   routing?: RoutingDecision;
+  /** The improvement loop of a request with an outcome contract. Absent on a job without one, and before its first attempt ended. */
+  outcome?: JobOutcomeState;
   createdAt: string;
   updatedAt: string;
 }
@@ -269,6 +295,7 @@ export type JobPatch = Partial<
     | "estimate"
     | "policy"
     | "routing"
+    | "outcome"
   >
 >;
 
@@ -327,6 +354,11 @@ export interface NewJob {
  *   next candidate's amount, checked against the limits as if the released
  *   hold were already gone. When it does not fit, nothing is written and
  *   the open hold stays as it was.
+ * - `closeAndReserve`: the next attempt under an outcome contract. Close
+ *   the open reservation as `close` says (settled at what the attempt
+ *   cost, or released) and hold the next attempt's amount, checked against
+ *   the limits as if the closed hold were already settled. When it does
+ *   not fit, nothing is written and the open hold stays as it was.
  *
  * Settling a job with no open reservation (unpriced work the policy let
  * run without one) at a `confirmed` charge records it as a charge: it is
@@ -337,7 +369,8 @@ export type TransitionBudget =
   | { reserve: ReserveRequest }
   | { settle: { usd: string; status: "committed" | "confirmed" } }
   | { release: true }
-  | { releaseAndReserve: ReserveRequest };
+  | { releaseAndReserve: ReserveRequest }
+  | { closeAndReserve: { close: { settle: { usd: string; status: "committed" | "confirmed" } } | { release: true }; reserve: ReserveRequest } };
 
 export type BudgetOpKind = "reserve" | "settle" | "release" | "charge";
 
@@ -412,8 +445,8 @@ function canonicalJson(value: unknown): string {
 
 /**
  * The identity of a request for idempotency: operation, params, the
- * directory paths resolve against, and its routing member when it has one
- * (a request without one hashes as it always has).
+ * directory paths resolve against, and its routing and outcome members
+ * when it has them (a request without them hashes as it always has).
  */
 export function hashJobRequest(request: JobRequest): string {
   const canonical = canonicalJson({
@@ -421,6 +454,7 @@ export function hashJobRequest(request: JobRequest): string {
     params: request.params,
     cwd: request.cwd,
     ...(request.routing !== undefined ? { routing: request.routing } : {}),
+    ...(request.outcome !== undefined ? { outcome: request.outcome } : {}),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -789,9 +823,11 @@ class JournalJobStore implements JobStore {
    * Refuse a reservation that does not fit under its limit, or under its
    * group's limit, for a job tagged with workflow run `runId`. `releasing`
    * names a job whose open hold the same commit releases, so it is not
-   * counted. Runs before anything is written.
+   * counted, and `settling` what the same commit adds to its settled spend
+   * (a job's spend counts toward its workflow run too). Runs before
+   * anything is written.
    */
-  private checkFits(request: ReserveRequest, runId: string | undefined, releasing?: string): void {
+  private checkFits(request: ReserveRequest, runId: string | undefined, releasing?: string, settling: Usd = ZERO): void {
     const usd = parseUsd(request.usd);
     const group = request.group;
     if (group && group.id !== runId) {
@@ -812,14 +848,25 @@ class JournalJobStore implements JobStore {
     };
     if (request.limit !== null) {
       const limit = parseUsd(request.limit);
-      const remaining = sub(sub(limit, this.settledSpend), this.openTotal(undefined, releasing));
+      const remaining = sub(sub(sub(limit, this.settledSpend), settling), this.openTotal(undefined, releasing));
       if (compare(usd, remaining) > 0) refuse("shared", limit, remaining);
     }
     if (group) {
       const limit = parseUsd(group.limit);
-      const remaining = sub(sub(limit, this.groupSettled.get(group.id) ?? ZERO), this.openTotal(group.id, releasing));
+      const remaining = sub(sub(sub(limit, this.groupSettled.get(group.id) ?? ZERO), settling), this.openTotal(group.id, releasing));
       if (compare(usd, remaining) > 0) refuse("workflow", limit, remaining);
     }
+  }
+
+  /**
+   * What closing job `jobId`'s open hold as `close` says adds to settled
+   * spend: the settled amount, or a confirmed charge with no hold to close.
+   */
+  private closingSpend(jobId: string, close: { settle: { usd: string; status: "committed" | "confirmed" } } | { release: true }): Usd {
+    if (!("settle" in close)) return ZERO;
+    const usd = parseUsd(close.settle.usd);
+    if (this.openReservations.has(jobId)) return usd;
+    return close.settle.status === "confirmed" && compare(usd, ZERO) > 0 ? usd : ZERO;
   }
 
   /**
@@ -865,6 +912,13 @@ class JournalJobStore implements JobStore {
         );
       }
       return reserve(budget.reserve);
+    }
+    if ("closeAndReserve" in budget) {
+      const { close, reserve: next } = budget.closeAndReserve;
+      const closed = this.budgetStep(job, at, close, offset);
+      ops.push(...closed.ops);
+      offset += closed.ops.filter((op) => op.op === "event").length;
+      return reserve(next);
     }
     if ("releaseAndReserve" in budget) {
       if (held !== undefined) {
@@ -1042,6 +1096,10 @@ class JournalJobStore implements JobStore {
     rejectBinary(patch, "patch");
     if (budget && "reserve" in budget) this.checkFits(budget.reserve, current.workflow?.runId);
     if (budget && "releaseAndReserve" in budget) this.checkFits(budget.releaseAndReserve, current.workflow?.runId, jobId);
+    if (budget && "closeAndReserve" in budget) {
+      const { close, reserve } = budget.closeAndReserve;
+      this.checkFits(reserve, current.workflow?.runId, jobId, this.closingSpend(jobId, close));
+    }
     const at = new Date().toISOString();
     const attempts = isRetryTransition(reason) ? current.attempts + 1 : current.attempts;
     const entry: JobHistoryEntry = { from: current.state, to, at, attempt: attempts };

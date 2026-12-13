@@ -24,12 +24,15 @@ Please be respectful and considerate of others. We want to foster an inclusive a
 
 ## Package Structure
 
-| Package                   | Path                    | Description                                      |
-| ------------------------- | ----------------------- | ------------------------------------------------ |
-| `@vibeframe/cli`          | `packages/cli`          | The CLI (Commander.js) and the MCP tool manifest |
-| `@vibeframe/ai-providers` | `packages/ai-providers` | Pluggable AI provider integrations               |
-| `@vibeframe/mcp-server`   | `packages/mcp-server`   | MCP server for Claude Desktop/Cursor             |
-| `@vibeframe/web`          | `apps/web`              | Next.js site at vibeframe.ai                     |
+| Package                   | Path                    | Description                                                                                                   |
+| ------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `@vibeframe/cli`          | `packages/cli`          | The CLI (Commander.js), the MCP tool manifest, and the execution layer: contract, jobs, runtime, policies, workflows, HTTP API |
+| `@vibeframe/ai-providers` | `packages/ai-providers` | Pluggable AI provider integrations, the generator contracts and the model catalog                            |
+| `@vibeframe/mcp-server`   | `packages/mcp-server`   | MCP server for Claude Desktop/Cursor, serving the CLI's tool manifest                                         |
+| `@vibeframe/sdk`          | `packages/sdk`          | Typed client for the runtime's HTTP API (used from the workspace, not published)                              |
+| `@vibeframe/web`          | `apps/web`              | Next.js site at vibeframe.ai                                                                                  |
+
+[ARCHITECTURE.md](ARCHITECTURE.md) maps the directories inside each package and how a request flows through them.
 
 ## Running Tests
 
@@ -48,10 +51,38 @@ pnpm test
 pnpm -F @vibeframe/cli test:integration
 ```
 
+### Test file names
+
+A test file's suffix says what it needs, so you can tell from the name what a failure depends on:
+
+| Suffix | What the test uses |
+| --- | --- |
+| `*.test.ts` | Pure logic in process, with no external tool and no faked network. |
+| `*.network.test.ts` | The fake provider network (`packages/cli/src/testing/fake-provider-network.ts`) or loopback sockets; no real host is contacted. |
+| `*.ffmpeg.test.ts` | Real FFmpeg and ffprobe, gated on `ffmpegToolsAvailable()` (usually `describe.skipIf(!ffmpegToolsAvailable())`) so it skips where they are missing. |
+| `*.process.test.ts` | The built CLI or runtime spawned as its own process; run `pnpm build` first. |
+| `*.integration.test.ts` | Chrome or Hyperframes renders; excluded from `pnpm test` and run by `test:integration` and CI. |
+
+Every test runs under the hermetic setup in `scripts/vitest-hermetic-env.mts`, and no test may call a paid provider.
+Use the fake provider network, the keyless `mock` providers and local FFmpeg instead.
+
+### Operational benchmark
+
+```bash
+pnpm build
+pnpm bench:ops                          # JSON on stdout: CLI startup, job submit, hashing, restart recovery
+pnpm bench:ops --out results.json       # also write the JSON to a file
+```
+
+`scripts/bench-ops.mts` measures the built CLI on your machine with the mock providers only.
+It makes no network or paid call, writes only to a temporary directory unless given `--out`, and is not part of `pnpm test` or CI.
+Its output records the hardware, the operating system, the versions and the commit; a metric it could not measure is reported as `not_measured` with a reason.
+Do not quote a figure from it in a document unless a committed results file produced by it, with that record, holds the figure.
+
 ## Development Workflow
 
 1. Make your changes in a feature branch off `main`, named `feat/<topic>`,
-   `fix/<topic>`, or `chore/<topic>`. Keep **one PR to one coherent scope** —
+   `fix/<topic>`, or `chore/<topic>`. Keep **one PR to one coherent scope**:
    don't stack unrelated commits onto an open PR branch.
 2. Write tests for new functionality
 3. Ensure all tests pass: `pnpm -F @vibeframe/cli exec vitest run`
@@ -78,13 +109,13 @@ This creates `packages/ai-providers/src/<name>/` with a stub `<Name>Provider.ts`
 
 ### Then fill in the metadata
 
-1. **`packages/ai-providers/src/<name>/<Name>Provider.ts`** — implement the methods you need from the `AIProvider` interface. The base contract is in `packages/ai-providers/src/interface/types.ts`. Common methods: `initialize`, `isConfigured`, `generateImage`, `generateVideo`, `transcribe`.
+1. **`packages/ai-providers/src/<name>/<Name>Provider.ts`**: implement the methods you need from the `AIProvider` interface. The base contract is in `packages/ai-providers/src/interface/types.ts`. Common methods: `initialize`, `isConfigured`, `generateImage`, `generateVideo`, `transcribe`.
 
-2. **`packages/ai-providers/src/<name>/index.ts`** — fill in the `defineProvider({...})` block:
+2. **`packages/ai-providers/src/<name>/index.ts`**: fill in the `defineProvider({...})` block:
    - `apiKey`: reference an existing configKey from `api-keys.ts` (e.g. `"openai"`, `"google"`), or set to `null` if your provider runs locally.
    - `kinds`: array of `"image" | "video" | "speech" | "llm" | "transcription" | "music"`.
    - `commandsUnlocked`: list of CLI command strings shown in `vibe doctor`.
-   - `resolverPriority` (optional): `{ image: 4 }` — lower = higher priority.
+   - `resolverPriority` (optional): `{ image: 4 }`; lower = higher priority.
 
 3. **(If new credential)** Add a `defineApiKey({...})` block to `packages/ai-providers/src/api-keys.ts` with the configKey, envVar, label, setup wizard description, and `.env.example` comment/URL. Skip this step if your provider shares an existing apiKey (e.g. another OpenAI service uses the existing `"openai"` configKey).
 
@@ -99,7 +130,7 @@ bash scripts/sync-counts.sh --check     # verifies .env.example regen
 
 `vibe doctor --json` should show your new provider under `result.providers`. The setup wizard (`vibe setup --full`) prompts for the apiKey if `showInSetup: true`.
 
-That's it. No need to edit `provider-resolver.ts`, `schema.ts`, `doctor.ts`, `setup.ts`, or `.env.example` — the registry derives them all.
+That's it. No need to edit `provider-resolver.ts`, `schema.ts`, `doctor.ts`, `setup.ts`, or `.env.example`; the registry derives them all.
 
 ## Adding a New CLI Subcommand
 
@@ -121,15 +152,15 @@ For `edit`: creates `packages/cli/src/commands/_shared/edit/<name>.ts` and adds 
 
 Each scaffolded file contains:
 
-- `XxxOptions` and `XxxResult` interfaces — define the shape of inputs/outputs.
-- `executeXxx(options)` — pure function returning `{ success, ... }`. Used by the manifest layer (MCP/Agent) and the CLI handler.
-- `registerXxxCommand(parent)` — wraps `executeXxx` in a Commander chain with options, action handler, JSON-mode output, etc.
+- `XxxOptions` and `XxxResult` interfaces: define the shape of inputs/outputs.
+- `executeXxx(options)`: pure function returning `{ success, ... }`. Used by the manifest layer (MCP/Agent) and the CLI handler.
+- `registerXxxCommand(parent)`: wraps `executeXxx` in a Commander chain with options, action handler, JSON-mode output, etc.
 
 The split makes new contributions a single file edit. The CLI surface auto-updates because the parent group file already registers the new command.
 
 ### Optional: expose to MCP/Agent
 
-If the command should be available as an MCP tool or agent tool, add a `defineTool({...})` entry to the appropriate `packages/cli/src/tools/manifest/<group>.ts`. The manifest is the single source of truth for both surfaces — see `packages/cli/src/tools/define-tool.ts` for the schema.
+If the command should be available as an MCP tool or agent tool, add a `defineTool({...})` entry to the appropriate `packages/cli/src/tools/manifest/<group>.ts`. The manifest is the single source of truth for both surfaces; see `packages/cli/src/tools/define-tool.ts` for the schema.
 
 ### Verify
 
@@ -143,8 +174,8 @@ pnpm -F @vibeframe/cli test
 
 - `AGENTS.md` - agent rules and the CLI shape (`CLAUDE.md` only imports it)
 - `packages/mcp-server/README.md` - the tool tables, when an MCP tool changes
-- `ROADMAP.md` — only when public product direction changes
-- `MODELS.md` — if adding a new AI model/provider
+- `ROADMAP.md`: only when public product direction changes
+- `MODELS.md`: if adding a new AI model/provider
 
 ## Commit Message Guidelines
 

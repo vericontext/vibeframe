@@ -1,13 +1,14 @@
 ---
 type: Reference
-title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6) And Routing (M7)"
-description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, the M5 HTTP execution API and SDK, the M6 caller context, runtime identity and remote operation, and the M7 routing, placement and local resources actually do, and how each claim was verified."
-tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, integration, remote, routing, placement, status, verification]
+title: "Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6), Routing (M7) And Outcome Contracts (M8)"
+description: "What the M1 execution contract slice, the M2 durable jobs and local runtime, the M3 execution policies and budget accounting, the M4 declarative media workflows, the M5 HTTP execution API and SDK, the M6 caller context, runtime identity and remote operation, the M7 routing, placement and local resources, and the M8 outcome contracts and bounded improvement loop actually do, how each claim was verified, and where the specification milestones stand."
+tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, integration, remote, routing, placement, outcome, status, verification]
 ---
 
-# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6) And Routing (M7)
+# Implementation Status: Execution Contract (M1), Durable Jobs (M2), Policies And Budgets (M3), Workflows (M4), The Execution API (M5), Integration Readiness (M6), Routing (M7) And Outcome Contracts (M8)
 
-This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation, and in [its M7 section](#m7-routing-placement-and-local-resources), the same for routing, placement and local resources.
+This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation, in [its M7 section](#m7-routing-placement-and-local-resources), the same for routing, placement and local resources, and in [its M8 section](#m8-outcome-contracts-and-bounded-improvement), the same for outcome contracts and the bounded improvement loop.
+[The continuation section](#continuation-the-specification-milestones-and-where-to-start-next) gives the state of every specification milestone and where the next run should begin.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
 The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
 
@@ -18,6 +19,7 @@ Every claim below carries exactly one tag:
 - **UNIT-VERIFIED**: pure logic, covered by in-process tests with no external tool and no faked network.
 - **MOCK-VERIFIED**: covered by tests that run the real code path against the fake provider network (`packages/cli/src/testing/fake-provider-network.ts`), which replaces `fetch` and answers like the provider; no real host is contacted.
 - **LOCAL-INTEGRATION-VERIFIED**: covered by tests or runs that execute real local tools (FFmpeg, ffprobe) or the built CLI process on this machine.
+- **REMOTE-HOST-VERIFIED**: checked by hand in a recorded run with the runtime on a second machine reached over a real network; the test suite does not repeat it.
 - **UNVERIFIED**: built but not exercised by any test or run recorded here.
 
 Nothing tagged MOCK-VERIFIED has been run against a live provider.
@@ -1248,7 +1250,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | --- | --- | --- |
 | The built CLI started with `--api-host 0.0.0.0` and both tokens from the environment, called over `127.0.0.1`, answers 200 with the API token, 401 without it, with a wrong one and with the approval token off the approve route, and 403 `APPROVAL_NOT_ALLOWED` for an approval with the API token, the job left waiting; the approval token approves. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "serves the API token over 127.0.0.1, refuses requests without it with 401, and refuses approval with the API token with 403" |
 | With `--api-no-auth` on `0.0.0.0` it still refuses to start with `API_BIND_UNSAFE`, also with both tokens in the environment. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "still refuses to start with --api-no-auth on 0.0.0.0 (API_BIND_UNSAFE), with both tokens in the environment"; the M5 test `api/process.test.ts`: "refuses a non-loopback --api-host with --api-no-auth: exit non-zero, API_BIND_UNSAFE, nothing listening and no lock" already covered the refusal without tokens in the environment |
-| The same holds for a runtime on a real remote host, reached over a real network. | UNVERIFIED | No remote host was used |
+| The same holds for a runtime on a real remote host, reached over a real network. | REMOTE-HOST-VERIFIED | Run on 2026-12-13, with the built CLI installed from its npm tarball on a second Mac and started there bound to its Tailscale address, and the clients on this machine reaching it over Tailscale, keyless and on the mock provider only: no token 401, an `Origin` header 403, the API token refused on approve with `APPROVAL_NOT_ALLOWED`, both token files mode 0600 and neither token in the ready line |
 
 #### AC-15 and AC-16: the integration guide and remote operation
 
@@ -1259,7 +1261,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | Remote operation is documented: tokens on the runtime host and the client, runtime profiles, artifact transfer, a private network or VPN over a public bind, TLS in front of plain HTTP off loopback, and the host asleep or powered off. | UNVERIFIED | [Remote operation](../integrations/eikonexus.md#remote-operation) and [the execution API page's security section](../execution-api.md#security); no test covers documents |
 | On a restart on the same state directory, recovery leaves the job states the guide lists: a waiting provider job is polled and completed without a second submit, a local job cut off in `running` fails with `RUNTIME_INTERRUPTED`, and a paid call cut off is `unknown_external_state`. | MOCK-VERIFIED | M2's `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart"; `runtime/engine.test.ts`: "fails a job interrupted in running with RUNTIME_INTERRUPTED after a crash"; `runtime/recovery.network.test.ts`: "leaves a submit the provider accepted before its handle was stored in unknown_external_state" |
 | A job in `waiting_approval` keeps waiting across a restart, and a runtime on a host that wakes from sleep carries on polling without a recovery pass. | UNVERIFIED | Code reading of `recover()` in `runtime/engine.ts` (it touches no `waiting_approval` job); no test stops a runtime with a job waiting for approval, and no test suspends a host |
-| Remote operation works against a runtime on a real remote host, over a real private network, VPN or TLS proxy. | UNVERIFIED | No remote host was used; every test binds loopback or `0.0.0.0` on one machine |
+| Remote operation works against a runtime on a real remote host, over a real private network, VPN or TLS proxy. | REMOTE-HOST-VERIFIED | Run on 2026-12-13, with the built CLI installed from its npm tarball on a second Mac and started there bound to its Tailscale address, and the clients on this machine reaching it over Tailscale, keyless and on the mock provider only: `vibe job submit --runtime-url --wait` completed; a job submitted with caller context by one process and found by correlation id from another directory carried the caller and the runtime id in its receipt; its download matched the receipt's sha256; events resumed from `Last-Event-ID` without gaps or duplicates; outputs stayed in the runtime's own workspaces. A VPN other than Tailscale and a TLS proxy were not tried. |
 
 #### AC-17: this section
 
@@ -1565,3 +1567,343 @@ Each changed row has a test that fails on the gated code and passes now.
 | An image the local endpoint returns in another format is written in the format the output path names, and the receipt's MIME type matches the file. | LOCAL-INTEGRATION-VERIFIED | `execution/local-image.network.test.ts`: "writes the format the output names when the endpoint returns another, so the file matches its declared type" (FFmpeg converts) |
 | A `prefer_local` job whose local endpoint drops mid-call (`network`) falls back to a cloud candidate within budget and approval, because a run on this machine cannot have billed; a remote provider's ambiguous failure still does not fall back. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "moves a prefer_local job to the cloud when the local endpoint drops mid-call, since a local run cannot have billed" |
 | The `operation_estimate` tool and `estimateOperation` say what routing checks (which providers have a key, whether a local endpoint answers) instead of "checks no key"; the API guide says a `routing_decided` event is recorded only for a job submitted with a routing member. | UNVERIFIED | Wording only: `tools/manifest/operation.ts`, `execution/execute.ts`, `docs/execution-api.md` |
+
+## M8: Outcome contracts and bounded improvement
+
+This section maps every M8 done-when item (AC-1 to AC-22) to the tests that cover it, and says what of the two optional items (AC-23 and AC-24) is not built.
+It was written on 2026-12-13 against commit `4851ff7` (`docs: separate available, experimental and planned in the public documents, add vision, architecture and a migration guide`).
+The design and its reasons are in [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md); the M8 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the guides are [the execution API page](../execution-api.md#outcome-contracts) and [the workflow page](../workflows.md#outcome-contracts).
+
+The tags are the ones defined above, used as M7 used them:
+
+- A test of pure logic (the contract parser, the semantic records, the state table, the README extraction), or of committed files against a schema, with no socket and no external tool is UNIT-VERIFIED.
+- A test that runs the contract, the job engine, the MCP tools or the API on a loopback socket in the test process against the mock providers or the fake provider network, and measures no file with FFmpeg, is MOCK-VERIFIED.
+- A test that runs real FFmpeg or ffprobe (including on the clips the fake provider network serves, which FFmpeg encoded), or the built CLI as its own process, is LOCAL-INTEGRATION-VERIFIED.
+  Every test that judges an artifact against an outcome contract is in this group, because the verdicts are measured with ffprobe.
+
+Test names are quoted exactly as they appear in the test files, so each one can be found with `grep -F` in the file named beside it; for a parameterized test the quoted text is its template or the fixed part of it.
+FFmpeg-backed tests skip where FFmpeg is absent, by the existing convention.
+This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
+No paid provider call was made for M8, no model-backed evaluator was run, and no live provider was used.
+
+### Surfaces
+
+| Surface | Name | Calls |
+| --- | --- | --- |
+| Request member | `outcome: {requirements?, attempts?, maxSpendUsd?, semantic?}` on every execution request (`request.schema.json` `$defs/outcome`, contract version still `"1"`) | `parseOutcome()`, `outcomeSpendRefusal()`, `outcomeOfRequest()` in `execution/outcome.ts`, from `checkRequest()` in `execution/execute.ts` |
+| Verdicts | `execution`, `integrity`, `technical`, `compliance`, each with checks of `expected` and `actual` | `validateOutcome()`, `outcomeStatus()` in `execution/outcome-validate.ts`; `ffprobe()` and `decodeError()` in `commands/_shared/media-detect.ts`; `detectFileMime()` and `validateOutput()` in `execution/artifacts.ts` |
+| Semantic evaluation | the `SemanticEvaluator` interface and the `mock` evaluator | `evaluateSemantic()`, `registerSemanticEvaluator()` in `execution/semantic.ts` |
+| Receipt | `status` `partial`; the optional `outcome` section (`receipt.schema.json` `$defs/outcome`, `verdicts`, `verdict`, `semanticRecord`, `attemptEvidence`) | `buildReceipt()` and `judgeOutcome()` in `execution/execute.ts` |
+| Synchronous execute | one attempt, judged; `attempts.max` above 1 refused | `executeOperation()` in `execution/execute.ts` |
+| Job engine | the improvement loop, stop reasons `outcome_met`, `attempts_exhausted`, `budget_exhausted`, `not_retryable`, `stalled`, `approval_rejected`; job error `OUTCOME_UNMET`; events `outcome_evaluated`, `improvement_attempt`, `improvement_stopped` | `afterAttempt()`, `notRetryable()`, `stopLoop()`, `loopEnded()`, `replaceableOutput()` in `runtime/engine.ts` |
+| Store | `JobRequest.outcome`, `Job.outcome` (`JobOutcomeState`), the `closeAndReserve` budget step, still schema 6 | `jobs/store.ts` |
+| State table | the gated `improve` reason on the edges from `running`, `submitting`, `waiting_external` and `collecting` to `queued` and `waiting_approval` | `TRANSITIONS`, `GATED_REASONS`, `edgeReasons()` in `jobs/states.ts` |
+| CLI options | `--outcome <json>` on `vibe operation validate\|estimate\|execute` and `vibe job submit` | `addOutcomeOptions()`, `outcomeFromFlags()`, `outcomeLines()` in `commands/_shared/outcome-options.ts` |
+| MCP tool argument | `outcome` on `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` | `tools/manifest/operation.ts`, reused by `tools/manifest/job.ts` |
+| Route body member | `outcome` on `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs` | `operationRequest()` in `api/routes.ts`; the runtime's wire submit in `runtime/executors.ts` and `runtime/runtime.ts` |
+| Workflows | step `outcome` (`workflow.schema.json`), `maxUsd` and `maxTotalUsd` in the estimate, the step receipt's outcome section (`workflow/receipt.schema.json`) | `workflow/validate.ts`, `workflow/orchestrator.ts`, `workflow/estimate.ts`, `workflow/receipt.ts` |
+| SDK | `OutcomeContract`, `ReceiptOutcome`, `receiptSucceeded()`, `outcome` on submit, validate and estimate | `packages/sdk/src/types.ts`, `packages/sdk/src/client.ts` |
+| Example client | the outcome line of `check-receipt`, `partial` as not successful | `examples/eikonexus-integration/receipt.mjs`, `client.mjs` |
+| Fixtures and examples | `m8-outcome.json`; `docs/examples/workflows/outcome-image-to-video.yaml` | `execution/receipt-compat.test.ts`, `commands/outcome-scenario.ffmpeg.test.ts` |
+| Benchmark | `pnpm bench:ops`: `metrics.cliStartup`, `jobSubmit`, `hashing`, `restartRecovery` | `scripts/bench-ops.mts` |
+
+- M8 adds no command path, no MCP tool and no HTTP route.
+- The OpenAPI document `packages/cli/schemas/api/openapi.json` is regenerated with `pnpm gen:openapi`, and `docs/cli-reference.md` with `pnpm gen:reference`.
+
+### Done-when ledger
+
+Paths are relative to `packages/cli/src/` unless they start with `packages/`, `docs/`, `examples/` or `scripts/`.
+
+#### AC-1: the outcome member on every surface
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The parser accepts every member and returns the contract as asked, defaults the attempt limit to 1 and caps it at 10, and refuses a non-object, unknown members at each level, wrong types, a duration `min` above its `max`, a requirement the operation's output cannot have, and an unknown evaluator. | UNIT-VERIFIED | `execution/outcome.test.ts`: "accepts every member and returns the contract as asked", "defaults the attempt limit to 1 and caps it at the workflow step cap", "refuses a value that is not an object, and unknown members at each level", "refuses wrong types and malformed values", "refuses a duration range whose min is above its max", "refuses a requirement the operation's output cannot have", "refuses an unknown semantic evaluator" |
+| Validate, estimate, prepare and execute give the same usage error for a malformed contract and write nothing. | UNIT-VERIFIED | `execution/outcome.test.ts`: "validate, estimate, prepare and execute give the same usage error and write nothing" |
+| The request schema describes the member and refuses unknown members and values, with the contract version still `"1"`. | UNIT-VERIFIED | `execution/schemas.test.ts`: "validate the outcome member of a request and reject unknown members and values" |
+| The CLI, the MCP tools and HTTP refuse a malformed contract with the same structured error before anything runs, refuse a member the published schema rejects, and accept a valid one on validate and estimate with the same answer; the CLI refuses an `--outcome` that is not JSON. | MOCK-VERIFIED | `api/outcome-parity.network.test.ts`: "refuses %s with the same usage error on every surface before anything runs", "refuses a member the published schema rejects on every surface before anything runs", "refuses an outcome that is not JSON on the CLI with a usage error", "accepts a valid contract on validate and estimate on every surface, with the same answer" |
+| The MCP tools take `outcome` as an optional object with the request schema's members, refuse what the schema or the contract rejects, and accept a valid one without running anything. | MOCK-VERIFIED | `tools/manifest/job.test.ts` (the outcome block): "is an optional object with the request schema's members on each tool", "refuses an outcome the schema rejects before anything runs, and one only the contract rejects with its USAGE_ERROR on every tool", "accepts a valid outcome on validate and estimate without running anything" |
+| The SDK sends the member with submit, validate and estimate, and leaves it out when absent. | MOCK-VERIFIED | `packages/sdk/src/client.test.ts`: "forwards the outcome member of submit, validate and estimate in the request body, and leaves it out when absent" |
+| A request without `outcome` gets the receipt and job it got before M8, equal to the committed fixture and with no outcome section. | MOCK-VERIFIED | `api/outcome-parity.network.test.ts`: "gives a request without outcome the receipt and job it got before: equal to the committed fixture, no outcome section" |
+| A synchronous execute without `outcome` gets the receipt it always got. | LOCAL-INTEGRATION-VERIFIED | `execution/execute.outcome.ffmpeg.test.ts`: "a request without an outcome member gets the receipt it always got" |
+| `node packages/cli/dist/index.js schema operation.execute` and `schema job.submit` show the `outcome` option. | UNVERIFIED | The planner's `schema shows the outcome option` check; this ledger records no result |
+| The pre-existing execution, runtime and API test files pass with their assertions intact. | UNVERIFIED | The tester runs `pnpm test`; see AC-21 for the earlier test lines M8 changed |
+
+#### AC-2: a wrong-length clip is partial, not completed
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A 2-second mock clip against a 4 to 6 second contract gives execution and integrity passed, compliance failed with the expected range and the measured duration, status `partial` and `OUTCOME_UNMET`. | LOCAL-INTEGRATION-VERIFIED | `execution/execute.outcome.ffmpeg.test.ts`: "a 2-second mock clip against a 4 to 6 second contract is partial, with the expected range and the measured duration" |
+| A provider on the fake network that succeeds with a real FFmpeg-encoded clip of the wrong length ends the job `failed` with `OUTCOME_UNMET` and a `partial` receipt, never `completed`. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-5: with attempts.max 2 and a persistent failure, stops after exactly 2 submissions with the evidence of both" |
+| The built CLI prints `partial` with `--json` in its error envelope and exits non-zero, and exits 0 for a clip that meets its contract. | LOCAL-INTEGRATION-VERIFIED | `commands/operation-outcome.process.test.ts`: "prints partial and exits non-zero for a 2-second mock clip that must last 4 to 6 seconds, and 0 for one that meets its contract" |
+| The MCP tools and the SDK see the same: an unmet contract is partial and its job is not completed. | LOCAL-INTEGRATION-VERIFIED | `tools/manifest/job.test.ts`: "passes through operation_execute and job_submit: a met contract completes, an unmet one is partial and the job is not completed"; `packages/sdk/src/client.test.ts`: "sends an outcome contract to a runtime: a met one completes with its outcome section, an unmet one ends the job failed with a partial receipt" |
+| The live command in the scratch directory shows compliance failed, status `partial` and a non-zero exit. | UNVERIFIED | The tester runs it ([the execution API page](../execution-api.md#one-attempt-on-the-cli) has the commands); this ledger records no result |
+
+#### AC-3: a corrupt file fails integrity although the provider succeeded
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A job whose provider accepts the submit, reports the job done and serves bytes with a valid MP4 signature that are no MP4 fails integrity at the probe or decode check, skips compliance with that reason, and ends `failed` with `INTEGRITY_FAILED`; the provider's submit and download both happened. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-3: a corrupt file the provider delivered as a success fails integrity, skips compliance, and fails the receipt" |
+| On files: a valid MP4 signature that ffprobe cannot read, a container that parses with a stream that does not decode, an empty file and unknown bytes each fail integrity. | LOCAL-INTEGRATION-VERIFIED | `execution/outcome-validate.ffmpeg.test.ts`: "a file with a valid MP4 signature that ffprobe cannot read fails integrity, and compliance is skipped with that reason", "a file whose container parses but whose stream does not decode fails integrity at the decode check", "an empty file and a file of unknown bytes fail integrity" |
+
+#### AC-4: deterministic validation of every requirement kind
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Each requirement kind has a passing and a failing case on real files measured with ffprobe, each check records expected and actual: format, resolution, aspect ratio, duration minimum, duration maximum, a duration range, audio required, audio absent and artifact count. | LOCAL-INTEGRATION-VERIFIED | `execution/outcome-validate.ffmpeg.test.ts`: "passes every verdict for a whole clip that meets the contract, with expected and actual on every check", "format: passes on the MIME type of the bytes, fails on another", "resolution: passes on the exact size, fails on another", "aspect ratio: passes within the tolerance, fails on another ratio", "duration minimum: passes at or above it, fails below it", "duration maximum: passes at or below it, fails above it", "duration range: a 2-second clip fails a 4 to 6 second range with both recorded", "audio required: passes with an audio stream, fails without", "audio absent: passes without an audio stream, fails with one", "artifact count: passes when enough artifacts arrived, fails when fewer did" |
+| An unmet requirement on whole media is `partial`, a failed run fails execution and skips the other three, a contract without requirements skips compliance, and the verdicts are identical on repeat. | LOCAL-INTEGRATION-VERIFIED | `execution/outcome-validate.ffmpeg.test.ts`: "an unmet requirement on whole media is partial, not failed", "a failed run fails execution and skips the other three", "a contract without requirements skips compliance and completes", "gives identical verdicts on repeat" |
+| The four verdicts are separate required properties of the receipt schema, and a receipt with the outcome section and the `partial` status validates while malformed ones are rejected. | LOCAL-INTEGRATION-VERIFIED | `execution/schemas.test.ts`: "validate the outcome section and the partial status of a receipt, and reject malformed ones" |
+| The validation module calls the existing `ffprobe()`, `detectFileMime()` and `validateOutput()` (with `decodeError()` added beside `ffprobe()` in `commands/_shared/media-detect.ts`), and adds no second ffprobe wrapper. | UNVERIFIED | Code review of `execution/outcome-validate.ts` and `git diff 19e2cc1..HEAD -- packages/cli/src/commands/_shared/media-detect.ts`; no test asserts the absence of another wrapper |
+
+#### AC-5: the attempt limit
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With `attempts.max` 2 and an output that keeps failing, the provider gets exactly 2 submits, the receipt holds both attempts' evidence with their checks, the stop reason is `attempts_exhausted`, the job is `failed`, and its events record each evaluation, the queued attempt and the stop. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-5: with attempts.max 2 and a persistent failure, stops after exactly 2 submissions with the evidence of both" |
+| A user retry of a job whose attempts reached `attempts.max` is refused with `JOB_NOT_RETRYABLE`. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "the mock provider's local attempts replace the output the attempt before delivered, and a user retry respects attempts.max" |
+| A user retry of a job that stopped as `budget_exhausted` is refused against what remains of `outcome.maxSpendUsd`, not the whole limit, with nothing sent or reserved. | MOCK-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-6: a user retry after budget_exhausted is refused against what remains of outcome.maxSpendUsd, with nothing sent or reserved" |
+| Live with the keyless mock, `vibe job submit` with attempts max 2 and `vibe job inspect --json` show two attempts of evidence and a job that is not completed. | UNVERIFIED | The tester runs it ([the execution API page](../execution-api.md#two-attempts-in-a-job) has the commands); this ledger records no result |
+
+#### AC-6: the contract's spend limit
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A retry whose estimate is above what remains of `maxSpendUsd` is not sent: one submit, nothing reserved afterwards, stop reason `budget_exhausted` with `estimateUsd` and `remainingUsd` as decimal strings. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-6: a retry over what remains of outcome.maxSpendUsd is not sent, nothing stays reserved, and the amounts are strings" |
+| A first attempt whose estimate is above `maxSpendUsd` is refused with `POLICY_DENIED` before any submit, and no job is created. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-6: a first attempt whose estimate is above outcome.maxSpendUsd is refused before any submit" |
+| The rule on its own: a first attempt within the limit passes, one above it or with no price is refused. | UNIT-VERIFIED | `execution/outcome.test.ts`: "lets a first attempt within the limit through, and refuses one above it or with no price" |
+| A synchronous execute refuses a first attempt the limit cannot cover before anything runs. | LOCAL-INTEGRATION-VERIFIED | `execution/execute.outcome.ffmpeg.test.ts`: "refuses a first attempt the contract's spend limit cannot cover, before anything runs" |
+
+#### AC-7: approval of an additional attempt
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| A retry above the approval threshold waits in `waiting_approval` with its estimate reserved and nothing sent; an approval over MCP is refused with `APPROVAL_NOT_ALLOWED` and sends nothing; an approval from the CLI path sends exactly one more attempt. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "waits in waiting_approval with nothing sent, and an approve sends exactly one more attempt" |
+| A rejection ends the job with no further submit, the evidence so far, `approval_rejected` in a `partial` receipt and its hold released. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a reject ends the job with no further submit, the evidence so far and approval_rejected, its hold released" |
+| Approving such an attempt over HTTP with the approval token sends it. | UNVERIFIED | The route calls the same engine approval with `via: "http"`, which M5's approval tests cover for a first attempt; no test approves an improvement attempt over HTTP |
+
+#### AC-8: non-retryable failures are not retried
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With `attempts.max` 3, an `auth` refusal and an `invalid-request` refusal each make exactly one submission, give a `failed` receipt, and stop as `not_retryable` with the kind recorded. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "refusal makes exactly one submission and stops as not_retryable with its kind" (the fixed part of a template run for `auth` and `invalid-request`) |
+| A submit that timed out after the provider took it ends in `unknown_external_state` with one submission, and is not sent again. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a submit that timed out after the provider took it ends in unknown_external_state with one submission" |
+| A retryable refusal (`rate-limit`) is tried again and the job completes. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a retryable refusal (rate limit) is tried again under the contract" |
+
+#### AC-9: stalled improvement
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| With `attempts.max` 3 and the identical failing artifact every time, the loop stops after 2 submissions with `stalled`, and the receipt holds both attempts. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-9: the identical failing artifact every time stops as stalled before the attempt limit" |
+| A request whose own `duration` the clip measures is not retried, since the same request cannot meet the requirement. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-9: a request whose own duration the clip measures is not retried, since the same request cannot meet the requirement" |
+| The ADR states the stalled rule and its precedence against the attempt limit. | UNVERIFIED | [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md#the-stalled-rule-and-its-precedence); no test covers documents |
+
+#### AC-10: the request is never rewritten
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every submission of one execution carries the same request body (prompt and generation parameters), and the job's stored params are the ones given. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-10: every submission of one execution carries the same prompt and parameters" |
+| The loop code has no prompt modification. | UNVERIFIED | Code review of `afterAttempt()` and `prepareAttempt()` in `runtime/engine.ts`; no test asserts an absence |
+
+#### AC-11: every attempt goes through M3 accounting
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Each attempt is reserved before its submit and settled when it ends; after the job the ledger's settled amount equals the sum of the attempt costs in the receipt and nothing is reserved. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "reserves each attempt before its submit and settles it when it ends: the ledger equals the receipt's attempt costs" |
+| A retry the shared budget cannot hold is refused with `BUDGET_EXCEEDED` and not sent. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a retry the shared budget cannot hold is refused with BUDGET_EXCEEDED and not sent" |
+| A retry a workflow run's budget cannot hold is refused and not sent. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a retry a workflow run's budget cannot hold is refused and not sent" |
+| A restart between attempts keeps the evidence and the pending attempt in the store, recovers with no action, and sends the next attempt once. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "a restart between attempts neither loses the evidence nor sends an extra submission" |
+| The `improve` edge moves a job whose attempt ended back to `queued` or `waiting_approval` only with that reason, as a new attempt. | UNIT-VERIFIED | `jobs/states.test.ts`: "moves a job whose attempt ended back to queued or waiting_approval under an outcome contract only with improve, a new attempt" |
+
+#### AC-12: semantic evaluation is off by default and honest when on
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Without an evaluator the record is `not_performed`; the mock evaluator's record is probabilistic and names its id, version, limitations and evidence; no evaluator is called after a deterministic failure or without an artifact; an unknown evaluator is a usage error. | UNIT-VERIFIED | `execution/semantic.test.ts`: "is not performed when no evaluator was selected", "the mock evaluator's record is probabilistic and names its id, version, limitations and evidence", "calls no evaluator after a deterministic verdict failed, nor without an artifact", "an unknown evaluator name is a usage error in the contract" |
+| Receipts with and without the evaluator say the same thing in the outcome section and in `validation.semantic`, and validate against the schema; a failing semantic verdict does not change the status. | LOCAL-INTEGRATION-VERIFIED | `execution/semantic.test.ts`: "a receipt under a contract without an evaluator says not_performed in both places, and validates", "a receipt with the mock evaluator says performed in both places, and validates", "a failing semantic verdict does not change the status, and the evaluator is not called after a deterministic failure" |
+| In a job: `not_performed` by default, no evaluator call after a deterministic failure, and a failing semantic verdict recorded as probabilistic with no further submission. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "without an evaluator the outcome section says not_performed", "the evaluator is not called when a deterministic verdict failed", "a failing semantic verdict is recorded as probabilistic and causes no further submission" |
+| The receipt of the AC-2 live command shows `not_performed`. | UNVERIFIED | The tester runs it; the process test of AC-2 asserts the same on the built CLI |
+
+#### AC-13: outcome contracts on workflow steps
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Validation keeps a step's parsed contract, refuses a malformed one with `WORKFLOW_INVALID` naming the step and the path with the contract's message, refuses one on an approval step, and refuses a first step whose first attempt is over its `maxSpendUsd` with the step named. | UNIT-VERIFIED | `workflow/validate.test.ts`: "an outcome contract on a step, parsed by the contract and kept on the normalized step", "a malformed outcome contract with WORKFLOW_INVALID naming the step and the path, with the contract's own message", "an outcome contract on an approval step, which writes no artifact", "checks a first step's outcome contract with the contract, so a first attempt over its maxSpendUsd is refused with the step named" |
+| `workflow.schema.json` mirrors the request schema's outcome definition and rejects malformed step outcomes; the workflow receipt schema takes a step receipt with an outcome section, completed or partial. | UNIT-VERIFIED | `workflow/schemas.test.ts`: "mirrors the execution request schema's outcome definition exactly", "rejects a malformed step outcome: an unknown member, a numeric spend limit, too many attempts, a bad audio value", "takes a step receipt with an outcome section, completed or partial" |
+| A run whose steps meet their contracts completes with each step receipt carrying its outcome section; a run whose clip misses its duration fails the clip, does not run the transcode on it, and does not complete. | LOCAL-INTEGRATION-VERIFIED | `workflow/outcome.ffmpeg.test.ts`: "completes a run whose steps meet their contracts, each step receipt carrying its outcome section", "fails a run whose clip misses its duration requirement: the clip fails, the transcode does not run, the receipt carries the outcome section" |
+| The estimate accounts for every allowed attempt capped by `maxSpendUsd`, and refuses a step whose first attempt is over it. | MOCK-VERIFIED | `workflow/estimate.network.test.ts`: "accounts for a step's outcome contract: every allowed attempt, capped by its maxSpendUsd", "refuses a step whose first attempt is over its outcome contract's maxSpendUsd, naming it" |
+| `vibe workflow validate docs/examples/workflows/outcome-image-to-video.yaml` exits 0. | UNVERIFIED | The planner's `outcome example workflow validates` check; the scenario test of AC-14 validates the same file in process |
+
+#### AC-14: the specification's section 43 scenario
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| On the mock providers and local FFmpeg, through the CLI path and through the HTTP API: capabilities are discovered, a routed image.generate with explicit requirements and a maximum budget is validated and run as a durable job that is held until its submitting client is gone, its receipt records provider, operation, attempts, cost, artifacts and the four verdicts, the committed workflow makes a video from it validated against duration and format and a final output with the FFmpeg transcode, every run completes with every verdict passed, and the normalized receipts of the two surfaces are deep-equal. | LOCAL-INTEGRATION-VERIFIED | `commands/outcome-scenario.ffmpeg.test.ts`: "validates, routes and runs the image as a durable job, runs the workflow, and gives equal receipts on both surfaces" |
+| The commands documented for the scenario run keylessly from the scratch directory. | UNVERIFIED | The tester runs [the documented commands](../execution-api.md#end-to-end-without-a-key-an-image-and-a-video-under-outcome-contracts); this ledger records no result |
+
+#### AC-15: receipt contract and compatibility
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| The committed `m8-outcome.json` carries the contract, four passed verdicts, a probabilistic semantic record, one attempt's evidence and `outcome_met`; every earlier fixture has no outcome section and says semantic evaluation was not performed. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the m8 fixture carries the outcome section: the contract, four verdicts, a probabilistic semantic record, the attempt evidence and the stop reason" |
+| Every fixture, the new one included, validates with Ajv 2020 strict. | UNIT-VERIFIED | `execution/receipt-compat.test.ts`: "the current fixtures validate against the committed receipt schema (Ajv 2020, strict)" |
+| An outcome receipt produced now has the members of the committed m8 fixture, and receipts produced without a contract have the members of theirs. | LOCAL-INTEGRATION-VERIFIED | `execution/receipt-compat.test.ts`: "an outcome receipt produced now has the members of the committed m8 fixture", "a receipt produced now has the members of the committed fixture of its kind" |
+| The example client reads receipts with and without the outcome section, treats `partial` as not successful, and `check-receipt` prints the status and the outcome line. | LOCAL-INTEGRATION-VERIFIED | `api/example-receipt.test.ts`: "reads a receipt without an outcome section as before: no summary, and completed is a success", "summarizes the outcome section of an M8 receipt: the stop reason and the four verdicts", "treats a partial receipt, like a failed one, as not successful", "check-receipt prints the status and the outcome line and exits 0 for receipts with and without an outcome section" |
+| An HTTP job with an outcome gets the receipt and loop state of the CLI job after normalization, and a synchronous execute gets the same verdicts on the CLI and MCP. | LOCAL-INTEGRATION-VERIFIED | `api/outcome-parity.network.test.ts`: "gives an HTTP job with an outcome the receipt and loop state of the CLI job after normalization", "gives a synchronous execute under an outcome contract the same verdicts on the CLI and MCP" |
+| The OpenAPI document is what the generator renders from the served routes. | MOCK-VERIFIED | `api/openapi.test.ts`: "is what pnpm gen:openapi renders from the route table (run it after changing a route)" |
+| `pnpm gen:openapi:check` exits 0. | UNVERIFIED | The tester's gate check; this ledger records no result |
+
+#### AC-16: the operational benchmark
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm bench:ops` measures CLI startup, job submission latency, hashing throughput and restart recovery of the built CLI, prints JSON with hardware, operating system, versions, the commit and sample counts, reports a metric it could not measure as `not_measured` with a reason, makes no network or paid call and writes only to temporary directories unless given an output path. | UNVERIFIED | `scripts/bench-ops.mts`; no test runs it, by design: it is not referenced by any `test` script or vitest include. The tester runs `pnpm build && pnpm bench:ops` and checks `git status`; this ledger records no figure |
+| No document in the repository states a benchmark figure, and none is committed as a results file. | UNVERIFIED | The judge greps the documents; no test covers documents |
+
+#### AC-17: README separates available, experimental and planned
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| README.md has the headings `## Available today`, `## Experimental` and `## Planned`, and every `vibe` command path named in the first two resolves in the live schema of the built CLI, and every `pnpm` script named there exists. | LOCAL-INTEGRATION-VERIFIED | `commands/readme-commands.test.ts`: "has the heading ## %s", "names in Available today and Experimental only vibe commands the live schema lists", "names in Available today and Experimental only pnpm scripts the root package.json defines" |
+| The extraction finds group and action words in code and skips file names and flags, splits at headings outside fenced code only, and reads code, not prose. | UNIT-VERIFIED | `commands/readme-commands.test.ts`: "finds group and action words in code, and skips file names and flags", "splits sections at ## headings outside fenced code only", "reads code from fences and inline spans, not prose" |
+| Capabilities verified only on mocks or local integration are under Experimental and say so, and unbuilt ones are under Planned. | UNVERIFIED | Reading README.md against this ledger's tags; no test judges wording |
+| The keyless Available-today commands exit 0, and `bash scripts/sync-counts.sh --check` exits 0. | UNVERIFIED | The tester runs them; this ledger records no result |
+
+#### AC-18: the public and engineering documents
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| VISION.md and ARCHITECTURE.md exist at the root; ROADMAP.md, CONTRIBUTING.md and SECURITY.md describe the execution layer as experimental; `docs/migration/execution-engine.md` exists and is linked from README.md and `docs/docs.json`; the execution API and workflow pages document the outcome contract, the loop's bounds and check order, every stop reason, the receipt's outcome section, `partial`, the mock evaluator and the keyless scenario. | UNVERIFIED | The planner's `new root documents, ADR and migration guide exist` check; [the execution API page](../execution-api.md#outcome-contracts), [the workflow page](../workflows.md#outcome-contracts); no test covers documents |
+| No em dash appears in these documents or in any Markdown file M8 added or changed; their relative links resolve; ARCHITECTURE.md's module map matches `packages/`. | UNVERIFIED | The planner's `no em dash in the public and M8 documents` and `no em dash in any Markdown file changed by M8` checks; the judge checks the links and the map |
+
+#### AC-19: this ledger, the ADR and the migration slice
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| This section maps AC-1 to AC-22 to test names with one tag per claim and no counts or results, lists known limitations and what is not built, and the [continuation](#continuation-the-specification-milestones-and-where-to-start-next) gives the state of every specification milestone 0 to 10 and where the next run should begin; ADR 0009 and the M8 slice of the migration plan exist. | UNVERIFIED | The planner's `ledger covers M8 and the continuation` check; no test covers documents |
+| Every test name quoted in this section is found with `grep -F` in the file named beside it. | UNVERIFIED | Each was checked with `grep -F` when this section was written; the judge checks it again |
+
+#### AC-20: project checks
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `pnpm build`, `pnpm lint`, `pnpm test`, `pnpm typecheck`, `pnpm gen:reference:check`, `pnpm agent-sync:check`, `pnpm gen:openapi:check`, `pnpm gen:models:check`, `bash scripts/sync-counts.sh --check` and `pnpm providers:check --offline` exit 0, and `pnpm -F @vibeframe/cli test:integration` passes, in this checkout and in a fresh clone. | UNVERIFIED | They are the tester's gate checks, and this ledger records no result from them |
+
+#### AC-21: nothing earlier regresses
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Every command path listed before M8 is still listed. | LOCAL-INTEGRATION-VERIFIED | `commands/cli-compat.test.ts`: "still lists every baseline command path"; the judge compares the command headings of `git show 19e2cc1:docs/cli-reference.md` with the regenerated file |
+| The existing keyless example `docs/examples/workflows/mock-image-to-video.yaml` validates and runs with no keys. | LOCAL-INTEGRATION-VERIFIED | `commands/workflow-example.ffmpeg.test.ts`: "validates against the committed workflow schema", "runs with no keys and returns a receipt with three completed steps, their artifacts and costs" |
+| No M1 to M7 assertion was removed or loosened. | UNVERIFIED | The earlier test lines M8 changed are: in `jobs/states.test.ts`, the expected edge reasons now read a reason list (`[edge.reason].flat()`) and the `waiting_approval` and `queued` expectations from attempt-ending states also accept `improve`, which the new edge allows; in `execution/receipt-compat.test.ts`, an import line and the fixture list `CURRENT`, which gained `m8-outcome.json`; and comment lines in `workflow/estimate.network.test.ts` and `workflow/schemas.test.ts`, and an import line in `packages/sdk/src/client.test.ts`. The tester reads `git diff 19e2cc1..HEAD -- '*.test.ts'` and runs the suite |
+
+#### AC-22: release hygiene
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| CHANGELOG.md is untouched, no package version changed, the generated files are produced by their scripts, `docs/research` holds only `current-state.md`, commits follow the conventional format with no agent attribution, and nothing was pushed, published or released. | UNVERIFIED | The planner's `CHANGELOG is untouched`, `no package version changed` and `docs/research holds only current-state.md` checks and the `--check` commands of AC-20; the judge reads `git log 19e2cc1..HEAD` |
+
+### Known limitations
+
+- The only semantic evaluator is `mock`, which does not look at the content: whether an artifact matches its prompt is not judged by anything built.
+- Every contracted attempt decodes its outputs from start to end once, which takes time in proportion to a video's length.
+- The stalled rule compares an attempt with the one before it only, so a provider whose failures alternate keeps trying until the attempt limit.
+- The mock video provider returns the same clip every time, so on the mock alone an improvement loop either stops as `not_retryable` (when the request states the `duration` the clip measures), `attempts_exhausted` or `stalled`; an attempt that meets the contract after one that missed is shown only on the fake provider network.
+- Approving an improvement attempt over HTTP, and through `vibe workflow approve` for a workflow step, go through the same engine approval as the CLI path, but no test of their own covers them.
+- Everything is verified on the mock providers, the fake provider network, loopback sockets and local FFmpeg on one machine, plus one manual run against a runtime on a second machine over Tailscale (M6, REMOTE-HOST-VERIFIED); no live provider or real evaluator was used.
+
+### Not built in M8
+
+These are out of scope for M8 and are not claimed anywhere above:
+
+- AC-23, the optional free local transform remedy: no FFmpeg remux replaces a paid attempt when only the container format is unmet.
+- AC-24, the optional contract-level approval point: a contract cannot hold every additional attempt for approval regardless of the policy threshold; only the policy's approval threshold holds one.
+- a model-backed semantic evaluator, any live or paid evaluation, and semantic verdicts that drive a retry or a provider switch;
+- prompt rewriting or enhancement between attempts, and switching provider because a requirement is unmet;
+- a retry loop in synchronous `vibe operation execute`;
+- outcome contracts and loops in the legacy `vibe generate`, `vibe build`, `vibe remix` and `vibe run` pipeline paths;
+- content-aware requirements (black frames, motion, subtitle accuracy, reference preservation), signed receipts and provenance standards such as C2PA;
+- benchmarks of paid providers or of media quality, published benchmark figures, and the benchmark in CI or `pnpm test`;
+- operational intelligence (specification Milestone 10), and verification against a live provider or a real remote host.
+
+### Keyless command sequence
+
+From the repository root after `pnpm install` and `pnpm build`, with no provider key set, `vibe` as the built CLI (`node packages/cli/dist/index.js`), FFmpeg on the `PATH`, and `$SCRATCH` an empty directory:
+
+```sh
+cd "$SCRATCH"
+
+# One attempt, judged: a 2-second mock clip against a 4 to 6 second contract is partial and exits non-zero.
+vibe operation execute image.generate --params '{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"frame.png"}' --json
+vibe operation execute video.generate --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","duration":2,"output":"short.mp4"}' \
+  --outcome '{"requirements":{"format":"video/mp4","durationSeconds":{"min":4,"max":6}}}' --json
+
+# A malformed contract is refused before anything runs (exit 2).
+vibe operation validate video.generate --params '{"provider":"mock","prompt":"x","image":"frame.png","output":"x.mp4"}' --outcome '{"requirements":{"durationSeconds":{"min":6,"max":4}}}' --json
+
+# Two attempts in a durable job, with the evidence of both (start the runtime in a second terminal first).
+vibe runtime start --state-dir "$SCRATCH/state" --api-port 8787 --json
+vibe job submit video.generate --state-dir "$SCRATCH/state" --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","output":"retry.mp4"}' \
+  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json   # ends failed: exits 1 with JOB_NOT_COMPLETED, the job in data.job
+vibe job inspect <jobId> --state-dir "$SCRATCH/state" --json
+
+# The outcome workflow: validated, estimated with its worst case, and run.
+vibe workflow validate <repo>/docs/examples/workflows/outcome-image-to-video.yaml
+vibe workflow estimate <repo>/docs/examples/workflows/outcome-image-to-video.yaml --json
+vibe run <repo>/docs/examples/workflows/outcome-image-to-video.yaml --state-dir "$SCRATCH/state" --json
+```
+
+The second command prints the receipt in its error envelope with `status` `partial`, compliance failed with the range and `2.000 s`, and semantic `not_performed`.
+The job ends `failed` with `OUTCOME_UNMET`, two attempts in `outcome.attempts` and `stopReason` `attempts_exhausted`.
+[The execution API page](../execution-api.md#end-to-end-without-a-key-an-image-and-a-video-under-outcome-contracts) walks the whole section 43 scenario through the CLI and curl.
+
+## Continuation: the specification milestones and where to start next
+
+The specification this work follows (the execution engine specification, outside this repository) defines Milestones 0 to 10.
+Their state on this branch at the end of M8:
+
+| Milestone | State | Where it is recorded |
+| --- | --- | --- |
+| 0: Baseline and product evolution | Done: the repository audit, the baseline build and test status, the architectural weaknesses, the language and migration decisions. | [The current-state audit](../research/current-state.md), [ADR 0001](../adr/0001-typescript-core.md), [the migration plan](../architecture/migration-plan.md) |
+| 1: Unified execution contract | Done. | The M1 sections above, [ADR 0002](../adr/0002-execution-contract.md) |
+| 2: Durable jobs | Done. | [The M2 section](#m2-durable-jobs-and-the-local-runtime), [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md) |
+| 3: Policies and cost management | Done. | [The M3 section](#m3-execution-policies-and-budget-accounting), [ADR 0004](../adr/0004-policies-and-budget-accounting.md) |
+| 4: Media workflows | Done. | [The M4 section](#m4-declarative-media-workflows), [ADR 0005](../adr/0005-declarative-workflows.md) |
+| 5: Execution API and SDK | Done; the SDK is used from the workspace and not published. | [The M5 section](#m5-the-http-execution-api-and-sdk), [ADR 0006](../adr/0006-execution-api-and-sdk.md) |
+| 6: Eikonexus-ready integration | Done on VibeFrame's side: the integration contract, the example client, caller correlation, receipt compatibility and fixtures. The integration into Eikonexus itself is a separate repository task and has not been done. | [The M6 section](#m6-caller-context-runtime-identity-and-remote-operation), [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md) |
+| 7: Capability-aware routing | Done. | [The M7 section](#m7-routing-placement-and-local-resources), [ADR 0008](../adr/0008-routing-and-placement.md) |
+| 8: Outcome-oriented execution | Done, except the two optional items AC-23 and AC-24 listed under not built; the only semantic evaluator is a mock. | This M8 section, [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md) |
+| 9: Remote and local execution | Partly done. | Below |
+| 10: Operational intelligence | Not started. | Below |
+
+Milestone 9 is partly done by earlier milestones.
+Built: runtime identity (M6), client reconnection with resumable event streams (M5), remote artifact transfer by upload, import and download over HTTP (M5), runtime profiles and a non-loopback bind guarded by tokens (M6), resource-aware local concurrency and a report of local resources (M7), and one local generation adapter for image.generate (M7).
+Not built:
+
+- secure remote runtime configuration: TLS termination, relays or tunnels, more than one user, token scopes beyond the API and approval tokens, and rate limiting (today a remote runtime is reached over plain HTTP behind a proxy or a private network the operator provides);
+- CLI commands to upload an artifact to or download one from a runtime;
+- local execution adapters for operations other than image.generate, GPU or acceleration-backend detection, and a local video generation path;
+- validation of the security boundaries and of jobs completing independently of the client against a runtime on a real second host; every remote claim so far is verified on loopback across processes on one machine.
+
+Milestone 10 (operational intelligence: evidence-backed routing, reliability, cost, latency, resource utilization and quality evaluation) is not started.
+Nothing ranks providers by history, latency or quality, no reliability estimate exists, and no learned behavior is built.
+The specification asks for adaptive behavior only when enough reliable evidence exists, and the evidence it would need (receipts of real provider runs, real failures and real costs) has not been gathered: everything so far ran on mocks, the fake provider network and local FFmpeg.
+
+Where the next run should begin: Milestone 9's unbuilt parts, starting with secure remote runtime configuration and a verification of the runtime on a real second host (the security boundaries, client disconnection and artifact transfer across machines), followed by a live verification of M1 to M8 against real providers under explicit spending approval from the user.
+Milestone 10 should start only after those runs have produced receipts worth learning from, beginning with read-only reports over the recorded evidence before any adaptive routing.
+
+### Fixes after the M8 gate
+
+The M8 review left three non-blocking findings open at the gate, and the judge noted that `vibe job submit --wait` exited 0 for a job that ended failed.
+The stall, `--wait`, mock video and check-order rows have tests that failed on the gated code and pass now; the replacement row is tested on the new helper that replaced the hidden sibling file, and the ledger row is the ledger alone.
+The later rows came from running the example client against a runtime on another host, and from running the suite without FFmpeg as the CI runner does.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Two identical retryable provider refusals in a row (for example two rate-limit answers) are not a stall: an attempt whose execution failed produced no artifact to measure, and the loop goes on to the attempt limit. | MOCK-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "two identical retryable refusals in a row are not a stall: the loop goes on to the attempt limit" |
+| An attempt that may replace an earlier attempt's delivered output keeps the earlier bytes in the artifact store and puts nothing beside the user's file, so a runtime that dies mid-attempt leaves no hidden file in the user's directory; the bytes are copied back from the store when the attempt writes nothing or throws. | UNIT-VERIFIED | `runtime/replace-output.test.ts` |
+| `vibe job submit --wait` exits 1 with `JOB_NOT_COMPLETED`, the job in `data.job`, when the job ends failed, cancelled or with an unknown outcome, locally and over HTTP, as `vibe workflow ... --wait` does for a run. | LOCAL-INTEGRATION-VERIFIED | `api/cli-remote.test.ts`: "exits with JOB_NOT_COMPLETED from submit --wait when the job ends failed, locally and over HTTP, with the job in data" |
+| The user-retry spend-limit refusal has its own ledger row (above, in the M8 done-when ledger). | UNVERIFIED | Ledger only |
+| In a durable job the mock video provider may leave out `output`: the video is rendered into the artifact store's staging directory and kept only in the store, and nothing is written into the job's workspace; outside a job it still needs an output and names `vibe job submit`. Found when the example client, which collects results by download and names no output, could not use the mock provider against a runtime on another host. | LOCAL-INTEGRATION-VERIFIED | `runtime/mock-video-no-output.ffmpeg.test.ts`; `api/example-client.process.test.ts`: "runs the whole flow on the free mock provider: no output on the runtime's host, and a running job that cannot be cancelled is reported, not failed" |
+| The example client reports a job it cannot cancel (one the runtime already runs on its own machine) and follows it to its end, instead of failing the flow. | LOCAL-INTEGRATION-VERIFIED | Same process test |
+| `operation execute` refuses a contract allowing more than one attempt with `USAGE_ERROR` before it checks for FFmpeg, so a machine without FFmpeg hears what is wrong with the request. | UNIT-VERIFIED | `execution/outcome.test.ts`: "operation execute refuses more than one attempt and names vibe job submit", run with FFmpeg off the PATH |
+| Every test that needs FFmpeg skips where it is absent: the suite passes with FFmpeg off the PATH, as on the CI runner. | LOCAL-INTEGRATION-VERIFIED | `VIBE_TEST_INTEGRATION=1 vitest run` in `packages/cli` with a PATH holding every tool but ffmpeg and ffprobe |

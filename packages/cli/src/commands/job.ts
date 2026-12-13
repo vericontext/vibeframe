@@ -42,6 +42,14 @@
  * job keeps the routing member, records the decision as `routing`, and may
  * fall back to the next eligible provider after a retryable failure when
  * the budget and the approval policy allow it.
+ *
+ * `submit --outcome <json>` gives the request's outcome contract: what the
+ * output must be, how many attempts may try to meet it and what they may
+ * cost together. The runtime measures each attempt and may submit the
+ * same request again within those bounds; a job whose output still misses
+ * the contract ends `failed` with `OUTCOME_UNMET` and a `partial` receipt,
+ * and `inspect` (and `submit --wait`) report it as not completed, with
+ * the four verdicts, the stop reason and each attempt.
  */
 
 import { Command } from "commander";
@@ -49,12 +57,14 @@ import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
+import { addOutcomeOptions, jobOutcomeLines, outcomeFromFlags, outcomeLines, type OutcomeFlags } from "./_shared/outcome-options.js";
 import { addRoutingOptions, exitWithRefusal, routingFromFlags, routingLines, type RoutingFlags } from "./_shared/routing-options.js";
-import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
+import { exitWithError, failureFromError, isJsonMode, jobError, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
 import type { RuntimeTarget } from "../api/client.js";
 import { RUNTIME_PROFILE_ENV, resolveRuntimeProfile } from "../config/runtime-profiles.js";
 import type { CallerContext } from "../execution/contract.js";
 import type { Job, JobEvent } from "../jobs/store.js";
+import { OUTCOME_UNMET } from "../runtime/engine.js";
 import {
   executeJobApprove,
   executeJobCancel,
@@ -223,13 +233,19 @@ function printJob(job: Job): void {
     const receipt = job.receipt;
     console.log(`  receipt ${receipt.executionId} ${receipt.status}, validation ${receipt.validation.technical.status}, ${receipt.timing.durationMs} ms`);
   }
+  // A job under an outcome contract: the receipt's outcome section once it ended, else the attempts its loop recorded so far.
+  const outcome = job.receipt?.outcome ? outcomeLines(job.receipt.outcome) : job.outcome ? jobOutcomeLines(job.outcome) : [];
+  for (const line of outcome) console.log(line);
+  if (job.error?.code === OUTCOME_UNMET) {
+    console.log(chalk.red("  Not completed: its output does not meet the outcome contract. The artifacts above are kept; the receipt is partial."));
+  }
 }
 
 function printNote(note: string | undefined): void {
   if (note) console.log(chalk.yellow(`\n${note}`));
 }
 
-interface SubmitOptions extends RuntimeUrlOptions, RoutingFlags {
+interface SubmitOptions extends RuntimeUrlOptions, RoutingFlags, OutcomeFlags {
   params?: unknown;
   idempotencyKey?: string;
   wait?: boolean;
@@ -263,6 +279,13 @@ retryable provider failure it may move to the next eligible provider when
 the remaining budget covers its estimate. A provider named in --params is
 never replaced.
 
+--outcome '<json>' states what the output must be (requirements), how many
+attempts may try to meet it (attempts.max) and what they may cost together
+(maxSpendUsd). The runtime measures each attempt and submits the same
+request again only for a failure another attempt may fix, within those
+bounds, the shared budget and the approval policy. A job that ends without
+meeting it is failed with OUTCOME_UNMET and a partial receipt.
+
 A runtime on another machine is reached with --runtime-url, or by a named
 profile (--runtime-profile <name> or $VIBEFRAME_RUNTIME_PROFILE) defined in
 the user config as runtimes.<name>: url, and tokenEnv or tokenFile (an
@@ -274,6 +297,7 @@ Examples:
   $ vibe job submit image.generate --runtime-profile studio --caller-application my-app --caller-correlation-id req-42 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
   $ vibe job list --runtime-profile studio --correlation-id req-42 --json
   $ vibe job submit image.generate --params '{"prompt":"test","output":"gen.png"}' --routing-policy cheapest --max-cost-usd 0.10 --json
+  $ vibe job submit video.generate --params '{"provider":"mock","prompt":"test","image":"gen.png","duration":2,"output":"clip.mp4"}' --outcome '{"requirements":{"durationSeconds":{"min":1,"max":3}},"attempts":{"max":2}}' --wait --json
   $ vibe job inspect job_abc123 --json
   $ vibe job list --state waiting_external --json
   $ vibe job events job_abc123 --after 4 --json
@@ -284,13 +308,16 @@ Examples:
   $ vibe job reject job_abc123 --reason "too expensive for a draft"
 `);
 
+/** The states `submit --wait` ends in that are not success: it exits with JOB_NOT_COMPLETED. */
+const NOT_COMPLETED: ReadonlySet<string> = new Set(["failed", "cancelled", "unknown_external_state"]);
+
 const submitCommand = jobCommand
   .command("submit")
   .description("Submit an operation as a durable job to the running runtime")
   .argument("<operation>", "Operation id, e.g. image.generate or video.generate")
   .option("--params <json>", "Operation parameters as a JSON object")
   .option("--idempotency-key <key>", "Same key and request returns the existing job; same key with a different request is refused")
-  .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state")
+  .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state; a job that ends failed, cancelled or unknown exits 1 with JOB_NOT_COMPLETED and the job in data")
   .option("--caller-application <name>", "Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt")
   .option("--caller-correlation-id <id>", "Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it")
   .option("--caller-project-ref <ref>", "Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted")
@@ -298,10 +325,11 @@ const submitCommand = jobCommand
   .option("--runtime-url <url>", RUNTIME_URL_SUBMIT_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
   .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP);
-addRoutingOptions(submitCommand).action(async (operation: string, options: SubmitOptions) => {
+addOutcomeOptions(addRoutingOptions(submitCommand)).action(async (operation: string, options: SubmitOptions) => {
   const startedAt = Date.now();
   const params = parseParams(options.params);
   const routing = routingFromFlags(options);
+  const outcome = outcomeFromFlags(options);
   const target = await targetOptions(options);
   const caller: CallerContext = {
     ...(options.callerApplication !== undefined ? { application: options.callerApplication } : {}),
@@ -317,11 +345,24 @@ addRoutingOptions(submitCommand).action(async (operation: string, options: Submi
       ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
       ...(Object.keys(caller).length > 0 ? { caller } : {}),
       ...(routing !== undefined ? { routing } : {}),
+      ...(outcome !== undefined ? { outcome } : {}),
       ...(options.wait ? { wait: true } : {}),
       ...target,
     }),
   );
   const { job, replay, stateDir, waitTimedOut, runtimeUrl } = result;
+  if (options.wait && !waitTimedOut && NOT_COMPLETED.has(job.state)) {
+    // As `vibe workflow ... --wait` does: a job that ended without completing is an error exit, with the job in data.
+    if (!isJsonMode()) printJob(job);
+    exitWithError(
+      jobError(
+        "JOB_NOT_COMPLETED",
+        `Job ${job.id} ended ${job.state}${job.error ? `: ${job.error.code}: ${job.error.message}` : "."}`,
+        `See why with: vibe job inspect ${job.id}${targetHint(options, result)}`,
+        { job, replay, stateDir, ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+      ),
+    );
+  }
   if (isJsonMode()) {
     // Submitting charges nothing: the runtime runs the job and records its cost on the job.
     outputSuccess({

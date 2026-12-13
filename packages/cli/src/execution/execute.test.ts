@@ -430,8 +430,8 @@ describe("video.generate with the mock provider: checks before anything runs", (
   });
 
   it("refuses the mock without an image or an output", async () => {
-    await refusedMock({ provider: "mock", prompt: "x", output: "clip.mp4" }, "USAGE_ERROR", "requires image and output");
-    await refusedMock({ provider: "mock", prompt: "x", image: "first.png" }, "USAGE_ERROR", "requires image and output");
+    await refusedMock({ provider: "mock", prompt: "x", output: "clip.mp4" }, "USAGE_ERROR", "requires an image to animate");
+    await refusedMock({ provider: "mock", prompt: "x", image: "first.png" }, "USAGE_ERROR", "requires an output outside a durable job");
   });
 
   it("refuses a missing image, an image that is not one by its content, and a non-video output", async () => {

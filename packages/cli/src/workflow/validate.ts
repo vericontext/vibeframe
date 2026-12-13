@@ -9,7 +9,10 @@
  *    `WORKFLOW_MIXED_FORMAT`);
  * 2. step ids (`WORKFLOW_DUPLICATE_STEP`) and operations
  *    (`WORKFLOW_UNKNOWN_OPERATION`: only contract operations and `approval`
- *    exist, so there is no shell, script or plugin step);
+ *    exist, so there is no shell, script or plugin step), and each step's
+ *    outcome contract, checked by the contract's own `parseOutcome` against
+ *    the step's operation (`WORKFLOW_INVALID`, naming the step and the path;
+ *    an `approval` step has none);
  * 3. parameter names against the operation's descriptor
  *    (`WORKFLOW_UNKNOWN_PARAMETER`);
  * 4. references in params, `needs` and `when` (`WORKFLOW_UNKNOWN_REFERENCE`)
@@ -50,6 +53,7 @@ import { detectFileMime, mediaTypeOf, mimeForExtension } from "../execution/arti
 import { getCapability } from "../execution/capabilities.js";
 import { isOperationId, type ArtifactMediaType, type CapabilityDescriptor, type ExecutionContext } from "../execution/contract.js";
 import { checkParameters, prepareOperation } from "../execution/execute.js";
+import { parseOutcome, type OutcomeContract } from "../execution/outcome.js";
 import { artifactsDir, resolveStateDir } from "../jobs/paths.js";
 import { formatUsd, isUsdString, parseUsd } from "../policy/money.js";
 import { hasControlChars } from "../utils/input-validation.js";
@@ -83,7 +87,7 @@ export type WorkflowValidation = { ok: true; validated: ValidatedWorkflow } | { 
 type Refusal = { failure: StructuredError };
 
 const TOP_KEYS = ["version", "name", "description", "inputs", "budget", "parallelism", "steps"];
-const STEP_KEYS = ["id", "operation", "description", "params", "needs", "when", "retry"];
+const STEP_KEYS = ["id", "operation", "description", "params", "needs", "when", "retry", "outcome"];
 const INPUT_KEYS = ["type", "description", "required", "default"];
 const WHEN_KEYS = ["ref", "equals", "notEquals", "in"];
 const COMPARATORS = ["equals", "notEquals", "in"];
@@ -167,6 +171,10 @@ interface ShapedStep {
   needs: string[];
   when: WorkflowCondition | null;
   retry: { maxAttempts: number } | null;
+  /** The outcome member as written; `checkSteps` parses it once the operation is known. */
+  outcome?: unknown;
+  /** Where the step is in the file, for error paths. */
+  index: number;
 }
 
 function checkStep(raw: unknown, index: number): Refusal | { step: ShapedStep } {
@@ -210,6 +218,8 @@ function checkStep(raw: unknown, index: number): Refusal | { step: ShapedStep } 
       needs: [...new Set((raw.needs as string[] | undefined) ?? [])],
       when,
       retry,
+      ...(raw.outcome !== undefined ? { outcome: raw.outcome } : {}),
+      index,
     },
   };
 }
@@ -281,7 +291,7 @@ function checkShape(definition: unknown): Refusal | { shaped: Shaped } {
 
 // ── 2-3. ids, operations, parameter names ─────────────────────────────────
 
-function checkSteps(steps: ShapedStep[]): Refusal | { descriptors: Map<string, CapabilityDescriptor> } {
+function checkSteps(steps: ShapedStep[]): Refusal | { descriptors: Map<string, CapabilityDescriptor>; outcomes: Map<string, OutcomeContract> } {
   const seen = new Set<string>();
   for (const step of steps) {
     if (seen.has(step.id)) return refuse("WORKFLOW_DUPLICATE_STEP", `Two steps have the id "${step.id}"; step ids must be unique.`, { step: step.id });
@@ -300,6 +310,19 @@ function checkSteps(steps: ShapedStep[]): Refusal | { descriptors: Map<string, C
       );
     }
     descriptors.set(step.id, descriptor);
+  }
+  const outcomes = new Map<string, OutcomeContract>();
+  for (const step of steps) {
+    if (step.outcome === undefined) continue;
+    const path = `steps[${step.index}].outcome`;
+    if (step.operation === APPROVAL_OPERATION) {
+      return invalid(`Step "${step.id}" is an ${APPROVAL_OPERATION} step, which writes no artifact, so it has no outcome.`, { step: step.id, path });
+    }
+    const parsed = parseOutcome(step.outcome, (descriptors.get(step.id) as CapabilityDescriptor).operation);
+    if ("failure" in parsed) {
+      return invalid(`The outcome of step "${step.id}" (${step.operation}): ${parsed.failure.error}`, { step: step.id, path }, parsed.failure.suggestion);
+    }
+    outcomes.set(step.id, parsed.outcome);
   }
   for (const step of steps) {
     const names = Object.keys(step.params);
@@ -322,7 +345,7 @@ function checkSteps(steps: ShapedStep[]): Refusal | { descriptors: Map<string, C
       );
     }
   }
-  return { descriptors };
+  return { descriptors, outcomes };
 }
 
 // ── 4. references and the dependency graph ────────────────────────────────
@@ -726,6 +749,7 @@ export async function validateWorkflow(definition: unknown, inputs: Record<strin
     dependsOn: references.dependsOn.get(step.id) ?? [],
     when: step.when,
     retry: step.retry,
+    ...(checked.outcomes.has(step.id) ? { outcome: checked.outcomes.get(step.id) } : {}),
   }));
   const workflow: NormalizedWorkflow = {
     version: WORKFLOW_VERSION,
@@ -758,7 +782,8 @@ export async function validateSteps(validated: ValidatedWorkflow, ctx: WorkflowC
     if (step.when && !evaluateWhen(step.when, validated.inputs, {})) continue;
     const resolved = resolveParams(step, validated.inputs, {});
     if (!resolved.ok) return resolved;
-    const prepared = await prepareOperation({ operation: step.operation, params: resolved.params }, { cwd: ctx.cwd, via: ctx.via, stateDir: ctx.stateDir ?? resolveStateDir() });
+    const request = { operation: step.operation, params: resolved.params, ...(step.outcome !== undefined ? { outcome: step.outcome } : {}) };
+    const prepared = await prepareOperation(request, { cwd: ctx.cwd, via: ctx.via, stateDir: ctx.stateDir ?? resolveStateDir() });
     if (!prepared.ok) {
       const failure = prepared.failure;
       return { ok: false, failure: { ...failure, data: { ...(failure.data ?? {}), step: step.id } } };

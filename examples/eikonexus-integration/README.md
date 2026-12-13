@@ -83,7 +83,7 @@ It prints one line per step and exits 0:
 3. `upload`: a small PNG built in memory goes to `POST /v1/artifacts`.
 4. `submit`: `video.generate` with `image` set to the uploaded artifact and with the caller context `{application, correlationId, externalProjectRef}`.
 5. `event`, `approve`, `resume`, `follow`: it follows the job's event stream, approves the job with the approval token when it waits for approval, drops the stream once and resumes it with `Last-Event-ID`, and waits for the job to end.
-6. `submit-second`, `cancel`, `cancelled`: a second job is submitted, cancelled, and observed cancelled.
+6. `submit-second`, `cancel`, `cancelled`: a second job is submitted, cancelled, and observed cancelled. A job the runtime is already running on its own machine cannot be cancelled (the `mock` provider starts at once): the client then prints `not-cancelled` with the state the job ended in, and goes on.
 7. `receipt`: the first job's receipt, after the version check.
 8. `download`: the output is downloaded with `GET /v1/artifacts/{sha256}` into the current directory and its sha256 is checked against the receipt.
 9. `correlate`: the receipt carries this client's correlation id and the runtime's id.
@@ -120,10 +120,17 @@ It accepts a bare receipt or an API answer that wraps one.
 A receipt whose `schemaVersion` has the major version this client reads (`"1"`) passes.
 Any other major is refused with `RECEIPT_VERSION_UNSUPPORTED`, and the message names the version found and the one supported.
 Within the supported major, members the client does not know are ignored.
+It then prints the receipt's status on the `status` line and, when the receipt has an outcome section, its stop reason and four verdicts on the `outcome` line.
+
+Only a `completed` receipt is a success.
+A receipt is `partial` when its request carried an outcome contract and the output is whole but misses a requirement; the client treats it, like `failed`, as not successful.
+In `run` and `collect` such a receipt stops the flow with `RECEIPT_NOT_COMPLETED`.
+A receipt without an outcome section is read exactly as before.
 
 ## How it is tested
 
 `packages/cli/src/api/example-client.process.test.ts` runs this flow in `pnpm test`.
 It starts the fixture and the client as separate OS processes, from a copy of this directory outside the repository, with separate temporary directories for the runtime and the client.
 `packages/cli/src/execution/receipt-compat.test.ts` runs `check-receipt` on the committed receipt fixtures.
+`packages/cli/src/api/example-receipt.test.ts` reads receipts with and without an outcome section, and a `partial` one, through `receipt.mjs` and `check-receipt`.
 Both run on one machine; neither has been run against a runtime on another host.

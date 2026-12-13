@@ -34,6 +34,7 @@ import { checkApiOptions, resolveApiConfig, type ApiOptions } from "../api/confi
 import { startApiServer, type ApiServer } from "../api/server.js";
 import { jobError } from "../commands/output.js";
 import { callerContextProblem, type CallerContext } from "../execution/contract.js";
+import { outcomeOfRequest } from "../execution/outcome.js";
 import { parseRouting } from "../execution/routing.js";
 import { acquireRuntimeLock, type RuntimeLock } from "../jobs/lock.js";
 import { ensureRuntimeId, resolveStateDir } from "../jobs/paths.js";
@@ -146,6 +147,9 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
         // A malformed routing member is the caller's usage error, refused before the engine sees it.
         const routing = params.routing === undefined ? undefined : parseRouting(params.routing);
         if (routing && "failure" in routing) return { ok: false, error: routing.failure };
+        // So is a malformed outcome contract; one for an unknown operation goes on, and the contract refuses the operation first.
+        const outcome = outcomeOfRequest(params.outcome, operation);
+        if ("failure" in outcome) return { ok: false, error: outcome.failure };
         const result = await engine.submit({
           operation,
           params: body as Record<string, unknown>,
@@ -154,6 +158,7 @@ function handlerFor(engine: JobEngine, store: JobStore, orchestrator: WorkflowOr
           ...(key ? { idempotencyKey: key as string } : {}),
           ...(caller !== undefined ? { caller: { ...(caller as CallerContext) } } : {}),
           ...(routing ? { routing: routing.routing } : {}),
+          ...(outcome.outcome !== undefined ? { outcome: outcome.outcome } : {}),
         });
         return result.ok ? { ok: true, result: { job: result.job, replay: result.replay } } : { ok: false, error: result.failure };
       }

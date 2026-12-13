@@ -53,7 +53,8 @@
     "gen:models:check": "tsx scripts/gen-models.mts --check",
     "providers:check": "tsx scripts/check-provider-models.mts",
     "hooks:install": "git config core.hooksPath .githooks",
-    "package:check": "tsx scripts/package-smoke.mts"
+    "package:check": "tsx scripts/package-smoke.mts",
+    "bench:ops": "tsx scripts/bench-ops.mts"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

@@ -19,11 +19,34 @@
     "cost",
     "validation"
   ],
+  "$comment": "validation.semantic says performed exactly when outcome.semantic holds an evaluator's result, so a receipt never says both that semantic evaluation was performed and that it was not.",
+  "if": {
+    "required": ["outcome"],
+    "properties": {
+      "outcome": {
+        "type": "object",
+        "properties": { "semantic": { "type": "object", "properties": { "status": { "enum": ["passed", "failed"] } } } }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "validation": { "type": "object", "properties": { "semantic": { "type": "object", "properties": { "status": { "const": "performed" } } } } }
+    }
+  },
+  "else": {
+    "properties": {
+      "validation": { "type": "object", "properties": { "semantic": { "type": "object", "properties": { "status": { "const": "not-performed" } } } } }
+    }
+  },
   "properties": {
     "schemaVersion": { "const": "1" },
     "executionId": { "type": "string", "pattern": "^exec_[0-9a-z]+_[0-9a-f]{8}$" },
     "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "media.transcode", "video.generate"] },
-    "status": { "enum": ["completed", "failed"] },
+    "status": {
+      "description": "partial only under an outcome contract: the run delivered whole artifacts that do not meet a requirement (or fewer than asked for).",
+      "enum": ["completed", "partial", "failed"]
+    },
     "request": { "type": "object" },
     "provider": { "type": ["string", "null"] },
     "model": { "type": ["string", "null"] },
@@ -69,7 +92,10 @@
           "additionalProperties": false,
           "required": ["status"],
           "properties": {
-            "status": { "const": "not-performed" }
+            "status": {
+              "description": "performed only when an outcome contract's semantic evaluator ran; its result is outcome.semantic.",
+              "enum": ["not-performed", "performed"]
+            }
           }
         }
       }
@@ -155,6 +181,10 @@
       "description": "How the provider was chosen: every candidate with its eligibility and reason, the winner and the rule. Absent on receipts from before routing.",
       "$ref": "#/$defs/routingDecision"
     },
+    "outcome": {
+      "description": "The outcome contract as asked, the four deterministic verdicts and the semantic record of the last attempt, the evidence of every attempt, how many submissions were made, and why the attempts stopped. Absent on a request without a contract.",
+      "$ref": "#/$defs/outcome"
+    },
     "error": {
       "type": "object",
       "additionalProperties": false,
@@ -167,6 +197,198 @@
     }
   },
   "$defs": {
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract", "verdicts", "semantic", "attempts", "submissions", "stopReason"],
+      "properties": {
+        "contract": { "$ref": "#/$defs/outcomeContract" },
+        "verdicts": { "$ref": "#/$defs/verdicts" },
+        "semantic": { "$ref": "#/$defs/semanticRecord" },
+        "attempts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/attemptEvidence" } },
+        "submissions": { "description": "How many times the provider (or the local step) was asked to run.", "type": "integer", "minimum": 0 },
+        "stopReason": {
+          "description": "outcome_met: the last attempt met the contract. attempts_exhausted: the attempt limit was reached. budget_exhausted: the next attempt's estimate did not fit in what remained of the contract's or the shared budget. not_retryable: the failure is of a kind another attempt cannot fix, or may have been billed. stalled: attempts stopped improving. approval_rejected: the next attempt's approval was rejected.",
+          "enum": ["outcome_met", "attempts_exhausted", "budget_exhausted", "not_retryable", "stalled", "approval_rejected"]
+        },
+        "stopDetail": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "message": { "type": "string", "minLength": 1 },
+            "kind": { "description": "The ProviderError kind of a not_retryable failure.", "type": "string", "minLength": 1 },
+            "estimateUsd": { "$ref": "#/$defs/usd" },
+            "remainingUsd": { "description": "What remained of the budget the next attempt did not fit in.", "$ref": "#/$defs/usd" }
+          }
+        }
+      }
+    },
+    "outcomeContract": {
+      "description": "The request's outcome member as asked (execution/request.schema.json#/$defs/outcome).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requirements": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "format": { "type": "string", "minLength": 1 },
+            "resolution": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["width", "height"],
+              "properties": {
+                "width": { "type": "integer", "minimum": 1 },
+                "height": { "type": "integer", "minimum": 1 }
+              }
+            },
+            "aspectRatio": { "type": "string", "pattern": "^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$" },
+            "durationSeconds": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "min": { "type": "number", "minimum": 0 },
+                "max": { "type": "number", "minimum": 0 }
+              }
+            },
+            "audio": { "enum": ["required", "absent"] },
+            "artifactCount": { "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        },
+        "attempts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max"],
+          "properties": {
+            "max": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        },
+        "maxSpendUsd": { "$ref": "#/$defs/usd" },
+        "semantic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["evaluator"],
+          "properties": {
+            "evaluator": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "verdicts": {
+      "description": "The four deterministic verdicts of an attempt, each a separate member: the run succeeded (execution), every output is whole decodable media (integrity), the existing technical validation (technical), and each requirement against what ffprobe measured (compliance).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["execution", "integrity", "technical", "compliance"],
+      "properties": {
+        "execution": { "$ref": "#/$defs/verdict" },
+        "integrity": { "$ref": "#/$defs/verdict" },
+        "technical": { "$ref": "#/$defs/verdict" },
+        "compliance": { "$ref": "#/$defs/verdict" }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "checks"],
+      "properties": {
+        "status": { "enum": ["passed", "failed", "skipped"] },
+        "reason": { "description": "Why the verdict was skipped, or what failed.", "type": "string", "minLength": 1 },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "status", "expected", "actual"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "status": { "enum": ["passed", "failed"] },
+              "expected": { "type": "string" },
+              "actual": { "type": "string" }
+            }
+          }
+        }
+      },
+      "if": { "properties": { "status": { "const": "skipped" } } },
+      "then": { "properties": { "reason": true }, "required": ["reason"] }
+    },
+    "semanticRecord": {
+      "description": "not_performed with its reason (no evaluator selected, or a deterministic verdict did not pass), or the evaluator's probabilistic result naming the evaluator, its limitations and its evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["not_performed", "passed", "failed"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "evaluator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "version"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "minLength": 1 }
+          }
+        },
+        "probabilistic": { "const": true },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["severity", "code", "message"],
+            "properties": {
+              "severity": { "enum": ["error", "warning", "info"] },
+              "code": { "type": "string", "minLength": 1 },
+              "message": { "type": "string", "minLength": 1 },
+              "suggestedFix": { "type": "string" }
+            }
+          }
+        },
+        "limitations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "evidence": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "if": { "properties": { "status": { "const": "not_performed" } } },
+      "then": { "required": ["reason"], "properties": { "reason": true, "probabilistic": false, "score": false, "issues": false, "limitations": false, "evidence": false } },
+      "else": { "properties": { "evaluator": true, "probabilistic": true, "score": true, "issues": true, "limitations": true, "evidence": true }, "required": ["evaluator", "probabilistic", "score", "issues", "limitations", "evidence"] }
+    },
+    "attemptEvidence": {
+      "description": "One attempt: what ran, what it wrote, what it cost (decimal-string USD, absent when unknown), and how it was judged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "provider", "model", "outputs", "cost", "verdicts", "semantic"],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 1 },
+        "provider": { "$ref": "#/$defs/nullableId" },
+        "model": { "$ref": "#/$defs/nullableId" },
+        "outputs": { "type": "array", "items": { "$ref": "#/$defs/artifact" } },
+        "cost": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "basis"],
+          "properties": {
+            "status": { "enum": ["confirmed", "committed", "unknown"] },
+            "usd": { "$ref": "#/$defs/usd" },
+            "basis": { "enum": ["none", "reported", "metered", "estimate", "upper-bound"] }
+          },
+          "if": { "properties": { "status": { "const": "unknown" } } },
+          "then": { "properties": { "usd": false } },
+          "else": { "required": ["usd"] }
+        },
+        "verdicts": { "$ref": "#/$defs/verdicts" },
+        "semantic": { "$ref": "#/$defs/semanticRecord" },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "message": { "type": "string" },
+            "kind": { "type": "string" }
+          }
+        }
+      }
+    },
     "routingDecision": {
       "description": "A routing decision (execution/routing.ts). Deterministic: the same request, policy and provider availability give the same decision. Candidates are in the capability descriptor's order.",
       "type": "object",

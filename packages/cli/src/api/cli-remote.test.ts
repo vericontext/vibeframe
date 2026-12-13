@@ -26,6 +26,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { Job, JobEvent } from "../jobs/store.js";
 import { writePolicy } from "../policy/policy.js";
 import { readStore } from "../runtime/executors.js";
@@ -309,6 +310,26 @@ describe("vibe job with --runtime-url", () => {
       expect(result.stdout).toContain("runtimeUrl");
       expect(result.stdout).toContain("runtimeToken");
       expect(result.stdout).toContain("VIBEFRAME_RUNTIME_URL");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // The unmet outcome is measured with ffprobe; where FFmpeg is missing the submit is refused instead.
+  it.skipIf(!ffmpegToolsAvailable())(
+    "exits with JOB_NOT_COMPLETED from submit --wait when the job ends failed, locally and over HTTP, with the job in data",
+    async () => {
+      // The mock writes the size the params ask, so an outcome that requires another can never be met.
+      const unmet = JSON.stringify({ requirements: { resolution: { width: 1280, height: 720 } }, attempts: { max: 2 } });
+      for (const [where, output, extra] of [
+        ["local", "unmet-local.png", []],
+        ["remote", "unmet-remote.png", byUrl()],
+      ] as const) {
+        const result = await run(where, ["job", "submit", "image.generate", "--params", mockParams(output), "--outcome", unmet, "--wait", ...extra]);
+        expect(result.code, result.stdout).toBe(1);
+        const failure = JSON.parse(result.stderr) as { success: boolean; code: string; data: { job: Job } };
+        expect(failure).toMatchObject({ success: false, code: "JOB_NOT_COMPLETED" });
+        expect(failure.data.job).toMatchObject({ state: "failed", error: { code: "OUTCOME_UNMET" } });
+      }
     },
     TEST_TIMEOUT_MS,
   );

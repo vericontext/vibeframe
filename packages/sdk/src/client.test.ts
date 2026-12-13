@@ -5,17 +5,21 @@
  * here stubs the server.
  */
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createClient, VibeFrameApiError, type Job } from "./index.js";
+import { createClient, receiptSucceeded, VibeFrameApiError, type Job, type OutcomeContract } from "./index.js";
 import { runCli, sandbox, SDK_ROOT, startFixture, startRuntime, stopAll } from "./testing/runtime.js";
 
 afterEach(stopAll);
 
 const IMAGE = { provider: "mock", prompt: "a paper boat at dawn", width: 64, height: 36, output: "boat.png" };
+
+/** The runtime measures an outcome contract with ffprobe and FFmpeg; without them those tests are skipped. */
+const FFMPEG_TOOLS = ["ffmpeg", "ffprobe"].every((tool) => spawnSync(tool, ["-version"], { stdio: "ignore" }).status === 0);
 
 async function sha256Of(body: ReadableStream<Uint8Array>): Promise<string> {
   const hash = createHash("sha256");
@@ -219,6 +223,74 @@ describe("the SDK against a runtime from the built CLI", () => {
       { operation: "image.generate", params: { prompt: "x", output: "x.png" }, routing: { policy: "cheapest", maxCostUsd: "0.05" } },
       { operation: "image.generate", params: { prompt: "x", output: "x.png" } },
     ]);
+  });
+
+  it("forwards the outcome member of submit, validate and estimate in the request body, and leaves it out when absent", async () => {
+    const bodies: Array<{ path: string; body: unknown }> = [];
+    const client = createClient({
+      baseUrl: "http://127.0.0.1:9",
+      token: "api-token-0123456789abcdef",
+      fetch: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        bodies.push({ path, body: JSON.parse(String(init?.body)) });
+        const answer = path === "/v1/jobs" ? { job: { id: "job-1" }, replay: false } : path.endsWith("/validate") ? { validated: {} } : { estimate: {} };
+        return new Response(JSON.stringify({ schemaVersion: "1", ...answer }), { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    const outcome: OutcomeContract = { requirements: { format: "video/mp4", durationSeconds: { min: 4, max: 6 } }, attempts: { max: 2 }, maxSpendUsd: "0.50" };
+    const request = { operation: "video.generate", params: { prompt: "x", output: "x.mp4" } };
+    await client.operations.validate({ ...request, outcome });
+    await client.operations.estimate({ ...request, outcome });
+    await client.jobs.submit({ ...request, outcome });
+    await client.jobs.submit(request);
+    expect(bodies).toEqual([
+      { path: "/v1/operations/validate", body: { ...request, outcome } },
+      { path: "/v1/operations/estimate", body: { ...request, outcome } },
+      { path: "/v1/jobs", body: { ...request, outcome } },
+      { path: "/v1/jobs", body: request },
+    ]);
+  });
+
+  it.skipIf(!FFMPEG_TOOLS)("sends an outcome contract to a runtime: a met one completes with its outcome section, an unmet one ends the job failed with a partial receipt", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const met: OutcomeContract = { requirements: { format: "image/png", resolution: { width: 64, height: 36 }, aspectRatio: "16:9" }, semantic: { evaluator: "mock" } };
+
+    const validated = await client.operations.validate({ operation: "image.generate", params: IMAGE, outcome: met });
+    expect(validated.provider).toBe("mock");
+    expect((await client.operations.estimate({ operation: "image.generate", params: IMAGE, outcome: met })).estimate).toMatchObject({ status: "estimated" });
+
+    const submitted = await client.jobs.submit({ operation: "image.generate", params: IMAGE, outcome: met });
+    expect(submitted.job.request.outcome).toEqual(met);
+    const job = await client.jobs.wait(submitted.job.id, { timeoutMs: 30_000 });
+    expect(job.state).toBe("completed");
+    const receipt = await client.receipts.forJob(job.id);
+    expect(receiptSucceeded(receipt)).toBe(true);
+    expect(receipt.outcome).toMatchObject({
+      contract: met,
+      stopReason: "outcome_met",
+      verdicts: { execution: { status: "passed" }, integrity: { status: "passed" }, technical: { status: "passed" }, compliance: { status: "passed" } },
+      semantic: { status: "passed", probabilistic: true, evaluator: { id: "mock" } },
+    });
+    expect(receipt.validation.semantic.status).toBe("performed");
+
+    const unmet: OutcomeContract = { requirements: { aspectRatio: "1:1" }, attempts: { max: 2 } };
+    const square = await client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, output: "square.png" }, outcome: unmet });
+    const failed = await client.jobs.wait(square.job.id, { timeoutMs: 30_000 });
+    expect(failed.state).toBe("failed");
+    expect(failed.error?.code).toBe("OUTCOME_UNMET");
+    expect(failed.outcome?.attempts.length).toBeGreaterThanOrEqual(1);
+    const partial = await client.receipts.forJob(failed.id);
+    expect(partial.status).toBe("partial");
+    expect(receiptSucceeded(partial)).toBe(false);
+    expect(partial.outcome?.verdicts.compliance.status).toBe("failed");
+    expect(partial.outcome?.semantic.status).toBe("not_performed");
+
+    // A malformed contract is a USAGE_ERROR before anything runs.
+    const refused = await apiError(client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, output: "never.png" }, outcome: { requirements: { durationSeconds: { max: 3 } } } }));
+    expect(refused).toMatchObject({ status: 400, code: "USAGE_ERROR" });
+    expect((await client.jobs.list()).jobs).toHaveLength(2);
   });
 
   it("throws a VibeFrameApiError with status 401 and a code for a wrong or missing token", async () => {

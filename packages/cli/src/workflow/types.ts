@@ -2,9 +2,11 @@
  * The workflow definition format: a versioned YAML file of typed inputs and
  * steps that name execution-contract operations.
  *
- * A step is `{ id, operation, params?, needs?, when?, retry? }`. `operation`
- * is a contract operation id (`vibe capability list`) or the literal
- * `approval`, a pause gate that runs no job and takes no params. Params may
+ * A step is `{ id, operation, params?, needs?, when?, retry?, outcome? }`.
+ * `operation` is a contract operation id (`vibe capability list`) or the
+ * literal `approval`, a pause gate that runs no job and takes no params.
+ * `outcome` is the execution contract's outcome member (execution/outcome.ts),
+ * checked against the step's operation and handed to the step's job. Params may
  * reference workflow inputs and earlier steps with `${{ ... }}` (see
  * `resolve.ts`); nothing else is substituted, environment variables
  * included. The JSON Schema of this format is
@@ -13,6 +15,7 @@
  */
 
 import type { OperationId } from "../execution/contract.js";
+import type { OutcomeContract } from "../execution/outcome.js";
 
 /** The workflow format version this VibeFrame reads. A file may write it as the number 1 or the string "1". */
 export const WORKFLOW_VERSION = "1";
@@ -77,6 +80,13 @@ export interface WorkflowStep {
   needs?: string[];
   when?: WorkflowCondition;
   retry?: WorkflowStepRetry;
+  /**
+   * What the step's artifact must be, how many attempts its job may make
+   * and what they may cost together. A step with one does not use
+   * `retry.maxAttempts`: its job's improvement loop (attempts.max, at most
+   * MAX_STEP_ATTEMPTS) decides what is tried again.
+   */
+  outcome?: OutcomeContract;
 }
 
 /** A workflow file as written. */
@@ -105,6 +115,8 @@ export interface NormalizedStep {
   dependsOn: string[];
   when: WorkflowCondition | null;
   retry: WorkflowStepRetry | null;
+  /** The step's outcome contract, parsed; absent when it has none (and on runs recorded before outcome contracts). */
+  outcome?: OutcomeContract;
 }
 
 /** A checked workflow definition. */

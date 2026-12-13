@@ -17,9 +17,73 @@
     "routing": {
       "description": "How to choose the provider when params names none: a selection policy, where the request may run, and the most it may cost. A provider named in params is honoured or refused, never replaced. The decision is described by ../execution/receipt.schema.json#/$defs/routingDecision.",
       "$ref": "#/$defs/routing"
+    },
+    "outcome": {
+      "description": "What the artifact must be, how many attempts a durable job may make to meet it, and the most all attempts may cost together. The receipt records the four verdicts (execution, integrity, technical, compliance) and every attempt's evidence in its outcome section. Without it a request runs and is receipted as before.",
+      "$ref": "#/$defs/outcome"
     }
   },
   "$defs": {
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requirements": {
+          "description": "Each requirement is measured on the output with ffprobe; a requirement the operation's output cannot have (a duration on an image) is refused.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "format": { "description": "The MIME type of the output's bytes, one of the operation's output media types, e.g. video/mp4.", "type": "string", "minLength": 1 },
+            "resolution": {
+              "description": "The exact pixel size of the output.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["width", "height"],
+              "properties": {
+                "width": { "type": "integer", "minimum": 1 },
+                "height": { "type": "integer", "minimum": 1 }
+              }
+            },
+            "aspectRatio": { "description": "W:H, e.g. 16:9, met within 1%.", "type": "string", "pattern": "^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$" },
+            "durationSeconds": {
+              "description": "An inclusive range of seconds, met within 0.1 s on each side; min must not be above max.",
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "min": { "type": "number", "minimum": 0 },
+                "max": { "type": "number", "minimum": 0 }
+              }
+            },
+            "audio": { "description": "required: the output has an audio stream. absent: it has none.", "enum": ["required", "absent"] },
+            "artifactCount": { "description": "How many output artifacts the run must deliver.", "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        },
+        "attempts": {
+          "description": "How many attempts a durable job may make to meet the requirements; default 1. operation execute makes one attempt and refuses a maximum above 1.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max"],
+          "properties": {
+            "max": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        },
+        "maxSpendUsd": {
+          "description": "The most every attempt together may cost, as a decimal string of USD. A first attempt estimated above it, or not priced, is refused before it runs.",
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+        },
+        "semantic": {
+          "description": "The semantic evaluator to run once every deterministic verdict passed; none by default. Its result is probabilistic.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["evaluator"],
+          "properties": {
+            "evaluator": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "routing": {
       "type": "object",
       "additionalProperties": false,

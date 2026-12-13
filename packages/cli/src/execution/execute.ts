@@ -36,6 +36,14 @@
  * decision. A request that names a provider, or has no routing member,
  * runs where it always did; the decision only explains it.
  *
+ * An outcome contract (the request's `outcome` member, outcome.ts) is
+ * parsed in the same first step as routing (checkRequest), so every
+ * surface refuses a malformed one alike; a first attempt its spend limit
+ * cannot cover is refused before anything runs. buildReceipt then judges
+ * the run against it (outcome-validate.ts, semantic.ts) and the receipt
+ * gains its outcome section. A request without one takes none of these
+ * paths.
+ *
  * The checks are prepareOperation; executeOperation runs what it returns.
  * An async operation (video.generate) passes the same checks but runs only
  * as a durable job, which builds its receipt with buildReceipt. Its mock
@@ -43,10 +51,10 @@
  * a job runs it like any sync operation, and so may executeOperation.
  */
 
-import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, createReadStream, existsSync, lstatSync, openSync, readSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 import { createLocalImageGenerator, findModel, isProviderError, modelLifecycle } from "@vibeframe/ai-providers";
 
@@ -55,6 +63,8 @@ import { estimateImageCostUsd } from "../commands/_shared/image-cost.js";
 import { IMAGE_PROVIDER_ENV, IMAGE_PROVIDER_LABELS } from "../commands/_shared/image-jobs.js";
 import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS } from "../commands/_shared/video-jobs.js";
 import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
+import { putArtifact } from "../jobs/artifact-store.js";
+import { artifactTempDir } from "../jobs/paths.js";
 import {
   failureFromError,
   generalError,
@@ -102,6 +112,19 @@ import { evenSize, probeMedia, resizeMedia, thumbnailMedia, transcodeMedia } fro
 import { renderMockPng } from "./mock-image.js";
 import { MOCK_VIDEO_DEFAULT_DURATION_SEC, renderMockVideo } from "./mock-video.js";
 import { estimateFor } from "./estimate.js";
+import {
+  attemptLimit,
+  outcomeSpendRefusal,
+  parseOutcome,
+  type AttemptCost,
+  type AttemptEvidence,
+  type OutcomeContract,
+  type ReceiptOutcome,
+  type StopDetail,
+  type StopReason,
+} from "./outcome.js";
+import { firstFailedVerdict, outcomeStatus, validateOutcome } from "./outcome-validate.js";
+import { evaluateSemantic } from "./semantic.js";
 import {
   ROUTING_ONLY_CODES,
   decideRouting,
@@ -191,6 +214,8 @@ interface Assessment {
   policy: ExecutionPolicy | null;
   /** How the provider was chosen: every candidate with its reason, the winner and the rule. */
   routing: RoutingDecision;
+  /** The request's outcome contract, as asked; null when it has none. */
+  outcome: OutcomeContract | null;
 }
 
 /**
@@ -311,10 +336,35 @@ export function resolveFileParam(name: string, value: string, ctx: ExecutionCont
   }
 }
 
-/** Refuse an output that already exists: an operation never replaces a file. */
-export function existingOutput(operation: string, raw: string, path: string): StructuredError | undefined {
+/**
+ * Refuse an output that already exists: an operation never replaces a
+ * file. The one exception is a durable job's later attempt under an outcome
+ * contract (`replace`, from ExecutionContext.replaceOutput): it may replace
+ * the file an earlier attempt delivered, while that file is a regular file
+ * (not a link) that still holds exactly the bytes recorded for it.
+ */
+export function existingOutput(operation: string, raw: string, path: string, replace?: ExecutionContext["replaceOutput"]): StructuredError | undefined {
   if (!occupied(path)) return undefined;
+  if (replace && resolve(replace.path) === path && holdsBytes(path, replace.sha256)) return undefined;
   return usageError(`${operation} will not overwrite ${raw}: the file already exists.`, "Choose a new output path, or remove the old file first.");
+}
+
+/** True when `path` is a regular file (not a link) whose sha256 is `sha256`. */
+function holdsBytes(path: string, sha256: string): boolean {
+  try {
+    if (!lstatSync(path).isFile()) return false;
+    const hash = createHash("sha256");
+    const fd = openSync(path, "r");
+    try {
+      const chunk = Buffer.alloc(1 << 20);
+      for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) hash.update(chunk.subarray(0, read));
+    } finally {
+      closeSync(fd);
+    }
+    return hash.digest("hex") === sha256;
+  } catch {
+    return false;
+  }
 }
 
 /** True when `mime` matches one of the descriptor's accepted types (`image/*` style wildcards allowed). */
@@ -392,7 +442,7 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
   if (!outputMime || !IMAGE_OUTPUT_TYPES.includes(outputMime)) {
     return refuse(usageError(`image.generate writes .png, .jpg, .jpeg, or .webp, not ${params.output as string}.`));
   }
-  const exists = existingOutput("image.generate", params.output as string, output);
+  const exists = existingOutput("image.generate", params.output as string, output, ctx.replaceOutput);
   if (exists) return refuse(exists);
   const prompt = params.prompt as string;
 
@@ -545,7 +595,7 @@ function prepareOutput(operation: string, params: Params, ctx: ExecutionContext,
   const mime = mimeForExtension(output);
   if (!mime || !allowed.includes(mime)) return { failure: usageError(`${operation} cannot write ${params.output as string}: unsupported output type.`) };
   if (output === input) return { failure: usageError(`${operation} needs an output different from its input.`) };
-  const exists = existingOutput(operation, params.output as string, output);
+  const exists = existingOutput(operation, params.output as string, output, ctx.replaceOutput);
   if (exists) return { failure: exists };
   return { output, mime };
 }
@@ -656,28 +706,56 @@ function resolveMockVideoTarget(descriptor: CapabilityDescriptor, params: Params
  * The mock video provider: the image (in bounds, present, an image by its
  * content) held still for `duration` seconds, written as H.264 to the
  * output (in bounds, .mp4 or .mov, not taken). Free, keyless, and local.
+ * In a durable job the output may be left out, as it may for a remote
+ * provider: the video is rendered into the artifact store's staging
+ * directory and kept only in the store (a remote application collects it
+ * by download), and nothing is written into the workspace.
  */
 async function prepareMockVideo(descriptor: CapabilityDescriptor, params: Params, ctx: ExecutionContext): Promise<Prepared> {
-  if (params.image === undefined || params.output === undefined) {
-    return refuse(usageError(`The ${MOCK_PROVIDER} provider of video.generate requires image and output.`, "Give an image to animate and an output ending in .mp4 or .mov."));
+  const keepOnly = params.output === undefined && ctx.inJob === true && ctx.stateDir !== undefined;
+  if (params.image === undefined) {
+    return refuse(usageError(`The ${MOCK_PROVIDER} provider of video.generate requires an image to animate.`, "Give image, a PNG or JPEG in bounds."));
+  }
+  if (params.output === undefined && !keepOnly) {
+    return refuse(
+      usageError(
+        `The ${MOCK_PROVIDER} provider of video.generate requires an output outside a durable job.`,
+        "Give an output ending in .mp4 or .mov, or submit it as a job (vibe job submit video.generate), which may leave the output out and keep the video in its artifact store.",
+      ),
+    );
   }
   const image = await checkVideoImage(params.image as string, ctx);
   if ("failure" in image) return image;
   if (!ffmpegToolsAvailable()) return refuse(FFMPEG_MISSING());
+  const duration = (params.duration as number | undefined) ?? MOCK_VIDEO_DEFAULT_DURATION_SEC;
+  const render = (target: { output: string; mime: string }) =>
+    runToOutput(
+      image.path,
+      target,
+      "FFmpeg mock video",
+      (size) => renderMockVideo({ image: image.path, output: target.output, duration, ...(size ? { size } : {}) }),
+      (input) => (input.width !== undefined && input.height !== undefined ? evenSize(input.width, input.height) : undefined),
+    );
+  if (keepOnly) {
+    const stateDir = ctx.stateDir as string;
+    return {
+      run: async () => {
+        const staged = join(artifactTempDir(stateDir), `mock-video-${randomBytes(8).toString("hex")}.mp4`);
+        try {
+          const outcome = await render({ output: staged, mime: "video/mp4" });
+          if (outcome.outputs.length === 0) return { ...outcome, provider: MOCK_PROVIDER };
+          const kept = await putArtifact(stateDir, createReadStream(staged), { mimeType: "video/mp4" });
+          return { ...outcome, provider: MOCK_PROVIDER, outputs: outcome.outputs.map((output) => ({ ...output, path: kept.path })) };
+        } finally {
+          await rm(staged, { force: true });
+        }
+      },
+    };
+  }
   const target = prepareOutput("video.generate", params, ctx, image.path, descriptor.outputMediaTypes);
   if ("failure" in target) return target;
-  const duration = (params.duration as number | undefined) ?? MOCK_VIDEO_DEFAULT_DURATION_SEC;
   return {
-    run: async () => {
-      const outcome = await runToOutput(
-        image.path,
-        target,
-        "FFmpeg mock video",
-        (size) => renderMockVideo({ image: image.path, output: target.output, duration, ...(size ? { size } : {}) }),
-        (input) => (input.width !== undefined && input.height !== undefined ? evenSize(input.width, input.height) : undefined),
-      );
-      return { ...outcome, provider: MOCK_PROVIDER };
-    },
+    run: async () => ({ ...(await render(target)), provider: MOCK_PROVIDER }),
   };
 }
 
@@ -723,11 +801,103 @@ function prepareTarget(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
 // ── receipt ────────────────────────────────────────────────────────────────
 
 /**
+ * What an outcome contract adds to a receipt: the contract and, on a
+ * durable job's later attempt, the evidence of the attempts before it,
+ * how many submissions they made, and why the attempts stopped.
+ */
+export interface ReceiptOutcomeOptions {
+  contract: OutcomeContract;
+  /** The evidence of the earlier attempts, oldest first. */
+  previous?: AttemptEvidence[];
+  /** Every submission of the execution, this attempt's included. Default: one per attempt. */
+  submissions?: number;
+  /** Default: `outcome_met` when the outcome is met, else `attempts_exhausted`. */
+  stopReason?: StopReason;
+  stopDetail?: StopDetail;
+}
+
+/** The error of a receipt whose technical checks failed. */
+function technicalFailure(failedChecks: ValidationCheck[]): Receipt["error"] {
+  return {
+    code: "VALIDATION_FAILED",
+    message: `Output failed technical validation: ${failedChecks.map((c) => `${c.name} (expected ${c.expected ?? "-"}, got ${c.actual ?? "-"})`).join("; ")}.`,
+  };
+}
+
+/** What the outcome branch of a receipt decides: its outputs, technical checks, status, error and outcome section. */
+interface JudgedOutcome {
+  outputs: Artifact[];
+  checks: ValidationCheck[];
+  status: Receipt["status"];
+  error: Receipt["error"];
+  section: ReceiptOutcome;
+}
+
+/**
+ * Judge a run against its outcome contract: the four deterministic
+ * verdicts, then the semantic evaluator (only when none failed). The
+ * status is `failed` when the run, an output's integrity or its technical
+ * validation failed, `partial` when only a requirement is unmet, else
+ * `completed`; the semantic verdict never changes it.
+ */
+async function judgeOutcome(descriptor: CapabilityDescriptor, params: Params, run: Outcome, options: ReceiptOutcomeOptions): Promise<JudgedOutcome> {
+  const judged = await validateOutcome({ outputs: run.outputs, ...(run.error ? { error: run.error } : {}) }, options.contract);
+  const { verdicts } = judged;
+  const semantic = await evaluateSemantic(options.contract.semantic?.evaluator, firstFailedVerdict(verdicts), {
+    operation: descriptor.operation,
+    request: params,
+    outputs: judged.outputs,
+  });
+  const failedChecks = judged.technicalChecks.filter((check) => check.status === "failed");
+  const error: Receipt["error"] =
+    run.error ??
+    (verdicts.integrity.status === "failed"
+      ? { code: "INTEGRITY_FAILED", message: `Output failed integrity: ${verdicts.integrity.reason ?? "it is not whole media"}.` }
+      : failedChecks.length > 0
+        ? technicalFailure(failedChecks)
+        : verdicts.compliance.status === "failed"
+          ? { code: "OUTCOME_UNMET", message: `Output does not meet the outcome contract: ${verdicts.compliance.reason ?? "a requirement is unmet"}.` }
+          : undefined);
+  const status = outcomeStatus(verdicts);
+  const previous = options.previous ?? [];
+  const evidence: AttemptEvidence = {
+    attempt: previous.length + 1,
+    provider: run.provider,
+    model: run.model,
+    outputs: judged.outputs,
+    cost: accountedCost(run.cost),
+    verdicts,
+    semantic,
+    ...(error ? { error } : {}),
+  };
+  const attempts = [...previous, evidence];
+  return {
+    outputs: judged.outputs,
+    checks: judged.technicalChecks,
+    status,
+    error,
+    section: {
+      contract: options.contract,
+      verdicts,
+      semantic,
+      attempts,
+      submissions: options.submissions ?? attempts.length,
+      stopReason: options.stopReason ?? (status === "completed" ? "outcome_met" : "attempts_exhausted"),
+      ...(options.stopDetail ? { stopDetail: options.stopDetail } : {}),
+    },
+  };
+}
+
+/**
  * The receipt of a run: its outputs are hashed and technically validated
  * here, and any failed check fails the receipt. A durable job passes its
  * id, its caller context and the runtime's id, a run under the policy
  * its accounting, and a routed run its routing decision; the receipt
  * records them.
+ *
+ * A run under an outcome contract (`options.outcome`) is also judged
+ * against it (judgeOutcome): the receipt gains its `outcome` section, and
+ * its status may be `partial`. Without one, nothing here changes.
  */
 export async function buildReceipt(
   descriptor: CapabilityDescriptor,
@@ -735,32 +905,41 @@ export async function buildReceipt(
   outcome: Outcome,
   startedAt: Date,
   executionId: string,
-  options: { jobId?: string; caller?: CallerContext; runtimeId?: string; accounting?: ReceiptAccounting; routing?: RoutingDecision } = {},
+  options: {
+    jobId?: string;
+    caller?: CallerContext;
+    runtimeId?: string;
+    accounting?: ReceiptAccounting;
+    routing?: RoutingDecision;
+    outcome?: ReceiptOutcomeOptions;
+  } = {},
 ): Promise<Receipt> {
-  const outputs: Artifact[] = [];
-  const checks: ValidationCheck[] = [];
-  if (!outcome.error) {
-    for (const expected of outcome.outputs) {
-      const validated = await validateOutput(expected);
-      checks.push(...validated.checks);
-      if (validated.artifact) outputs.push(validated.artifact);
+  let outputs: Artifact[] = [];
+  let checks: ValidationCheck[] = [];
+  let status: Receipt["status"];
+  let error: Receipt["error"];
+  let section: ReceiptOutcome | undefined;
+  if (options.outcome) {
+    ({ outputs, checks, status, error, section } = await judgeOutcome(descriptor, params, outcome, options.outcome));
+  } else {
+    if (!outcome.error) {
+      for (const expected of outcome.outputs) {
+        const validated = await validateOutput(expected);
+        checks.push(...validated.checks);
+        if (validated.artifact) outputs.push(validated.artifact);
+      }
     }
+    const failed = checks.filter((check) => check.status === "failed");
+    error = outcome.error ?? (failed.length > 0 ? technicalFailure(failed) : undefined);
+    status = error ? "failed" : "completed";
   }
   const failedChecks = checks.filter((check) => check.status === "failed");
-  const error: Receipt["error"] =
-    outcome.error ??
-    (failedChecks.length > 0
-      ? {
-          code: "VALIDATION_FAILED",
-          message: `Output failed technical validation: ${failedChecks.map((c) => `${c.name} (expected ${c.expected ?? "-"}, got ${c.actual ?? "-"})`).join("; ")}.`,
-        }
-      : undefined);
   const finishedAt = new Date();
   return {
     schemaVersion: CONTRACT_VERSION,
     executionId,
     operation: descriptor.operation,
-    status: error ? "failed" : "completed",
+    status,
     request: params,
     provider: outcome.provider,
     model: outcome.model,
@@ -770,7 +949,7 @@ export async function buildReceipt(
     cost: outcome.cost,
     validation: {
       technical: { status: checks.length === 0 ? "skipped" : failedChecks.length > 0 ? "failed" : "passed", checks },
-      semantic: { status: "not-performed" },
+      semantic: { status: section && section.semantic.status !== "not_performed" ? "performed" : "not-performed" },
     },
     ...(outcome.result ? { result: outcome.result } : {}),
     ...(outcome.takeId ? { takeId: outcome.takeId } : {}),
@@ -779,6 +958,7 @@ export async function buildReceipt(
     ...(options.runtimeId ? { runtime: { id: options.runtimeId } } : {}),
     ...(options.accounting ? { accounting: options.accounting } : {}),
     ...(options.routing ? { routing: options.routing } : {}),
+    ...(section ? { outcome: section } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -792,9 +972,11 @@ export function unknownOperation(operation: string): StructuredError {
 }
 
 /**
- * The structured error for a run whose receipt failed: a provider failure
- * keeps its error kind, anything else is a general error. The receipt rides
- * along in `data.receipt`, so a caller still sees what ran and what it cost.
+ * The structured error for a run whose receipt is not completed (failed,
+ * or partial under an outcome contract): a provider failure keeps its
+ * error kind, anything else (OUTCOME_UNMET included) is a general error.
+ * The receipt rides along in `data.receipt`, so a caller still sees what
+ * ran, what it cost and, under a contract, every verdict.
  */
 export function receiptFailure(receipt: Receipt): StructuredError {
   const message = receipt.error?.message ?? `${receipt.operation} failed`;
@@ -804,15 +986,29 @@ export function receiptFailure(receipt: Receipt): StructuredError {
 
 // ── policy and routing ─────────────────────────────────────────────────────
 
-/** A checked request: its descriptor, its params, and its parsed routing member (null when it has none). */
+/** A checked request: its descriptor, its params, and its parsed routing and outcome members (null when it has none). */
 interface CheckedRequest {
   descriptor: CapabilityDescriptor;
   params: Params;
   routing: RoutingRequest | null;
+  outcome: OutcomeContract | null;
 }
 
-/** The checks every entry point shares before the policy: the contract version, the operation, the params against its schema, and the routing member. */
+/**
+ * The checks every entry point shares before the policy: the contract
+ * version, the operation, the params against its schema, and the routing
+ * and outcome members.
+ */
 function checkRequest(request: ExecutionRequest): { failure: StructuredError } | CheckedRequest {
+  const checked = checkEnvelope(request);
+  if ("failure" in checked || request.outcome === undefined) return checked;
+  const parsed = parseOutcome(request.outcome, checked.descriptor);
+  if ("failure" in parsed) return parsed;
+  return { ...checked, outcome: parsed.outcome };
+}
+
+/** The contract version, the operation, the params and the routing member. */
+function checkEnvelope(request: ExecutionRequest): { failure: StructuredError } | CheckedRequest {
   if (request.schemaVersion !== undefined && request.schemaVersion !== CONTRACT_VERSION) {
     return refuse(usageError(`Unsupported execution contract version "${String(request.schemaVersion)}"; this VibeFrame speaks "${CONTRACT_VERSION}".`));
   }
@@ -824,12 +1020,12 @@ function checkRequest(request: ExecutionRequest): { failure: StructuredError } |
   }
   const invalid = checkParameters(descriptor.operation, descriptor.parameters, params);
   if (invalid) return refuse(invalid);
-  if (request.routing === undefined) return { descriptor, params, routing: null };
+  if (request.routing === undefined) return { descriptor, params, routing: null, outcome: null };
   const parsed = parseRouting(request.routing);
   if ("failure" in parsed) return parsed;
   const unlisted = unlistedPreference(descriptor.operation, parsed.routing, descriptor.providers.map((p) => p.id));
   if (unlisted) return refuse(unlisted);
-  return { descriptor, params, routing: parsed.routing };
+  return { descriptor, params, routing: parsed.routing, outcome: null };
 }
 
 type Verdict = { ok: true; decision: PolicyDecision } | { ok: false; failure: StructuredError };
@@ -843,6 +1039,8 @@ interface Assessed {
   policy: ExecutionPolicy | null;
   verdict: Verdict;
   routing: RoutingDecision;
+  /** The request's outcome contract, as asked; null when it has none. */
+  outcome: OutcomeContract | null;
 }
 
 /** The decision for a request no policy restricts. */
@@ -1099,10 +1297,10 @@ async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise
     ...(ctx.excludeProviders ? { excluded: ctx.excludeProviders } : {}),
   });
 
-  if (given?.ok) return { descriptor, params, target: given.target, estimate: given.estimate, policy: given.policy, verdict: given.verdict, routing: decision };
+  if (given?.ok) return { descriptor, params, target: given.target, estimate: given.estimate, policy: given.policy, verdict: given.verdict, routing: decision, outcome: checked.outcome };
 
   const winner = decision.winner ? candidates.get(decision.winner.provider)?.check : undefined;
-  if (winner?.ok) return { descriptor, params, target: winner.target, estimate: winner.estimate, policy: winner.policy, verdict: winner.verdict, routing: decision };
+  if (winner?.ok) return { descriptor, params, target: winner.target, estimate: winner.estimate, policy: winner.policy, verdict: winner.verdict, routing: decision, outcome: checked.outcome };
 
   // A named provider the policy refuses keeps the policy's refusal, as it always has (prepare refuses, estimate reports it), with the decision beside it.
   const named = requested.provider === null ? undefined : candidates.get(requested.provider);
@@ -1110,9 +1308,23 @@ async function assess(request: ExecutionRequest, ctx: ExecutionContext): Promise
   if (named?.check?.ok && !named.check.verdict.ok && namedReason?.code === "policy") {
     const { target, estimate, policy } = named.check;
     const verdict: Verdict = { ok: false, failure: withRouting(named.check.verdict.failure, decision) };
-    return { descriptor, params, target, estimate, policy, verdict, routing: decision };
+    return { descriptor, params, target, estimate, policy, verdict, routing: decision, outcome: checked.outcome };
   }
   return refuse(routingRefusal(descriptor.operation, decision, candidates, requested));
+}
+
+/**
+ * What refuses a request's outcome contract before anything runs: a first
+ * attempt its spend limit cannot cover (outcomeSpendRefusal), or a machine
+ * without FFmpeg, which measures every verdict.
+ */
+function outcomeRefusal(operation: string, contract: OutcomeContract, estimate: CostEstimate): StructuredError | undefined {
+  const spend = outcomeSpendRefusal(operation, contract, estimate);
+  if (spend) return spend;
+  if (!ffmpegToolsAvailable()) {
+    return generalError("An outcome contract is measured with ffprobe and FFmpeg, and they are not installed.", "Install with: brew install ffmpeg (macOS) or apt install ffmpeg (Linux), or drop the outcome member.");
+  }
+  return undefined;
 }
 
 /**
@@ -1128,7 +1340,11 @@ export async function prepareOperation(request: ExecutionRequest, ctx: Execution
   const assessed = await assess(request, ctx);
   if ("failure" in assessed) return { ok: false, failure: assessed.failure };
   if (!assessed.verdict.ok) return { ok: false, failure: assessed.verdict.failure };
-  const { descriptor, params, target, estimate, policy, routing } = assessed;
+  const { descriptor, params, target, estimate, policy, routing, outcome } = assessed;
+  if (outcome) {
+    const refused = outcomeRefusal(descriptor.operation, outcome, estimate);
+    if (refused) return { ok: false, failure: refused };
+  }
   const assessment: Assessment = {
     provider: target.provider,
     model: target.model,
@@ -1137,6 +1353,7 @@ export async function prepareOperation(request: ExecutionRequest, ctx: Execution
     decision: assessed.verdict.decision,
     policy,
     routing,
+    outcome,
   };
 
   const prepared = await prepareTarget(descriptor, params, ctx, target);
@@ -1252,7 +1469,8 @@ export interface OperationEstimate {
  * verdict is reported, not enforced. Checks no path and reads no key
  * value (routing checks which providers have a key configured, and probes
  * a configured local endpoint); runs nothing, writes nothing, reserves
- * nothing.
+ * nothing. A request whose outcome contract's spend limit cannot cover
+ * the first attempt is refused, as a job submit refuses it.
  */
 export async function estimateOperation(
   request: ExecutionRequest,
@@ -1261,6 +1479,8 @@ export async function estimateOperation(
   const assessed = await assess(request, ctx);
   if ("failure" in assessed) return { ok: false, failure: assessed.failure };
   const { descriptor, target, verdict } = assessed;
+  const overSpend = assessed.outcome ? outcomeSpendRefusal(descriptor.operation, assessed.outcome, assessed.estimate) : undefined;
+  if (overSpend) return { ok: false, failure: overSpend };
   return {
     ok: true,
     estimate: {
@@ -1285,16 +1505,21 @@ export async function estimateOperation(
  * bound is not a price, so it is `unknown` with no amount.
  */
 export function receiptAccounting(decision: PolicyDecision, reservation: Reservation | null, cost: ReceiptCost): ReceiptAccounting {
+  return { policy: decision, reservation, cost: accountedCost(cost) };
+}
+
+/** Where a receipt's cost ended up, in decimal-string USD (see receiptAccounting); an outcome attempt's evidence records the same. */
+export function accountedCost(cost: ReceiptCost): AttemptCost {
   const usd = () => formatUsd(fromEstimatorUsd(cost.usd));
   switch (cost.basis) {
     case "none":
     case "reported":
     case "metered":
-      return { policy: decision, reservation, cost: { status: "confirmed", usd: usd(), basis: cost.basis } };
+      return { status: "confirmed", usd: usd(), basis: cost.basis };
     case "estimate":
-      return { policy: decision, reservation, cost: { status: "committed", usd: usd(), basis: cost.basis } };
+      return { status: "committed", usd: usd(), basis: cost.basis };
     case "upper-bound":
-      return { policy: decision, reservation, cost: { status: "unknown", basis: cost.basis } };
+      return { status: "unknown", basis: cost.basis };
   }
 }
 
@@ -1307,16 +1532,33 @@ export function receiptAccounting(decision: PolicyDecision, reservation: Reserva
  * that runs locally and synchronously (the mock video provider) is not. A request the
  * policy holds for approval, and paid remote work under a shared spend
  * limit, are refused too: only a job can wait or reserve.
+ *
+ * Under an outcome contract the one attempt is judged against it and the
+ * receipt says so (`partial` when a requirement is unmet). It never tries
+ * again: a contract allowing more than one attempt is refused here, since
+ * further attempts run only in a durable job.
  */
 export async function executeOperation(request: ExecutionRequest, ctx: ExecutionContext): Promise<ExecutionResult> {
   const asked = request.params && typeof request.params === "object" && !Array.isArray(request.params) ? request.params : {};
   if (executionModeOf(request.operation, asked) === "async") return { ok: false, failure: asyncOnly(request.operation) };
+  // What the request alone rules out is said before anything about this machine (FFmpeg) or the policy.
+  const requested = checkRequest(request);
+  if ("failure" in requested) return { ok: false, failure: requested.failure };
+  if (requested.outcome && attemptLimit(requested.outcome) > 1) {
+    return {
+      ok: false,
+      failure: usageError(
+        `outcome.attempts.max is ${attemptLimit(requested.outcome)}, but operation execute makes one attempt and never tries again.`,
+        `Submit it as a durable job, which may make further attempts: vibe job submit ${requested.descriptor.operation} --params '<json>' --outcome '<json>'.`,
+      ),
+    };
+  }
   const prepared = await prepareOperation(request, ctx);
   if (!prepared.ok) return { ok: false, failure: prepared.failure };
   if (prepared.mode === "async") return { ok: false, failure: asyncOnly(prepared.descriptor.operation) };
   const gated = syncGate(prepared);
   if (gated) return { ok: false, failure: gated };
-  const { descriptor, params } = prepared;
+  const { descriptor, params, outcome: contract } = prepared;
 
   const startedAt = new Date();
   const executionId = newExecutionId(startedAt);
@@ -1328,5 +1570,12 @@ export async function executeOperation(request: ExecutionRequest, ctx: Execution
     return { ok: false, failure: failureFromError(error, `${descriptor.operation} failed`) };
   }
   const accounting = receiptAccounting(prepared.decision, null, outcome.cost);
-  return { ok: true, receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId, { accounting, routing: prepared.routing }) };
+  return {
+    ok: true,
+    receipt: await buildReceipt(descriptor, params, outcome, startedAt, executionId, {
+      accounting,
+      routing: prepared.routing,
+      ...(contract ? { outcome: { contract } } : {}),
+    }),
+  };
 }

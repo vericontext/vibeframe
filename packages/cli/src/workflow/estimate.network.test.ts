@@ -4,8 +4,11 @@
  * `estimateOperation` gives the same request, local and mock steps and
  * approval gates cost zero, an unpriced step is unknown (not zero) and makes
  * the total a lower bound, and the budget is compared in bigint money.
- * Nothing reaches the network, no job store is created and no file is
- * written.
+ * A step's outcome contract is priced with it: the step's `maxUsd` is every
+ * attempt the contract allows, capped by its maxSpendUsd, `maxTotalUsd`
+ * sums those, and a first attempt over maxSpendUsd is refused with the
+ * step named. Nothing reaches the network, no job store is created and no
+ * file is written.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -158,6 +161,48 @@ describe("estimateWorkflow", () => {
     const clip = result.estimate.steps.find((step) => step.id === "clip");
     expect(clip).toMatchObject({ provider: "grok", estimate: { status: "unknown" } });
     expect(result.estimate).toMatchObject({ totalUsd: "0.00", unknownSteps: ["clip"], lowerBound: true, budget: null });
+    expectNothingHappened();
+  });
+
+  it("accounts for a step's outcome contract: every allowed attempt, capped by its maxSpendUsd", async () => {
+    const contract = await estimateOperation({ operation: "video.generate", params: VIDEO_PARAMS }, ctx);
+    if (!contract.ok || contract.estimate.estimate.usd === undefined) throw new Error("expected a priced video request");
+    const one = parseUsd(contract.estimate.estimate.usd);
+    const three = one * 3n;
+    const cap = formatUsd(one * 2n);
+    const definition = {
+      version: 1,
+      name: "contracted clips",
+      steps: [
+        { id: "a", operation: "video.generate", params: VIDEO_PARAMS, outcome: { attempts: { max: 3 } } },
+        { id: "b", operation: "video.generate", params: { ...VIDEO_PARAMS, prompt: "a second boat" }, outcome: { attempts: { max: 3 }, maxSpendUsd: cap } },
+        { id: "c", operation: "video.generate", params: { ...VIDEO_PARAMS, prompt: "a third boat" } },
+      ],
+    };
+    const result = await estimateWorkflow(await validated(definition), ctx);
+    if (!result.ok) throw new Error(result.failure.error);
+    const byId = Object.fromEntries(result.estimate.steps.map((step) => [step.id, step]));
+    expect(byId.a.estimate).toEqual(contract.estimate.estimate);
+    expect(byId.a.maxUsd).toBe(formatUsd(three));
+    expect(byId.b.maxUsd).toBe(cap);
+    expect(byId.c).not.toHaveProperty("maxUsd");
+    // The total stays on the first attempts; the worst case is beside it.
+    expect(result.estimate.totalUsd).toBe(formatUsd(one * 3n));
+    expect(result.estimate.maxTotalUsd).toBe(formatUsd(add(add(three, parseUsd(cap)), one)));
+    expectNothingHappened();
+
+    // A workflow without a contract has no worst case to report.
+    const plain = await estimateWorkflow(await validated({ ...definition, steps: [definition.steps[2]] }), ctx);
+    if (!plain.ok) throw new Error(plain.failure.error);
+    expect(plain.estimate).not.toHaveProperty("maxTotalUsd");
+  });
+
+  it("refuses a step whose first attempt is over its outcome contract's maxSpendUsd, naming it", async () => {
+    const definition = { version: 1, name: "over the contract", steps: [{ id: "clip", operation: "video.generate", params: VIDEO_PARAMS, outcome: { maxSpendUsd: "0.000001" } }] };
+    const result = await estimateWorkflow(await validated(definition), ctx);
+    if (result.ok) throw new Error("expected a refusal");
+    expect(result.failure.code).toBe("POLICY_DENIED");
+    expect(result.failure.data).toMatchObject({ step: "clip", rule: "outcome_max_spend", maxSpendUsd: "0.000001" });
     expectNothingHappened();
   });
 

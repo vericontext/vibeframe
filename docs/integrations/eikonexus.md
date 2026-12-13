@@ -14,7 +14,7 @@ Everything goes over the versioned HTTP execution API that [the execution API pa
 **Status.**
 The real Eikonexus application has not been integrated with VibeFrame, and nothing here was run against it.
 The stand-in for it is the example client in `examples/eikonexus-integration/`, which uses only HTTP and Node built-ins.
-No remote host was used: every example below was captured on one machine, with the runtime and the client in separate processes and separate directories, and with the mock provider or simulated providers, so no provider was paid.
+Every example below was captured on one machine, with the runtime and the client in separate processes and separate directories, and with the mock provider or simulated providers, so no provider was paid.
 The design decisions are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md), and the tests behind each claim are in [the M6 section of the implementation status](../development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation).
 
 ## Architecture and ownership
@@ -168,6 +168,9 @@ Neither creates a job or writes a file, and caller context does not change eithe
 BODY=$(echo "$REQ" | jq -c '. + {caller:{application:"eikonexus",correlationId:"shot-0042",externalProjectRef:"projects/harbor film/scene 3"}}')
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -H "Idempotency-Key: shot-0042-take-1" -d "$BODY" "$URL/v1/jobs"
 ```
+
+An `output` in a job's params names a file in the job's runtime-owned workspace (`cwd` below), never a path of the application's.
+A job may leave it out: the result is then kept only in the artifact store and comes back by download, which is what the [example client](../../examples/eikonexus-integration) does, for a remote provider and for the free `mock` provider alike.
 
 The answer is 201 with the job; this is the start of it, and the rest is the request, history, cost and routing fields of [the execution API page](../execution-api.md):
 
@@ -619,7 +622,7 @@ When the runtime cannot be reached at all there is no HTTP answer: the connectio
 ## Remote operation
 
 The runtime can run on another machine than the application, for example a workstation with GPUs or a small server that holds the provider keys.
-This was verified only with the runtime and its clients as separate processes on one machine; it has not been verified against a runtime on a real remote host.
+The tests run the runtime and its clients as separate processes on one machine. It was also checked once by hand with the runtime on a second Mac reached over Tailscale, on the mock provider only: authentication and the web page refusal, the two tokens, `vibe job --runtime-url`, caller context and correlation, a client that leaves and another that collects, download by hash and event resume all behaved as on one machine.
 
 ### On the runtime host
 
@@ -762,5 +765,5 @@ Press Ctrl-C in each runtime's terminal.
 ## What was verified
 
 Everything on this page ran on one machine: the runtime and the client were separate processes with separate state and working directories, connected over loopback, on the mock provider or the fixture's simulated providers.
-Nothing here was verified against a live provider, against a runtime on a real remote host, or with the real Eikonexus application, which has not been integrated.
+Nothing here was verified against a live provider or with the real Eikonexus application, which has not been integrated; a runtime on another host was checked once by hand, on the mock provider only.
 The tests behind each claim are in [the M6 section of the implementation status](../development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation).

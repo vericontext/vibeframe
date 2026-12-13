@@ -8,7 +8,7 @@
  *   node client.mjs run            the whole flow, step by step
  *   node client.mjs leave          upload, submit (and approve), print the job id and exit while it runs
  *   node client.mjs collect        find the job by correlation id, wait for it, download it, print its receipt
- *   node client.mjs check-receipt <file>   run the receipt version check on a saved receipt
+ *   node client.mjs check-receipt <file>   run the receipt version check on a saved receipt and print its status
  *
  * Options (each also read from the environment variable in brackets):
  *
@@ -31,7 +31,7 @@ import { parseArgs } from "node:util";
 import { deflateSync } from "node:zlib";
 
 import { ApiError, createApi } from "./api.mjs";
-import { checkReceiptVersion, matchReceipt, outputOf, unwrapReceipt } from "./receipt.mjs";
+import { checkReceiptVersion, matchReceipt, outcomeSummary, outputOf, receiptSucceeded, requireSucceeded, unwrapReceipt } from "./receipt.mjs";
 
 const APPLICATION = "eikonexus-integration-example";
 const MODES = ["run", "leave", "collect", "check-receipt"];
@@ -178,6 +178,10 @@ async function receiptOf(api, jobId) {
   const receipt = unwrapReceipt(wrapped);
   const version = checkReceiptVersion(receipt);
   say("receipt", `${receipt.executionId} for job ${jobId}: schemaVersion ${version}, ${receipt.status}, ${receipt.provider}/${receipt.model}, $${receipt.cost.usd} (${receipt.cost.basis})`);
+  const outcome = outcomeSummary(receipt);
+  if (outcome) say("outcome", outcome);
+  // A partial receipt (whole output that misses its outcome contract) is not a success, any more than a failed one.
+  requireSucceeded(receipt);
   return receipt;
 }
 
@@ -223,16 +227,37 @@ async function run(values) {
   await requireCompleted(api, job.id, state);
 
   const second = await submit(api, request, { ...caller, externalProjectRef: `${projectRef}/discarded` }, "submit-second");
-  const { job: cancelling } = await api.request("POST", `/v1/jobs/${encodeURIComponent(second.id)}/cancel`, { body: {} });
-  say("cancel", `job ${second.id} asked to cancel, now ${cancelling.state}`);
-  const ended = await followJob(api, second.id);
-  if (ended !== "cancelled") throw new ApiError("JOB_NOT_CANCELLED", `Job ${second.id} ended ${ended}, not cancelled.`);
-  say("cancelled", `job ${second.id} is cancelled`);
+  const cancelled = await cancel(api, second.id);
 
   const receipt = await receiptOf(api, job.id);
   await downloadOutput(api, job.id, receipt);
   correlate(receipt, correlationId, runtimeId);
-  say("done", `job ${job.id} completed and verified; job ${second.id} cancelled`);
+  say("done", `job ${job.id} completed and verified; job ${second.id} ${cancelled ? "cancelled" : "could not be cancelled"}`);
+}
+
+/**
+ * Cancel a job and follow it to its end; true when it ended cancelled.
+ * Whether a job can be cancelled depends on its state: one waiting for
+ * approval or for a remote provider can, one the runtime is already
+ * running on its own machine (the free mock provider starts at once) is
+ * refused with JOB_NOT_CANCELLABLE. That refusal is reported, not treated
+ * as a failure of the flow.
+ */
+async function cancel(api, jobId) {
+  try {
+    const { job: cancelling } = await api.request("POST", `/v1/jobs/${encodeURIComponent(jobId)}/cancel`, { body: {} });
+    say("cancel", `job ${jobId} asked to cancel, now ${cancelling.state}`);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "JOB_NOT_CANCELLABLE") throw error;
+    say("cancel", `job ${jobId} was refused: ${error.message} It is followed to its end instead.`);
+    const ended = await followJob(api, jobId);
+    say("not-cancelled", `job ${jobId} ended ${ended}`);
+    return false;
+  }
+  const ended = await followJob(api, jobId);
+  if (ended !== "cancelled") throw new ApiError("JOB_NOT_CANCELLED", `Job ${jobId} ended ${ended}, not cancelled.`);
+  say("cancelled", `job ${jobId} is cancelled`);
+  return true;
 }
 
 async function leave(values) {
@@ -279,8 +304,12 @@ async function checkReceiptFile(file) {
   } catch (error) {
     throw new ApiError("RECEIPT_INVALID", `Cannot read ${file} as JSON: ${error instanceof Error ? error.message : String(error)}.`);
   }
-  const version = checkReceiptVersion(unwrapReceipt(parsed));
+  const receipt = unwrapReceipt(parsed);
+  const version = checkReceiptVersion(receipt);
   say("check-receipt", `${file} has schemaVersion ${version}, which this client supports`);
+  say("status", `${receipt.status}, ${receiptSucceeded(receipt) ? "a success" : "not a success"}`);
+  const outcome = outcomeSummary(receipt);
+  if (outcome) say("outcome", outcome);
 }
 
 async function main() {

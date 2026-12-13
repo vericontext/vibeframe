@@ -26,6 +26,12 @@
  * resubmitted. A run whose remaining work waits only for approval is
  * `waiting_approval`; only the CLI approves.
  *
+ * A step with an outcome contract hands it to its job, whose improvement
+ * loop (runtime/engine.ts) makes the attempts the contract allows, so the
+ * step's `retry.maxAttempts` is not applied to it. A job whose artifact
+ * misses the contract ends `failed` (OUTCOME_UNMET): the step fails, its
+ * dependents do not run on that artifact, and the run does not complete.
+ *
  * `resume` continues a run that ended without completing, keeping what
  * already succeeded: a completed step whose request is unchanged, whose
  * input files still hash to what was recorded when it was submitted, and
@@ -44,7 +50,7 @@ import { resolve } from "node:path";
 
 import { jobError, policyError, providerFailure, workflowError, type StructuredError, type WorkflowErrorCode } from "../commands/output.js";
 import { getCapability } from "../execution/capabilities.js";
-import { hashJobRequest, type Job, type JobError, type JobStore, type JobVia } from "../jobs/store.js";
+import { hashJobRequest, type Job, type JobError, type JobRequest, type JobStore, type JobVia } from "../jobs/store.js";
 import { newWorkflowRunId, type WorkflowRunError, type WorkflowRunRecord, type WorkflowRunStatus, type WorkflowStepState, type WorkflowStepStatus } from "../jobs/workflow-runs.js";
 import { JOB_REJECTED, type EngineResult, type JobEngine } from "../runtime/engine.js";
 import { hashFile } from "../takes/take.js";
@@ -203,6 +209,11 @@ function sameInputHashes(recorded: Record<string, string> | undefined, current: 
   const before = recorded ?? {};
   const names = Object.keys(current);
   return names.length === Object.keys(before).length && names.every((name) => before[name] === current[name]);
+}
+
+/** The job request a step's resolved params make: its operation, params, directory and outcome contract. */
+function stepRequest(step: NormalizedStep, params: Record<string, unknown>, cwd: string, via: JobVia): JobRequest {
+  return { operation: step.operation, params, cwd, via, ...(step.outcome !== undefined ? { outcome: step.outcome } : {}) };
 }
 
 /** True when a provider failure of this kind may succeed if tried again. */
@@ -447,7 +458,7 @@ class Orchestrator implements WorkflowOrchestrator {
     const unchanged = async (step: NormalizedStep, old: WorkflowStepState): Promise<boolean> => {
       const resolved = resolveParams(step, inputs, readable);
       if (!resolved.ok) return false;
-      if (hashJobRequest({ operation: step.operation, params: resolved.params, cwd, via: run.via }) !== old.requestHash) return false;
+      if (hashJobRequest(stepRequest(step, resolved.params, cwd, run.via)) !== old.requestHash) return false;
       return sameInputHashes(old.inputHashes, await inputHashesOf(step.operation, resolved.params, cwd));
     };
     const supersede = (old: WorkflowStepState | undefined, jobId: string): WorkflowStepState => ({
@@ -762,8 +773,9 @@ class Orchestrator implements WorkflowOrchestrator {
     return Object.values(run.steps).some((state) => state.status === "failed" || state.status === "unknown" || state.status === "rejected");
   }
 
+  /** A step with an outcome contract is not retried here: its job's improvement loop already made the attempts the contract allows. */
   private retries(step: NormalizedStep, job: Job): boolean {
-    return step.retry !== null && job.state === "failed" && job.attempts < step.retry.maxAttempts && retryable(job.error);
+    return step.outcome === undefined && step.retry !== null && job.state === "failed" && job.attempts < step.retry.maxAttempts && retryable(job.error);
   }
 
   /** The step's state after a retry (of its policy, or of a resume) was asked for. */
@@ -813,7 +825,7 @@ class Orchestrator implements WorkflowOrchestrator {
       );
     }
     const cwd = resolve(run.cwd);
-    const requestHash = hashJobRequest({ operation: step.operation, params, cwd, via: run.via });
+    const requestHash = hashJobRequest(stepRequest(step, params, cwd, run.via));
     const inputHashes = await inputHashesOf(step.operation, params, cwd);
     if (this.halted) return state;
     const submitted = await this.engine.submit({
@@ -823,6 +835,7 @@ class Orchestrator implements WorkflowOrchestrator {
       via: run.via,
       idempotencyKey: stepIdempotencyKey(run.id, step.id, requestHash, state.supersededJobIds?.length ?? 0),
       workflow: { runId: run.id, stepId: step.id, budgetUsd: run.budgetUsd },
+      ...(step.outcome !== undefined ? { outcome: step.outcome } : {}),
     });
     if (submitted.ok) return stateFromJob({ ...state, requestHash, inputHashes }, submitted.job, step.id);
     if (submitted.failure.code === "BUDGET_EXCEEDED") {

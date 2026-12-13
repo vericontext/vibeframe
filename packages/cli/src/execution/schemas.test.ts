@@ -103,6 +103,70 @@ describe("the committed schemas", () => {
     expect(validateRequest({ ...request, routing: "cheapest" })).toBe(false);
   });
 
+  it("validate the outcome member of a request and reject unknown members and values", () => {
+    const request = { operation: "video.generate", params: { prompt: "x" } };
+    expectValid(validateRequest, { ...request, outcome: {} });
+    expectValid(validateRequest, {
+      ...request,
+      outcome: {
+        requirements: { format: "video/mp4", resolution: { width: 1280, height: 720 }, aspectRatio: "16:9", durationSeconds: { min: 4, max: 6 }, audio: "required", artifactCount: 1 },
+        attempts: { max: 3 },
+        maxSpendUsd: "1.50",
+        semantic: { evaluator: "mock" },
+      },
+    });
+    expectValid(validateRequest, { ...request, outcome: { requirements: { durationSeconds: { max: 6 } } } });
+    expect(validateRequest({ ...request, outcome: { quality: "best" } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { requirements: { fps: 24 } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { requirements: { durationSeconds: {} } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { requirements: { audio: "yes" } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { requirements: { aspectRatio: "16/9" } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { requirements: { resolution: { width: 0, height: 1 } } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { attempts: { max: 11 } } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { attempts: {} } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { maxSpendUsd: 1.5 } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: { semantic: {} } })).toBe(false);
+    expect(validateRequest({ ...request, outcome: "strict" })).toBe(false);
+  });
+
+  it.skipIf(!ffmpegToolsAvailable())("validate the outcome section and the partial status of a receipt, and reject malformed ones", async () => {
+    await receipt("image.generate", { provider: "mock", prompt: "outcome", width: 64, height: 36, output: "frame.png" });
+    const result = await executeOperation(
+      {
+        operation: "video.generate",
+        params: { provider: "mock", prompt: "outcome", image: "frame.png", output: "short.mp4", duration: 1 },
+        outcome: { requirements: { durationSeconds: { min: 4, max: 6 } }, semantic: { evaluator: "mock" } },
+      },
+      { cwd, via: "cli" },
+    );
+    if (!result.ok) throw new Error(`${result.failure.code}: ${result.failure.error}`);
+    const partial = result.receipt;
+    expect(partial.status).toBe("partial");
+    expectValid(validateReceipt, partial);
+    const outcome = partial.outcome!;
+
+    const threeVerdicts: Record<string, unknown> = { ...outcome.verdicts };
+    delete threeVerdicts.integrity;
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, verdicts: threeVerdicts } })).toBe(false);
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, stopReason: "gave_up" } })).toBe(false);
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, attempts: [] } })).toBe(false);
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, score: 0.9 } })).toBe(false);
+    expect(validateReceipt({ ...partial, status: "unmet" })).toBe(false);
+    // Every check carries what was expected and what was found.
+    const compliance = outcome.verdicts.compliance;
+    const withoutExpected: Record<string, unknown> = { ...compliance.checks[0] };
+    delete withoutExpected.expected;
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, verdicts: { ...outcome.verdicts, compliance: { ...compliance, checks: [withoutExpected] } } } })).toBe(false);
+    // A skipped verdict names its reason; a semantic result is probabilistic and names its evaluator.
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, verdicts: { ...outcome.verdicts, compliance: { status: "skipped", checks: [] } } } })).toBe(false);
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, semantic: { status: "passed", reason: "x" } } })).toBe(false);
+    // The attempt evidence carries cost in decimal-string USD.
+    const attempt = outcome.attempts[0];
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, attempts: [{ ...attempt, cost: { ...attempt.cost, usd: 0 } }] } })).toBe(false);
+    expectValid(validateReceipt, { ...partial, outcome: { ...outcome, stopReason: "budget_exhausted", stopDetail: { estimateUsd: "0.40", remainingUsd: "0.10" } } });
+    expect(validateReceipt({ ...partial, outcome: { ...outcome, stopReason: "budget_exhausted", stopDetail: { estimateUsd: 0.4 } } })).toBe(false);
+  });
+
   it("validate the routing decision of a routed receipt and of a refusal, and reject malformed ones", async () => {
     const mock = await receipt("image.generate", { provider: "mock", prompt: "routing", width: 8, height: 8, output: "r.png" });
     const routing = mock.routing;
