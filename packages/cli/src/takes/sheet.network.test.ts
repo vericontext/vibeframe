@@ -94,7 +94,8 @@ const pngSize = (path: string) => {
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 };
 
-describe.skipIf(!hasFfmpeg)("take sheet", () => {
+// Each test renders a contact sheet with FFmpeg: about a second on a laptop, past the default 5 s on a shared CI runner.
+describe.skipIf(!hasFfmpeg)("take sheet", { timeout: 30_000 }, () => {
   it("lays out one row per take, beats in order, and marks the one in the slot", async () => {
     await threeTakes();
     const sheet = (await executeTakeSheet({ cwd: projectDir })) as TakeSheetResult;
