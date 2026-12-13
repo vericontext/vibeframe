@@ -1660,6 +1660,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `d
 | --- | --- | --- |
 | With `attempts.max` 2 and an output that keeps failing, the provider gets exactly 2 submits, the receipt holds both attempts' evidence with their checks, the stop reason is `attempts_exhausted`, the job is `failed`, and its events record each evaluation, the queued attempt and the stop. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-5: with attempts.max 2 and a persistent failure, stops after exactly 2 submissions with the evidence of both" |
 | A user retry of a job whose attempts reached `attempts.max` is refused with `JOB_NOT_RETRYABLE`. | LOCAL-INTEGRATION-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "the mock provider's local attempts replace the output the attempt before delivered, and a user retry respects attempts.max" |
+| A user retry of a job that stopped as `budget_exhausted` is refused against what remains of `outcome.maxSpendUsd`, not the whole limit, with nothing sent or reserved. | MOCK-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "AC-6: a user retry after budget_exhausted is refused against what remains of outcome.maxSpendUsd, with nothing sent or reserved" |
 | Live with the keyless mock, `vibe job submit` with attempts max 2 and `vibe job inspect --json` show two attempts of evidence and a job that is not completed. | UNVERIFIED | The tester runs it ([the execution API page](../execution-api.md#two-attempts-in-a-job) has the commands); this ledger records no result |
 
 #### AC-6: the contract's spend limit
@@ -1807,7 +1808,6 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `d
 - The stalled rule compares an attempt with the one before it only, so a provider whose failures alternate keeps trying until the attempt limit.
 - The mock video provider returns the same clip every time, so on the mock alone an improvement loop either stops as `not_retryable` (when the request states the `duration` the clip measures), `attempts_exhausted` or `stalled`; an attempt that meets the contract after one that missed is shown only on the fake provider network.
 - Approving an improvement attempt over HTTP, and through `vibe workflow approve` for a workflow step, go through the same engine approval as the CLI path, but no test of their own covers them.
-- `vibe job submit --wait` exits 0 whatever state the job ends in, as it did before M8; read `data.job.state` or the receipt's `status`.
 - Everything is verified on the mock providers, the fake provider network, loopback sockets and local FFmpeg on one machine; no live provider, real evaluator or remote host was used.
 
 ### Not built in M8
@@ -1842,7 +1842,7 @@ vibe operation validate video.generate --params '{"provider":"mock","prompt":"x"
 # Two attempts in a durable job, with the evidence of both (start the runtime in a second terminal first).
 vibe runtime start --state-dir "$SCRATCH/state" --api-port 8787 --json
 vibe job submit video.generate --state-dir "$SCRATCH/state" --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","output":"retry.mp4"}' \
-  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json
+  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json   # ends failed: exits 1 with JOB_NOT_COMPLETED, the job in data.job
 vibe job inspect <jobId> --state-dir "$SCRATCH/state" --json
 
 # The outcome workflow: validated, estimated with its worst case, and run.
@@ -1889,3 +1889,15 @@ The specification asks for adaptive behavior only when enough reliable evidence 
 
 Where the next run should begin: Milestone 9's unbuilt parts, starting with secure remote runtime configuration and a verification of the runtime on a real second host (the security boundaries, client disconnection and artifact transfer across machines), followed by a live verification of M1 to M8 against real providers under explicit spending approval from the user.
 Milestone 10 should start only after those runs have produced receipts worth learning from, beginning with read-only reports over the recorded evidence before any adaptive routing.
+
+### Fixes after the M8 gate
+
+The M8 review left three non-blocking findings open at the gate, and the judge noted that `vibe job submit --wait` exited 0 for a job that ended failed.
+The stall and `--wait` rows have tests that failed on the gated code and pass now; the replacement row is tested on the new helper that replaced the hidden sibling file, and the last row is the ledger alone.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| Two identical retryable provider refusals in a row (for example two rate-limit answers) are not a stall: an attempt whose execution failed produced no artifact to measure, and the loop goes on to the attempt limit. | MOCK-VERIFIED | `runtime/outcome-loop.ffmpeg.test.ts`: "two identical retryable refusals in a row are not a stall: the loop goes on to the attempt limit" |
+| An attempt that may replace an earlier attempt's delivered output keeps the earlier bytes in the artifact store and puts nothing beside the user's file, so a runtime that dies mid-attempt leaves no hidden file in the user's directory; the bytes are copied back from the store when the attempt writes nothing or throws. | UNIT-VERIFIED | `runtime/replace-output.test.ts` |
+| `vibe job submit --wait` exits 1 with `JOB_NOT_COMPLETED`, the job in `data.job`, when the job ends failed, cancelled or with an unknown outcome, locally and over HTTP, as `vibe workflow ... --wait` does for a run. | LOCAL-INTEGRATION-VERIFIED | `api/cli-remote.test.ts`: "exits with JOB_NOT_COMPLETED from submit --wait when the job ends failed, locally and over HTTP, with the job in data" |
+| The user-retry spend-limit refusal has its own ledger row (above, in the M8 done-when ledger). | UNVERIFIED | Ledger only |

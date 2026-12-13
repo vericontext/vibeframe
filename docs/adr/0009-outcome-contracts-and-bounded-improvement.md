@@ -160,6 +160,7 @@ The stop reasons are `outcome_met`, `attempts_exhausted`, `budget_exhausted`, `n
 
 An attempt's failure signature is the sorted list of its failed checks, each written as `verdict:name=actual`, across all four verdicts.
 An attempt is stalled when its signature is not empty and equals the signature of the attempt immediately before it: the same checks failed with the same measured values.
+An attempt whose execution failed (a provider refusal, such as two rate-limit answers in a row) is never compared: it produced no artifact to measure, and whether it is tried again is decided by its failure kind and the attempt limit.
 A failed run counts too, since its execution check records the error code and kind as its actual value.
 One earlier attempt is compared, not the whole history, so an alternating pattern is not detected as stalled; the attempt limit still bounds it.
 

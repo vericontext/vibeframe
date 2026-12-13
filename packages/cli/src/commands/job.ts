@@ -59,7 +59,7 @@ import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
 import { addOutcomeOptions, jobOutcomeLines, outcomeFromFlags, outcomeLines, type OutcomeFlags } from "./_shared/outcome-options.js";
 import { addRoutingOptions, exitWithRefusal, routingFromFlags, routingLines, type RoutingFlags } from "./_shared/routing-options.js";
-import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
+import { exitWithError, failureFromError, isJsonMode, jobError, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
 import type { RuntimeTarget } from "../api/client.js";
 import { RUNTIME_PROFILE_ENV, resolveRuntimeProfile } from "../config/runtime-profiles.js";
 import type { CallerContext } from "../execution/contract.js";
@@ -308,13 +308,16 @@ Examples:
   $ vibe job reject job_abc123 --reason "too expensive for a draft"
 `);
 
+/** The states `submit --wait` ends in that are not success: it exits with JOB_NOT_COMPLETED. */
+const NOT_COMPLETED: ReadonlySet<string> = new Set(["failed", "cancelled", "unknown_external_state"]);
+
 const submitCommand = jobCommand
   .command("submit")
   .description("Submit an operation as a durable job to the running runtime")
   .argument("<operation>", "Operation id, e.g. image.generate or video.generate")
   .option("--params <json>", "Operation parameters as a JSON object")
   .option("--idempotency-key <key>", "Same key and request returns the existing job; same key with a different request is refused")
-  .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state")
+  .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state; a job that ends failed, cancelled or unknown exits 1 with JOB_NOT_COMPLETED and the job in data")
   .option("--caller-application <name>", "Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt")
   .option("--caller-correlation-id <id>", "Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it")
   .option("--caller-project-ref <ref>", "Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted")
@@ -348,6 +351,18 @@ addOutcomeOptions(addRoutingOptions(submitCommand)).action(async (operation: str
     }),
   );
   const { job, replay, stateDir, waitTimedOut, runtimeUrl } = result;
+  if (options.wait && !waitTimedOut && NOT_COMPLETED.has(job.state)) {
+    // As `vibe workflow ... --wait` does: a job that ended without completing is an error exit, with the job in data.
+    if (!isJsonMode()) printJob(job);
+    exitWithError(
+      jobError(
+        "JOB_NOT_COMPLETED",
+        `Job ${job.id} ended ${job.state}${job.error ? `: ${job.error.code}: ${job.error.message}` : "."}`,
+        `See why with: vibe job inspect ${job.id}${targetHint(options, result)}`,
+        { job, replay, stateDir, ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+      ),
+    );
+  }
   if (isJsonMode()) {
     // Submitting charges nothing: the runtime runs the job and records its cost on the job.
     outputSuccess({

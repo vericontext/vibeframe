@@ -366,6 +366,17 @@ describe.skipIf(!ffmpegToolsAvailable())("the bounded improvement loop", () => {
       expect(outcome.stopReason).toBe("outcome_met");
       expect(outcome.attempts.map((a) => a.verdicts.execution.status)).toEqual(["failed", "passed"]);
     });
+
+    it("two identical retryable refusals in a row are not a stall: the loop goes on to the attempt limit", async () => {
+      const sim = simulate({ submits: ["rate-limited", "rate-limited"], video: clip.whole });
+      const id = await submit({ ...UNMET, attempts: { max: 3 } });
+      const job = await drive(id);
+      expect(sim.counts.grok.submits).toBe(3);
+      expect(job.state).toBe("completed");
+      const outcome = receiptOf(job).outcome!;
+      expect(outcome.stopReason).toBe("outcome_met");
+      expect(outcome.attempts.map((a) => a.verdicts.execution.status)).toEqual(["failed", "failed", "passed"]);
+    });
   });
 
   it("AC-9: the identical failing artifact every time stops as stalled before the attempt limit", async () => {

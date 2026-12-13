@@ -2801,7 +2801,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
         "type": "string",
       },
       "wait": {
-        "description": "Wait until the job is finished (or its outcome is unknown) and print its final state",
+        "description": "Wait until the job is finished (or its outcome is unknown) and print its final state; a job that ends failed, cancelled or unknown exits 1 with JOB_NOT_COMPLETED and the job in data",
         "type": "boolean",
       },
     },

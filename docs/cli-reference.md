@@ -1955,7 +1955,7 @@ Cost tier: `high`
 - `operation` _(string)_ **required** - Operation id, e.g. image.generate or video.generate
 - `params` _(string)_ - Operation parameters as a JSON object
 - `idempotencyKey` _(string)_ - Same key and request returns the existing job; same key with a different request is refused
-- `wait` _(boolean)_ - Wait until the job is finished (or its outcome is unknown) and print its final state
+- `wait` _(boolean)_ - Wait until the job is finished (or its outcome is unknown) and print its final state; a job that ends failed, cancelled or unknown exits 1 with JOB_NOT_COMPLETED and the job in data
 - `callerApplication` _(string)_ - Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt
 - `callerCorrelationId` _(string)_ - Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it
 - `callerProjectRef` _(string)_ - Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted

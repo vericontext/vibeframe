@@ -147,8 +147,9 @@ import { evaluatePolicy, loadPolicy, type ExecutionPolicy } from "../policy/poli
 import { settleSubmittedTake } from "../takes/settle.js";
 import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
 import { ApiKeyError } from "../utils/api-key-error.js";
-import { confinedTarget, confirmLanded, occupied } from "../utils/path-confine.js";
+import { confinedTarget, confirmLanded } from "../utils/path-confine.js";
 import { MAX_STEP_ATTEMPTS } from "../workflow/types.js";
+import { replaceDuring, type ReplaceableOutput } from "./replace-output.js";
 
 export const RUNTIME_INTERRUPTED = "RUNTIME_INTERRUPTED";
 export const EXTERNAL_STATE_UNKNOWN = "EXTERNAL_STATE_UNKNOWN";
@@ -577,9 +578,15 @@ function failedChecks(evidence: AttemptEvidence): string[] {
   return VERDICT_ORDER.flatMap((verdict) => evidence.verdicts[verdict].checks.filter((c) => c.status === "failed").map((c) => `${verdict}.${c.name}`));
 }
 
-/** True when `evidence` failed exactly as `previous` did: the same failed checks with the same measured values. */
+/**
+ * True when `evidence` failed exactly as `previous` did: the same failed
+ * checks with the same measured values. An attempt whose execution itself
+ * failed (a provider refusal such as a rate limit) produced no artifact to
+ * measure, so it is never a stall: whether it is tried again is the failure
+ * kind's and the attempt limit's call.
+ */
 function stalledOn(previous: AttemptEvidence | undefined, evidence: AttemptEvidence): boolean {
-  if (!previous) return false;
+  if (!previous || evidence.verdicts.execution.status === "failed" || previous.verdicts.execution.status === "failed") return false;
   const now = failedSignature(evidence);
   return now.length > 0 && JSON.stringify(now) === JSON.stringify(failedSignature(previous));
 }
@@ -1078,7 +1085,7 @@ class Engine implements JobEngine {
     let outcome: Outcome;
     try {
       // A later attempt under an outcome contract may replace the output an earlier one delivered.
-      outcome = await this.replacing(this.replaceableOutput(job), () => prepared.run());
+      outcome = await replaceDuring(this.stateDir, this.replaceableOutput(job), () => prepared.run());
     } catch (error) {
       this.check();
       // A missing key is refused before anything is sent; any other failure may have followed a paid call.
@@ -1198,38 +1205,11 @@ class Engine implements JobEngine {
    * request's output, when one of `artifacts` (an earlier attempt's) was
    * delivered there, with the hash recorded for it.
    */
-  private replaceableOutput(job: Job, artifacts: JobArtifact[] = job.artifacts): { path: string; sha256: string } | undefined {
+  private replaceableOutput(job: Job, artifacts: JobArtifact[] = job.artifacts): ReplaceableOutput | undefined {
     if (job.request.outcome === undefined || typeof job.request.params.output !== "string") return undefined;
     const output = resolve(job.request.cwd, job.request.params.output);
     const delivered = artifacts.find((artifact) => resolve(artifact.path) === output);
-    return delivered ? { path: output, sha256: delivered.hash.value } : undefined;
-  }
-
-  /**
-   * Run a sync attempt that may replace the file an earlier attempt
-   * delivered: the file is set aside while it still holds the recorded
-   * bytes, and put back when the attempt wrote nothing there (it is kept in
-   * the artifact store either way).
-   */
-  private async replacing<T>(replace: { path: string; sha256: string } | undefined, run: () => Promise<T>): Promise<T> {
-    if (!replace) return run();
-    let aside: string | undefined;
-    try {
-      if ((await lstat(replace.path)).isFile() && (await hashFile(replace.path)).sha256 === replace.sha256) {
-        aside = join(dirname(replace.path), `.${basename(replace.path)}.previous-${randomBytes(4).toString("hex")}`);
-        await rename(replace.path, aside);
-      }
-    } catch {
-      // Nothing there to set aside: the attempt writes a new file.
-    }
-    try {
-      return await run();
-    } finally {
-      if (aside !== undefined) {
-        if (occupied(replace.path)) await rm(aside, { force: true });
-        else await rename(aside, replace.path);
-      }
-    }
+    return delivered ? { path: output, sha256: delivered.hash.value, bytes: delivered.bytes, mimeType: delivered.mimeType } : undefined;
   }
 
   /**

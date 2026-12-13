@@ -312,4 +312,23 @@ describe("vibe job with --runtime-url", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "exits with JOB_NOT_COMPLETED from submit --wait when the job ends failed, locally and over HTTP, with the job in data",
+    async () => {
+      // The mock writes the size the params ask, so an outcome that requires another can never be met.
+      const unmet = JSON.stringify({ requirements: { resolution: { width: 1280, height: 720 } }, attempts: { max: 2 } });
+      for (const [where, output, extra] of [
+        ["local", "unmet-local.png", []],
+        ["remote", "unmet-remote.png", byUrl()],
+      ] as const) {
+        const result = await run(where, ["job", "submit", "image.generate", "--params", mockParams(output), "--outcome", unmet, "--wait", ...extra]);
+        expect(result.code, result.stdout).toBe(1);
+        const failure = JSON.parse(result.stderr) as { success: boolean; code: string; data: { job: Job } };
+        expect(failure).toMatchObject({ success: false, code: "JOB_NOT_COMPLETED" });
+        expect(failure.data.job).toMatchObject({ state: "failed", error: { code: "OUTCOME_UNMET" } });
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

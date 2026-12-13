@@ -247,7 +247,7 @@ After each attempt the job stops, in this order, when:
 1. the outcome is met (`outcome_met`);
 2. `attempts.max`, or the policy's lower `maxAttempts`, is reached (`attempts_exhausted`);
 3. the failure would not change by trying again, or the provider may already have billed it (`not_retryable`), including a requirement the step's own params rule out, such as `duration: 2` against a range of 4 to 6 seconds;
-4. the attempt failed with the same checks and the same measurements as the one before (`stalled`);
+4. the attempt produced an artifact that failed with the same checks and the same measurements as the one before (`stalled`; a provider refusal such as a rate limit is never a stall);
 5. the next attempt does not fit what is left of `maxSpendUsd`, the run's `budget` or the shared spend limit (`budget_exhausted`).
 
 Otherwise the same request runs again, unchanged: the prompt and params are never rewritten, and an unmet requirement never moves the step to another provider.

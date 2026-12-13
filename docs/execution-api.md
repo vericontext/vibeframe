@@ -496,7 +496,7 @@ After every attempt the runtime checks, in this order, and the first that applie
 2. The attempt limit is reached: `attempts.max`, or the policy's `maxAttempts` when it is lower (`attempts_exhausted`).
 3. A routed request whose attempt failed with a retryable provider error falls back to the next provider as described in [Route by constraints](#route-by-constraints), under the same budget and approval rules.
 4. The failure is not retryable (`not_retryable`, with the error `kind` in `stopDetail`): a provider error kind such as `auth` or `invalid-request`, a timeout, network or provider error after the request may have reached a remote provider (it may have billed it), a policy refusal or a local failure, or an unmet requirement the request itself rules out, such as a clip that measures exactly the `duration` the request asked for.
-5. The attempt failed exactly as the one before it, the same checks with the same measured values (`stalled`).
+5. The attempt's artifact failed exactly as the one before it, the same checks with the same measured values (`stalled`); a provider refusal such as a rate limit produced no artifact and is never a stall.
 6. The next attempt's estimate does not fit what is left of `maxSpendUsd` after the settled costs of the attempts so far (`budget_exhausted`, with `estimateUsd` and `remainingUsd`).
 7. The shared spend limit or the workflow run's budget cannot reserve the next attempt (`budget_exhausted`; the job's error is `BUDGET_EXCEEDED`).
 
@@ -532,7 +532,7 @@ This request leaves `duration` out, so another attempt is not ruled out by the r
 ```sh
 RETRY=$(vibe job submit video.generate --state-dir "$STATE" \
   --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","output":"retry.mp4"}' \
-  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json | jq -r .data.job.id)
+  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json 2>&1 | jq -r .data.job.id)
 vibe job inspect "$RETRY" --state-dir "$STATE" --json \
   | jq -c '.data.job | {state, attempts, error: .error.code, stopReason: .outcome.stopReason, evidence: [.outcome.attempts[] | {attempt, compliance: .verdicts.compliance.status, duration: .verdicts.compliance.checks[0].actual, usd: .cost.usd}]}'
 ```
@@ -541,6 +541,7 @@ vibe job inspect "$RETRY" --state-dir "$STATE" --json \
 {"state":"failed","attempts":2,"error":"OUTCOME_UNMET","stopReason":"attempts_exhausted","evidence":[{"attempt":1,"compliance":"failed","duration":"2.000 s","usd":"0.00"},{"attempt":2,"compliance":"failed","duration":"2.000 s","usd":"0.00"}]}
 ```
 
+The job ends `failed`, so `--wait` exits 1 with `JOB_NOT_COMPLETED` and writes its JSON, the job in `data.job`, to stderr; `2>&1` keeps the id.
 `vibe job events "$RETRY" --state-dir "$STATE" --json` shows `outcome_evaluated` after each attempt, `improvement_attempt` when the second was queued, and `improvement_stopped` at the end.
 With `"attempts":{"max":3}` the same job stops after two attempts with `stalled`, and with `"duration":2` in its params it stops after one with `not_retryable`.
 
