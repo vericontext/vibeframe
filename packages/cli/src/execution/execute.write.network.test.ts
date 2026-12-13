@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import { FAKE_PNG, createFakeProviderNetwork, jsonResponse, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
 import { detectImageFormat } from "../utils/image-file.js";
 import { executeOperation } from "./execute.js";
@@ -32,7 +33,11 @@ let net: FakeProviderNetwork;
 let jpeg: Buffer;
 const savedEnv = { ...process.env };
 
+/** The JPEG fixture is made with FFmpeg, so these tests skip where it is not installed, as the other FFmpeg tests do. */
+const hasFfmpeg = ffmpegToolsAvailable();
+
 beforeAll(() => {
+  if (!hasFfmpeg) return;
   const dir = mkdtempSync(join(tmpdir(), "vibe-jpeg-"));
   writeFileSync(join(dir, "in.png"), FAKE_PNG);
   execFileSync("ffmpeg", ["-loglevel", "error", "-i", join(dir, "in.png"), join(dir, "out.jpg")]);
@@ -68,7 +73,7 @@ function answerWith(bytes: Buffer, meanwhile: () => void = () => undefined): voi
   });
 }
 
-describe("real-provider image.generate writes only its checked output", () => {
+describe.skipIf(!hasFfmpeg)("real-provider image.generate writes only its checked output", () => {
   it("converts in a private directory and never follows a planted <output>.source.jpg symlink", async () => {
     answerWith(jpeg);
     const victim = join(outside, "victim.jpg");
