@@ -134,6 +134,14 @@ export interface ExecutionContext {
    * to the next candidate.
    */
   excludeProviders?: string[];
+  /**
+   * A later attempt of a durable job under an outcome contract: the output
+   * an earlier attempt delivered (absolute path) and the sha256 of what it
+   * delivered there. The output check lets this attempt replace that file
+   * while it still holds exactly those bytes; any other existing file is
+   * refused as always. Set only by the job engine.
+   */
+  replaceOutput?: { path: string; sha256: string };
 }
 
 export type ArtifactMediaType = "image" | "video" | "audio" | "other";

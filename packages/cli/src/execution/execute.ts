@@ -51,8 +51,8 @@
  * a job runs it like any sync operation, and so may executeOperation.
  */
 
-import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
@@ -334,10 +334,35 @@ export function resolveFileParam(name: string, value: string, ctx: ExecutionCont
   }
 }
 
-/** Refuse an output that already exists: an operation never replaces a file. */
-export function existingOutput(operation: string, raw: string, path: string): StructuredError | undefined {
+/**
+ * Refuse an output that already exists: an operation never replaces a
+ * file. The one exception is a durable job's later attempt under an outcome
+ * contract (`replace`, from ExecutionContext.replaceOutput): it may replace
+ * the file an earlier attempt delivered, while that file is a regular file
+ * (not a link) that still holds exactly the bytes recorded for it.
+ */
+export function existingOutput(operation: string, raw: string, path: string, replace?: ExecutionContext["replaceOutput"]): StructuredError | undefined {
   if (!occupied(path)) return undefined;
+  if (replace && resolve(replace.path) === path && holdsBytes(path, replace.sha256)) return undefined;
   return usageError(`${operation} will not overwrite ${raw}: the file already exists.`, "Choose a new output path, or remove the old file first.");
+}
+
+/** True when `path` is a regular file (not a link) whose sha256 is `sha256`. */
+function holdsBytes(path: string, sha256: string): boolean {
+  try {
+    if (!lstatSync(path).isFile()) return false;
+    const hash = createHash("sha256");
+    const fd = openSync(path, "r");
+    try {
+      const chunk = Buffer.alloc(1 << 20);
+      for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) hash.update(chunk.subarray(0, read));
+    } finally {
+      closeSync(fd);
+    }
+    return hash.digest("hex") === sha256;
+  } catch {
+    return false;
+  }
 }
 
 /** True when `mime` matches one of the descriptor's accepted types (`image/*` style wildcards allowed). */
@@ -415,7 +440,7 @@ function prepareImageGenerate(target: ImageTarget, params: Params, ctx: Executio
   if (!outputMime || !IMAGE_OUTPUT_TYPES.includes(outputMime)) {
     return refuse(usageError(`image.generate writes .png, .jpg, .jpeg, or .webp, not ${params.output as string}.`));
   }
-  const exists = existingOutput("image.generate", params.output as string, output);
+  const exists = existingOutput("image.generate", params.output as string, output, ctx.replaceOutput);
   if (exists) return refuse(exists);
   const prompt = params.prompt as string;
 
@@ -568,7 +593,7 @@ function prepareOutput(operation: string, params: Params, ctx: ExecutionContext,
   const mime = mimeForExtension(output);
   if (!mime || !allowed.includes(mime)) return { failure: usageError(`${operation} cannot write ${params.output as string}: unsupported output type.`) };
   if (output === input) return { failure: usageError(`${operation} needs an output different from its input.`) };
-  const exists = existingOutput(operation, params.output as string, output);
+  const exists = existingOutput(operation, params.output as string, output, ctx.replaceOutput);
   if (exists) return { failure: exists };
   return { output, mime };
 }

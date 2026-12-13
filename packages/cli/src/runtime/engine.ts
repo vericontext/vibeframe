@@ -52,13 +52,33 @@
  * ambiguous kind keeps its handling (the provider may have billed it), and
  * a request that named its provider is never moved to another.
  *
+ * A request with an outcome contract (execution/outcome.ts) runs a
+ * bounded improvement loop here, decided in one place (`afterAttempt`)
+ * whenever an attempt ends. The attempt's evidence is appended and its
+ * reservation settled as for any job; then, in this order: the outcome is
+ * met (the job completes); the attempt limit is reached (the contract's
+ * attempts.max, the policy's maxAttempts); a routed job falls back on a
+ * provider error as above; the failure is not retryable (a non-retryable
+ * provider error kind, an ambiguous one on a remote provider, a policy or
+ * local failure, or a requirement the request's own parameter rules out);
+ * the attempt failed exactly as the one before it (stalled); the next
+ * attempt's estimate does not fit what remains of the contract's spend
+ * limit. Otherwise the same request (never rewritten) is priced and
+ * checked again, and one store commit settles this attempt, reserves the
+ * next and moves the job to queued (or waiting_approval) with reason
+ * `improve`, before anything is sent. A stopped loop ends the job
+ * `completed` only with a completed receipt; otherwise `failed`, with
+ * OUTCOME_UNMET for a partial receipt or the execution error, and the
+ * receipt records every attempt's evidence and the stop reason.
+ *
  * Nothing here sleeps: the runtime calls `tick()` on its interval, and
  * tests call `tick()` and `idle()` themselves.
  */
 
-import { constants } from "node:fs";
-import { copyFile, lstat, mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { constants, createReadStream, existsSync } from "node:fs";
+import { copyFile, lstat, mkdir, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   ProviderError,
@@ -79,7 +99,7 @@ import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
 import { failureFromError, jobError, notFoundError, policyError, providerFailure, routingError, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { executionModeOf, getCapability } from "../execution/capabilities.js";
-import type { CallerContext, ExecutionContext, ExecutionRequest, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
+import type { Artifact, CallerContext, ExecutionContext, ExecutionRequest, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
 import {
   buildReceipt,
   newExecutionId,
@@ -90,9 +110,22 @@ import {
   writeRootOf,
   type Outcome,
   type PreparedOperation,
+  type ReceiptOutcomeOptions,
 } from "../execution/execute.js";
+import {
+  VERDICT_ORDER,
+  attemptLimit,
+  parseAspectRatio,
+  type AttemptCost,
+  type AttemptEvidence,
+  type OutcomeCheck,
+  type OutcomeContract,
+  type StopDetail,
+  type StopReason,
+} from "../execution/outcome.js";
+import { ASPECT_RATIO_TOLERANCE, DURATION_TOLERANCE_SEC } from "../execution/outcome-validate.js";
 import type { RoutingDecision, RoutingFallbackStep, RoutingRequest } from "../execution/routing.js";
-import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
+import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, artifactPath, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
 import {
   JobStoreError,
@@ -100,6 +133,7 @@ import {
   type Job,
   type JobArtifact,
   type JobError,
+  type JobOutcomeState,
   type JobPatch,
   type JobRequest,
   type JobStore,
@@ -108,12 +142,13 @@ import {
   type TransitionBudget,
 } from "../jobs/store.js";
 import type { BudgetSnapshot, CostEstimate, PolicyDecision, Reservation } from "../policy/accounting.js";
-import { ZERO, compare, formatUsd, fromEstimatorUsd, parseUsd, sub } from "../policy/money.js";
+import { ZERO, add, compare, formatUsd, fromEstimatorUsd, parseUsd, sub } from "../policy/money.js";
 import { evaluatePolicy, loadPolicy, type ExecutionPolicy } from "../policy/policy.js";
 import { settleSubmittedTake } from "../takes/settle.js";
 import { globalTakeStore, hashFile, listTakes, readTake, takeStoreFor, type Take } from "../takes/take.js";
 import { ApiKeyError } from "../utils/api-key-error.js";
-import { confinedTarget, confirmLanded } from "../utils/path-confine.js";
+import { confinedTarget, confirmLanded, occupied } from "../utils/path-confine.js";
+import { MAX_STEP_ATTEMPTS } from "../workflow/types.js";
 
 export const RUNTIME_INTERRUPTED = "RUNTIME_INTERRUPTED";
 export const EXTERNAL_STATE_UNKNOWN = "EXTERNAL_STATE_UNKNOWN";
@@ -122,6 +157,8 @@ export const OUTPUT_DELIVERY_FAILED = "OUTPUT_DELIVERY_FAILED";
 export const PROVIDER_JOB_FAILED = "PROVIDER_JOB_FAILED";
 /** The error of a job someone rejected while it waited for approval. */
 export const JOB_REJECTED = "JOB_REJECTED";
+/** The error of a job whose artifacts are whole but miss its outcome contract when its loop stops. */
+export const OUTCOME_UNMET = "OUTCOME_UNMET";
 
 /**
  * Failures after the provider finished the job. `job retry` on one goes
@@ -137,6 +174,17 @@ const AMBIGUOUS_KINDS: ReadonlySet<string> = new Set(["timeout", "network", "pro
 function retryableKind(kind: string): boolean {
   return new ProviderError({ kind: kind as ProviderErrorKind, provider: "", message: "" }).retryable;
 }
+
+/**
+ * Failures of an attempt under an outcome contract that another attempt of
+ * the same request may not repeat: an output that is not whole media, one
+ * that failed technical validation, and a provider job the provider
+ * reported failed (with no non-retryable kind).
+ */
+const IMPROVABLE_CODES: ReadonlySet<string> = new Set(["INTEGRITY_FAILED", "VALIDATION_FAILED", PROVIDER_JOB_FAILED]);
+
+/** A cost of nothing: an attempt that sent nothing billable. */
+const NO_CHARGE: ReceiptCost = { usd: 0, currency: "USD", basis: "none", verified: false };
 
 /** The states a poll advances. */
 const POLLED_STATES: readonly JobState[] = ["waiting_external", "cancel_requested", "collecting"];
@@ -168,6 +216,13 @@ export interface JobSubmitInput {
    * request (and in its hash), and decided again at dispatch and retry.
    */
   routing?: RoutingRequest;
+  /**
+   * What the artifact must be, how many attempts may try to meet it and
+   * what they may cost together: checked by the contract (a malformed one
+   * refuses the submit), kept on the job's request (and in its hash), and
+   * enforced by the engine's improvement loop.
+   */
+  outcome?: OutcomeContract;
 }
 
 export type EngineResult<T> = ({ ok: true } & T) | { ok: false; failure: StructuredError };
@@ -348,7 +403,7 @@ function reportedCharge(cost: ReceiptCost | null | undefined): string | undefine
 }
 
 /** Close the reservation of an attempt that finished its work: at the reported charge, else at the estimate it held. */
-function settleFinished(job: Job, cost: ReceiptCost | null | undefined): TransitionBudget {
+function settleFinished(job: Job, cost: ReceiptCost | null | undefined): CloseBudget {
   const charged = reportedCharge(cost);
   if (charged !== undefined) return { settle: { usd: charged, status: "confirmed" } };
   const held = heldBy(job);
@@ -361,7 +416,7 @@ function settleFinished(job: Job, cost: ReceiptCost | null | undefined): Transit
  * without saying so, the estimate held is committed; otherwise nothing was
  * charged and the hold is released.
  */
-function settleUnfinished(job: Job, cost: ReceiptCost | null | undefined, mayHaveBeenBilled: boolean): TransitionBudget {
+function settleUnfinished(job: Job, cost: ReceiptCost | null | undefined, mayHaveBeenBilled: boolean): CloseBudget {
   const charged = reportedCharge(cost);
   if (charged !== undefined && compare(parseUsd(charged), ZERO) > 0) return { settle: { usd: charged, status: "confirmed" } };
   const held = heldBy(job);
@@ -446,9 +501,9 @@ function maxDurationError(jobId: string, seconds: number, ending: string): JobEr
   };
 }
 
-/** The execution request a job runs: its operation, params and routing member. */
-function requestOf({ operation, params, routing }: JobRequest): ExecutionRequest {
-  return { operation, params, ...(routing !== undefined ? { routing } : {}) };
+/** The execution request a job runs: its operation, params, routing member and outcome contract. */
+function requestOf({ operation, params, routing, outcome }: JobRequest): ExecutionRequest {
+  return { operation, params, ...(routing !== undefined ? { routing } : {}), ...(outcome !== undefined ? { outcome } : {}) };
 }
 
 /** The providers a job already fell back from: routing treats each as not eligible. */
@@ -493,6 +548,120 @@ function byAge(a: Job, b: Job): number {
   return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1;
 }
 
+// ── the improvement loop's rules ───────────────────────────────────────────
+
+/** How an attempt's hold is closed: settled at what it cost, or released. */
+type CloseBudget = Extract<TransitionBudget, { settle: unknown } | { release: true }>;
+
+/**
+ * Where an attempt's cost ended up, as its evidence records it: what the
+ * budget step closing its hold settles (`accountingFor`), and nothing when
+ * the step releases a hold because the attempt was not billed.
+ */
+function attemptCost(job: Job, cost: ReceiptCost, budget: CloseBudget): AttemptCost {
+  if ("release" in budget && heldBy(job) !== undefined) {
+    return { status: "confirmed", usd: formatUsd(ZERO), basis: cost.basis === "reported" || cost.basis === "metered" ? cost.basis : "none" };
+  }
+  const accounted = accountingFor(job, cost, budget).cost;
+  const status = accounted.status === "confirmed" || accounted.status === "committed" ? accounted.status : "unknown";
+  return { status, ...(status !== "unknown" && accounted.usd !== undefined ? { usd: accounted.usd } : {}), basis: accounted.basis };
+}
+
+/** Every failed check of an attempt's verdicts as `verdict:name=actual`, sorted: what stalls when it repeats. */
+function failedSignature(evidence: AttemptEvidence): string[] {
+  return VERDICT_ORDER.flatMap((verdict) => evidence.verdicts[verdict].checks.filter((c) => c.status === "failed").map((c) => `${verdict}:${c.name}=${c.actual}`)).sort();
+}
+
+/** The names of an attempt's failed checks, for the loop's events. */
+function failedChecks(evidence: AttemptEvidence): string[] {
+  return VERDICT_ORDER.flatMap((verdict) => evidence.verdicts[verdict].checks.filter((c) => c.status === "failed").map((c) => `${verdict}.${c.name}`));
+}
+
+/** True when `evidence` failed exactly as `previous` did: the same failed checks with the same measured values. */
+function stalledOn(previous: AttemptEvidence | undefined, evidence: AttemptEvidence): boolean {
+  if (!previous) return false;
+  const now = failedSignature(evidence);
+  return now.length > 0 && JSON.stringify(now) === JSON.stringify(failedSignature(previous));
+}
+
+/** `W:H` or `WxH` in a check's actual value, as numbers. */
+function measuredSize(actual: string): { width: number; height: number } | undefined {
+  const match = /(\d+)x(\d+)/.exec(actual);
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : undefined;
+}
+
+/**
+ * A failed requirement the request itself rules out: the request states a
+ * parameter explicitly (a duration, a ratio, a size, an output type) and
+ * the artifact measures what the request asked, so another attempt of the
+ * same request cannot meet the requirement. The message says which.
+ */
+function contradictedRequirement(params: Record<string, unknown>, checks: OutcomeCheck[]): string | undefined {
+  const cannot = (param: string, check: OutcomeCheck) =>
+    `The request asks for ${param}, and the artifact measures ${check.actual}, which the ${check.name} requirement (expected ${check.expected}) refuses: another attempt of the same request cannot meet it.`;
+  for (const check of checks.filter((c) => c.status === "failed")) {
+    if (check.name === "duration" && typeof params.duration === "number") {
+      const measured = Number.parseFloat(check.actual);
+      if (Number.isFinite(measured) && Math.abs(measured - params.duration) <= DURATION_TOLERANCE_SEC) return cannot(`duration ${params.duration}`, check);
+    }
+    const size = measuredSize(check.actual);
+    if (check.name === "aspect_ratio" && size) {
+      const asked = typeof params.ratio === "string" ? parseAspectRatio(params.ratio) : typeof params.width === "number" && typeof params.height === "number" ? { width: params.width, height: params.height } : undefined;
+      if (asked && Math.abs(size.width * asked.height - size.height * asked.width) <= ASPECT_RATIO_TOLERANCE * size.height * asked.width) {
+        return cannot(typeof params.ratio === "string" ? `ratio ${params.ratio}` : `${asked.width}x${asked.height}`, check);
+      }
+    }
+    if (check.name === "resolution" && size && params.width === size.width && params.height === size.height) return cannot(`${size.width}x${size.height}`, check);
+    if (check.name === "format" && typeof params.output === "string") {
+      const asked = mimeForExtension(params.output);
+      if (asked !== undefined && check.actual.startsWith(asked)) return cannot(`an output named ${params.output}`, check);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The refusal of a next attempt the contract's spend limit cannot cover:
+ * its estimate is above what remains of `maxSpendUsd` once every ended
+ * attempt's settled cost is taken off, or it has no price (or an earlier
+ * attempt's cost is unknown). Amounts are decimal strings.
+ */
+function contractSpendRefusal(contract: OutcomeContract, estimate: CostEstimate, attempts: AttemptEvidence[]): StopDetail | undefined {
+  if (contract.maxSpendUsd === undefined) return undefined;
+  const limit = parseUsd(contract.maxSpendUsd);
+  if (attempts.some((a) => a.cost.usd === undefined)) {
+    return { message: `What an earlier attempt cost is not known, so nothing more is held against outcome.maxSpendUsd ($${contract.maxSpendUsd}); no further attempt is sent.` };
+  }
+  const spent = attempts.reduce((sum, a) => add(sum, parseUsd(a.cost.usd as string)), ZERO);
+  const left = sub(limit, spent);
+  const remainingUsd = formatUsd(compare(left, ZERO) > 0 ? left : ZERO);
+  if (estimate.status !== "estimated" || estimate.usd === undefined) {
+    return { message: `The next attempt has no price to hold against outcome.maxSpendUsd ($${contract.maxSpendUsd}); it is not sent.`, remainingUsd };
+  }
+  const estimateUsd = formatUsd(parseUsd(estimate.usd));
+  if (compare(parseUsd(estimateUsd), left) <= 0) return undefined;
+  return {
+    message: `The next attempt is estimated at $${estimateUsd}, above the $${remainingUsd} left of outcome.maxSpendUsd ($${contract.maxSpendUsd}) after $${formatUsd(spent)} spent; it is not sent.`,
+    estimateUsd,
+    remainingUsd,
+  };
+}
+
+/** What one attempt's end hands the improvement loop. */
+interface AttemptEnd {
+  /** The attempt's receipt, judged against the contract (its outcome section holds the earlier attempts' evidence too). */
+  receipt: Receipt;
+  /** How the attempt's hold is closed, exactly as a job without a contract closes it. */
+  budget: CloseBudget;
+  /** What the attempt's end records on the job besides the receipt (artifacts, cost, provider, model, take, usage). */
+  patch: JobPatch;
+  /** The provider may have the request and bill it without a definite answer: never sent again. */
+  ambiguous: boolean;
+  /** The transition reasons of the job's end, as the attempt's site names them. */
+  done: string;
+  failed: string;
+}
+
 class Engine implements JobEngine {
   readonly concurrency: number;
   readonly localConcurrency: number;
@@ -533,14 +702,28 @@ class Engine implements JobEngine {
     this.runtimeId = options.runtimeId;
   }
 
-  /** What a job's receipt records besides the run itself: the job, its caller context, this runtime and the job's routing decision. */
-  private receiptOptions(job: Job): { jobId: string; caller?: CallerContext; runtimeId?: string; routing?: RoutingDecision } {
+  /**
+   * What a job's receipt records besides the run itself: the job, its
+   * caller context, this runtime and the job's routing decision, and under
+   * an outcome contract the contract with the evidence of the attempts
+   * before this one.
+   */
+  private receiptOptions(job: Job): { jobId: string; caller?: CallerContext; runtimeId?: string; routing?: RoutingDecision; outcome?: ReceiptOutcomeOptions } {
     return {
       jobId: job.id,
       ...(job.caller !== undefined ? { caller: job.caller } : {}),
       ...(this.runtimeId !== undefined ? { runtimeId: this.runtimeId } : {}),
       ...(job.routing !== undefined ? { routing: job.routing } : {}),
+      ...(job.request.outcome !== undefined ? { outcome: { contract: job.request.outcome, previous: job.outcome?.attempts ?? [] } } : {}),
     };
+  }
+
+  /** The receipt of an attempt that ended without running to an output (a refused submit, a failed provider job), under its contract. */
+  private failedAttemptReceipt(job: Job, run: Outcome): Promise<Receipt> {
+    const descriptor = getCapability(job.operation);
+    if (!descriptor) throw new Error(`No capability for ${job.operation}`);
+    const startedAt = new Date(attemptStartedAt(job));
+    return buildReceipt(descriptor, job.request.params, run, startedAt, newExecutionId(this.now()), this.receiptOptions(job));
   }
 
   /** Tell the listener a job changed; its failure never fails the engine's work. */
@@ -570,6 +753,7 @@ class Engine implements JobEngine {
       cwd: resolve(input.cwd),
       via: input.via,
       ...(input.routing !== undefined ? { routing: input.routing } : {}),
+      ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
     };
     const requestHash = hashJobRequest(request);
     const key = input.idempotencyKey;
@@ -870,7 +1054,13 @@ class Engine implements JobEngine {
     this.check();
     const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
-      this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
+      this.store.transition(
+        id,
+        "failed",
+        { error: jobErrorOf(refused), ...this.loopEnded(job, "not_retryable", { message: refused.error }) },
+        "the request was refused when the job started",
+        { release: true },
+      );
       return;
     }
     if (!prepared.ok) return;
@@ -887,13 +1077,23 @@ class Engine implements JobEngine {
     const startedAt = this.now();
     let outcome: Outcome;
     try {
-      outcome = await prepared.run();
+      // A later attempt under an outcome contract may replace the output an earlier one delivered.
+      outcome = await this.replacing(this.replaceableOutput(job), () => prepared.run());
     } catch (error) {
       this.check();
       // A missing key is refused before anything is sent; any other failure may have followed a paid call.
       const current = this.require(id);
       const budget = error instanceof ApiKeyError ? { release: true as const } : settleUnfinished(current, undefined, !this.ranLocally(current));
-      this.store.transition(id, "failed", { error: jobErrorOf(failureFromError(error, `${operation} failed`)) }, "the operation failed", budget);
+      const failure = failureFromError(error, `${operation} failed`);
+      if (current.request.outcome && current.state === "running") {
+        const run: Outcome = { provider: prepared.provider, model: prepared.model, inputs: [], outputs: [], cost: NO_CHARGE, error: jobErrorOf(failure) };
+        const receipt = await buildReceipt(prepared.descriptor, prepared.params, run, startedAt, newExecutionId(startedAt), this.receiptOptions(current));
+        this.check();
+        const ambiguous = !this.ranLocally(current) && !(error instanceof ApiKeyError) && AMBIGUOUS_KINDS.has(failure.errorKind ?? "");
+        await this.afterAttempt(current, { receipt, budget, patch: {}, ambiguous, done: "the operation completed", failed: "the operation failed" });
+        return;
+      }
+      this.store.transition(id, "failed", { error: jobErrorOf(failure) }, "the operation failed", budget);
       return;
     }
     this.check();
@@ -916,6 +1116,24 @@ class Engine implements JobEngine {
     }
     // An output that failed validation was still produced (and billed); a provider error of an ambiguous kind may have been billed.
     const mayHaveBeenBilled = !this.ranLocally(current) && (!outcome.error || AMBIGUOUS_KINDS.has(outcome.error.kind ?? ""));
+    if (current.request.outcome) {
+      // Under an outcome contract the loop decides what follows, routing fallback included.
+      await this.afterAttempt(current, {
+        receipt,
+        budget: receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, mayHaveBeenBilled),
+        patch: {
+          artifacts: receipt.outputs.map((o) => ({ hash: o.hash, bytes: o.bytes, mimeType: o.mimeType, path: o.path })),
+          cost: receipt.cost,
+          provider: receipt.provider,
+          model: receipt.model,
+          ...(receipt.takeId ? { takeId: receipt.takeId } : {}),
+        },
+        ambiguous: !this.ranLocally(current) && AMBIGUOUS_KINDS.has(outcome.error?.kind ?? ""),
+        done: "the operation completed",
+        failed: "the operation failed",
+      });
+      return;
+    }
     let fallbackError: JobError | undefined;
     if (receipt.status !== "completed" && outcome.error?.kind !== undefined && this.fallsBack(current, outcome.error.kind)) {
       // A reported charge is spend: the attempt was billed, so the job does not move to another provider on its own.
@@ -955,9 +1173,15 @@ class Engine implements JobEngine {
     }
   }
 
-  /** The contract's checks of a job's attempt `attempts`, with the providers routing must not pick again. */
-  private prepareAttempt(job: Job, attempts: number, excludeProviders: string[]): Promise<PreparedOperation> {
+  /**
+   * The contract's checks of a job's attempt `attempts`, with the providers
+   * routing must not pick again. Under an outcome contract, the output an
+   * earlier attempt delivered (`artifacts`, the job's by default) may be
+   * replaced while it still holds those bytes.
+   */
+  private prepareAttempt(job: Job, attempts: number, excludeProviders: string[], artifacts: JobArtifact[] = job.artifacts): Promise<PreparedOperation> {
     const { cwd, via } = job.request;
+    const replaceOutput = this.replaceableOutput(job, artifacts);
     return prepareOperation(requestOf(job.request), {
       cwd,
       via,
@@ -965,7 +1189,47 @@ class Engine implements JobEngine {
       allowedRoots: this.allowedRoots,
       attempts,
       ...(excludeProviders.length > 0 ? { excludeProviders } : {}),
+      ...(replaceOutput ? { replaceOutput } : {}),
     });
+  }
+
+  /**
+   * The output a later attempt under an outcome contract may replace: the
+   * request's output, when one of `artifacts` (an earlier attempt's) was
+   * delivered there, with the hash recorded for it.
+   */
+  private replaceableOutput(job: Job, artifacts: JobArtifact[] = job.artifacts): { path: string; sha256: string } | undefined {
+    if (job.request.outcome === undefined || typeof job.request.params.output !== "string") return undefined;
+    const output = resolve(job.request.cwd, job.request.params.output);
+    const delivered = artifacts.find((artifact) => resolve(artifact.path) === output);
+    return delivered ? { path: output, sha256: delivered.hash.value } : undefined;
+  }
+
+  /**
+   * Run a sync attempt that may replace the file an earlier attempt
+   * delivered: the file is set aside while it still holds the recorded
+   * bytes, and put back when the attempt wrote nothing there (it is kept in
+   * the artifact store either way).
+   */
+  private async replacing<T>(replace: { path: string; sha256: string } | undefined, run: () => Promise<T>): Promise<T> {
+    if (!replace) return run();
+    let aside: string | undefined;
+    try {
+      if ((await lstat(replace.path)).isFile() && (await hashFile(replace.path)).sha256 === replace.sha256) {
+        aside = join(dirname(replace.path), `.${basename(replace.path)}.previous-${randomBytes(4).toString("hex")}`);
+        await rename(replace.path, aside);
+      }
+    } catch {
+      // Nothing there to set aside: the attempt writes a new file.
+    }
+    try {
+      return await run();
+    } finally {
+      if (aside !== undefined) {
+        if (occupied(replace.path)) await rm(aside, { force: true });
+        else await rename(aside, replace.path);
+      }
+    }
   }
 
   /**
@@ -991,7 +1255,7 @@ class Engine implements JobEngine {
    * as they were, and the job fails with BUDGET_EXCEEDED: nothing reaches
    * the candidate.
    */
-  private async fallBack(job: Job, kind: string, message: string): Promise<FallbackResult> {
+  private async fallBack(job: Job, kind: string, message: string, outcome?: JobOutcomeState): Promise<FallbackResult> {
     // A run on this machine (the local endpoint, a mock) bills nothing, so an ambiguous failure there is safe to move on from.
     if (AMBIGUOUS_KINDS.has(kind) && !this.ranLocally(job)) return { moved: false, step: refusedStep(job, kind, "outcome_unknown") };
     const from = job.provider ?? "unknown";
@@ -1036,6 +1300,7 @@ class Engine implements JobEngine {
           provider: to,
           model: prepared.model,
           routing,
+          ...(outcome ? { outcome } : {}),
         },
         "fallback",
         budget,
@@ -1062,6 +1327,229 @@ class Engine implements JobEngine {
     return { moved: true };
   }
 
+  // ── the improvement loop ────────────────────────────────────────────────
+
+  /**
+   * Decide what follows an attempt of a job under an outcome contract, the
+   * loop's one decision point. The attempt's evidence (its verdicts, what
+   * it wrote, and what it cost as its hold is settled) is appended, then in
+   * order: the outcome is met; the attempt limit is reached; a routed job
+   * falls back on a provider error (M7's rule keeps precedence); the
+   * failure is not retryable; the attempt failed as the one before it
+   * (stalled); the next attempt's estimate does not fit what remains of
+   * the contract's spend limit. Any of these ends the job (stopLoop).
+   * Otherwise the same request is checked and priced again, the artifacts
+   * so far are kept in the artifact store, and one commit settles this
+   * attempt's hold, reserves the next attempt's estimate (refused by the
+   * shared or the workflow run's budget, which ends the job) and moves the
+   * job to queued or waiting_approval with reason `improve`. Nothing is
+   * sent here: the scheduler dispatches the next attempt from the store,
+   * so a restart neither loses the evidence nor sends it twice.
+   */
+  private async afterAttempt(current: Job, end: AttemptEnd): Promise<void> {
+    const id = current.id;
+    const contract = current.request.outcome as OutcomeContract;
+    const section = end.receipt.outcome;
+    if (!section) throw new Error(`The receipt of job ${id} has no outcome section`);
+    const judged = section.attempts.at(-1) as AttemptEvidence;
+    const evidence: AttemptEvidence = { ...judged, attempt: current.attempts, cost: attemptCost(current, end.receipt.cost, end.budget) };
+    const previous = current.outcome?.attempts ?? [];
+    const attempts = [...previous, evidence];
+    let receipt: Receipt = { ...withAccounting(end.receipt, accountingFor(current, end.receipt.cost, end.budget)), outcome: { ...section, attempts } };
+    this.store.appendEvent(id, "outcome_evaluated", {
+      attempt: current.attempts,
+      status: receipt.status,
+      verdicts: Object.fromEntries(VERDICT_ORDER.map((name) => [name, evidence.verdicts[name].status])),
+      semantic: evidence.semantic.status,
+      failed: failedChecks(evidence),
+    });
+    const stop = (reason: StopReason, detail?: StopDetail, error?: JobError) => this.stopLoop(current, end, receipt, attempts, reason, detail, error);
+
+    if (receipt.status === "completed") return stop("outcome_met");
+    const limit = Math.min(attemptLimit(contract), MAX_STEP_ATTEMPTS);
+    if (current.attempts >= limit) return stop("attempts_exhausted", { message: `The contract allows ${limit} attempt(s), and all were made.` });
+    const denied = this.attemptsDenied(current);
+    if (denied) return stop("attempts_exhausted", { message: denied.error });
+    if (current.history.some((entry) => entry.attempt === current.attempts && entry.to === "cancel_requested")) {
+      return stop("not_retryable", { message: "A cancel was requested during this attempt, so no further attempt is sent." });
+    }
+
+    const kind = receipt.error?.kind;
+    if (kind !== undefined && this.fallsBack(current, kind)) {
+      // A reported charge is spend, and an ambiguous kind may have been billed: the job does not move on its own.
+      const charged = reportedCharge(receipt.cost);
+      const billed = (charged !== undefined && compare(parseUsd(charged), ZERO) > 0) || end.ambiguous;
+      const pending = { attempt: current.attempts + 1 };
+      const fell: FallbackResult = billed
+        ? { moved: false, step: refusedStep(current, kind, "outcome_unknown") }
+        : await this.fallBack(current, kind, receipt.error?.message ?? "", { attempts, pending });
+      this.check();
+      if (fell.moved) return;
+      const routing = withStep(current.routing, fell.step);
+      if (routing) receipt = { ...receipt, routing };
+      if (fell.error) {
+        const data = fell.error.data ?? {};
+        return stop(
+          "budget_exhausted",
+          { message: fell.error.message, ...(typeof data.estimateUsd === "string" ? { estimateUsd: data.estimateUsd } : {}), ...(typeof data.remainingUsd === "string" ? { remainingUsd: data.remainingUsd } : {}) },
+          fell.error,
+        );
+      }
+    }
+    const unretryable = this.notRetryable(current, receipt, end.ambiguous);
+    if (unretryable) return stop("not_retryable", unretryable);
+    if (stalledOn(previous.at(-1), evidence)) {
+      return stop("stalled", { message: `Attempt ${current.attempts} failed the same checks with the same measurements as attempt ${previous.at(-1)?.attempt}: ${failedChecks(evidence).join(", ")}.` });
+    }
+
+    // The same request, checked and priced again for the next attempt; it may replace the output this one delivered.
+    const artifacts = end.patch.artifacts && end.patch.artifacts.length > 0 ? end.patch.artifacts : current.artifacts;
+    const prepared = await this.prepareAttempt(current, current.attempts + 1, triedProviders(current), artifacts);
+    this.check();
+    if (!prepared.ok) return stop("not_retryable", { message: prepared.failure.error, ...(prepared.failure.errorKind ? { kind: prepared.failure.errorKind } : {}) });
+    let cost: ReceiptCost | null;
+    try {
+      cost = await this.expectedCost(prepared);
+    } catch (error) {
+      return stop("not_retryable", { message: messageOf(error), ...(isProviderError(error) ? { kind: error.kind } : {}) });
+    }
+    this.check();
+    const overSpend = contractSpendRefusal(contract, prepared.estimate, attempts);
+    if (overSpend) return stop("budget_exhausted", overSpend);
+
+    await this.keepArtifacts(receipt.outputs);
+    this.check();
+    const fresh = this.require(id);
+    if (fresh.state !== current.state) return;
+    const reserve = reservationFor(prepared.estimate, prepared.policy, this.runBudgetOf(fresh));
+    const budget: TransitionBudget = reserve ? { closeAndReserve: { close: end.budget, reserve } } : end.budget;
+    const target = prepared.decision.outcome === "approval_required" ? "waiting_approval" : "queued";
+    const estimateUsd = prepared.estimate.status === "estimated" ? prepared.estimate.usd : undefined;
+    const fallback = (receipt.routing ?? current.routing)?.fallback;
+    const pending = { attempt: current.attempts + 1, ...(estimateUsd !== undefined ? { estimateUsd } : {}), ...(target === "waiting_approval" ? { waiting: "approval" as const } : {}) };
+    try {
+      this.store.transition(
+        id,
+        target,
+        {
+          artifacts,
+          error: null,
+          cancelError: null,
+          external: null,
+          takeId: null,
+          receipt: null,
+          usage: null,
+          cost,
+          estimate: prepared.estimate,
+          policy: prepared.decision,
+          routing: { ...prepared.routing, ...(fallback ? { fallback } : {}) },
+          ...(isRouted(fresh.request) ? { provider: prepared.provider, model: prepared.model } : {}),
+          outcome: { attempts, pending, receipt },
+        },
+        "improve",
+        budget,
+      );
+    } catch (error) {
+      if (!(error instanceof JobStoreError) || error.code !== "BUDGET_EXCEEDED") throw error;
+      const refusal = budgetExceeded(error, current.operation);
+      return stop(
+        "budget_exhausted",
+        { message: refusal.error, estimateUsd: String(error.data?.estimate), remainingUsd: String(error.data?.remaining) },
+        { ...jobErrorOf(refusal), ...(refusal.data ? { data: refusal.data } : {}) },
+      );
+    }
+    this.store.appendEvent(id, "improvement_attempt", { attempt: pending.attempt, after: current.attempts, failed: failedChecks(evidence), ...(estimateUsd !== undefined ? { estimateUsd } : {}), waiting: pending.waiting ?? null });
+    if (prepared.policy) this.recordDecision(this.require(id), prepared.decision, prepared.estimate);
+  }
+
+  /**
+   * Why the failure of an attempt is not worth another attempt of the same
+   * request, or undefined when it may be: a provider error kind the
+   * taxonomy marks not retryable (`retryableKind`), an ambiguous one (the
+   * provider may have billed it), any other failure of the run (a policy
+   * refusal, a local step) except a result the provider reported failed,
+   * and a missed requirement the request's own parameter rules out. An
+   * output that is not whole, fails technical validation or misses a
+   * requirement is retryable.
+   */
+  private notRetryable(job: Job, receipt: Receipt, ambiguous: boolean): StopDetail | undefined {
+    if (receipt.status === "partial") {
+      const contradicted = contradictedRequirement(job.request.params, receipt.outcome?.verdicts.compliance.checks ?? []);
+      return contradicted ? { message: contradicted } : undefined;
+    }
+    const error = receipt.error;
+    if (!error) return undefined;
+    if (error.kind !== undefined) {
+      if (ambiguous) return { kind: error.kind, message: `The attempt failed with ${error.kind} after the request may have reached the provider, which may bill it; it is not sent again. ${error.message}` };
+      return retryableKind(error.kind) ? undefined : { kind: error.kind, message: `The provider error kind ${error.kind} is not retryable: ${error.message}` };
+    }
+    if (IMPROVABLE_CODES.has(error.code)) return undefined;
+    return { message: `${error.code} is not retryable: ${error.message}` };
+  }
+
+  /**
+   * End an improvement loop with the attempt that just ended: `completed`
+   * only when its receipt is, otherwise `failed` with `error` (a budget
+   * refusal) or the receipt's own error (OUTCOME_UNMET for a partial one,
+   * else the execution error). The receipt records every attempt's
+   * evidence and the stop reason; the attempt's hold closes in the same
+   * commit, exactly as a job without a contract closes it.
+   */
+  private stopLoop(current: Job, end: AttemptEnd, receipt: Receipt, attempts: AttemptEvidence[], reason: StopReason, detail?: StopDetail, error?: JobError): void {
+    const id = current.id;
+    const fresh = this.require(id);
+    if (fresh.state !== current.state) {
+      // Ended while the loop decided (max_duration): it stays ended.
+      this.log(`job ${id}: the outcome loop stopped (${reason}) after the job became ${fresh.state}`);
+      return;
+    }
+    const final: Receipt = { ...receipt, outcome: { ...(receipt.outcome as NonNullable<Receipt["outcome"]>), attempts, stopReason: reason, ...(detail ? { stopDetail: detail } : {}) } };
+    const patch: JobPatch = {
+      ...end.patch,
+      receipt: final,
+      outcome: { attempts, stopReason: reason, ...(detail ? { stopDetail: detail } : {}) },
+      ...(final.routing !== undefined ? { routing: final.routing } : {}),
+    };
+    if (final.status === "completed") {
+      this.store.transition(id, "completed", patch, end.done, end.budget);
+    } else {
+      const failure = error ?? final.error ?? { code: OUTCOME_UNMET, message: "The output does not meet the outcome contract." };
+      this.store.transition(id, "failed", { ...patch, error: failure }, end.failed, end.budget);
+    }
+    this.store.appendEvent(id, "improvement_stopped", { stopReason: reason, attempts: attempts.length, ...(detail ? { ...detail } : {}) });
+  }
+
+  /**
+   * What ending a loop that waits on its next attempt records: the last
+   * attempt's receipt with the stop reason, and the evidence so far. Empty
+   * for a job with no pending loop.
+   */
+  private loopEnded(job: Job, reason: StopReason, detail: StopDetail): JobPatch {
+    const state = job.outcome;
+    if (!state?.pending) return {};
+    const outcome = { attempts: state.attempts, stopReason: reason, stopDetail: detail };
+    const last = state.receipt;
+    if (!last?.outcome) return { outcome };
+    return { outcome, receipt: { ...last, outcome: { ...last.outcome, attempts: state.attempts, stopReason: reason, stopDetail: detail } } };
+  }
+
+  /**
+   * Keep an attempt's outputs in the artifact store before the next attempt
+   * may replace the file they were delivered to. A downloaded one is there
+   * already; a file that no longer holds its bytes is left out.
+   */
+  private async keepArtifacts(outputs: Artifact[]): Promise<void> {
+    for (const output of outputs) {
+      if (existsSync(artifactPath(this.stateDir, output.hash.value)) || !existsSync(output.path)) continue;
+      try {
+        await putArtifact(this.stateDir, createReadStream(output.path), { declaredSha256: output.hash.value, declaredBytes: output.bytes, mimeType: output.mimeType });
+      } catch (error) {
+        if (!(error instanceof ArtifactIntegrityError)) throw error;
+        this.log(`${output.path} changed since its attempt wrote it; it is not kept in the artifact store: ${error.message}`);
+      }
+    }
+  }
+
   // ── async operations: submit ────────────────────────────────────────────
 
   private async submitExternal(queued: Job): Promise<void> {
@@ -1074,7 +1562,13 @@ class Engine implements JobEngine {
     this.check();
     const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
-      this.store.transition(id, "failed", { error: jobErrorOf(refused) }, "the request was refused when the job started", { release: true });
+      this.store.transition(
+        id,
+        "failed",
+        { error: jobErrorOf(refused), ...this.loopEnded(job, "not_retryable", { message: refused.error }) },
+        "the request was refused when the job started",
+        { release: true },
+      );
       return;
     }
     if (!prepared.ok) return;
@@ -1156,6 +1650,14 @@ class Engine implements JobEngine {
       );
       return;
     }
+    if (current.request.outcome) {
+      // The provider refused the request: nothing was billed, and the loop decides what follows.
+      const error: JobError = { code: providerFailure(detail, kind).code, message: detail, kind };
+      const receipt = await this.failedAttemptReceipt(current, { provider: plan.provider, model: plan.model, inputs: [], outputs: [], cost: NO_CHARGE, error });
+      this.check();
+      await this.afterAttempt(current, { receipt, budget: { release: true }, patch: { cost: NO_CHARGE }, ambiguous: false, done: "the provider refused the request", failed: "the provider refused the request" });
+      return;
+    }
     let routing: RoutingDecision | undefined;
     let fallbackError: JobError | undefined;
     if (this.fallsBack(current, kind)) {
@@ -1234,7 +1736,26 @@ class Engine implements JobEngine {
     const reason =
       to === "cancelled" ? (job.state === "cancel_requested" ? "the provider confirmed the cancel" : "the provider cancelled the job") : "the provider reported the job failed";
     // The provider says the job ended without a result: only a charge it reported is spend.
-    const budget = settleUnfinished(job, patch.cost ?? (job.usage ? reportedCost(job.usage) : undefined), false);
+    const charged = patch.cost ?? (job.usage ? reportedCost(job.usage) : undefined);
+    const budget = settleUnfinished(job, charged, false);
+    if (job.request.outcome && to === "failed" && job.state !== "cancel_requested") {
+      // A provider job that failed is an attempt that ended: the loop decides what follows.
+      if (usage) recordUsage(usage);
+      await this.settleTake(job, "failed", undefined, usage, message);
+      this.check();
+      const current = this.require(job.id);
+      const receipt = await this.failedAttemptReceipt(current, {
+        provider: job.provider,
+        model: job.model,
+        inputs: [],
+        outputs: [],
+        cost: charged ?? NO_CHARGE,
+        error: patch.error ?? { code: PROVIDER_JOB_FAILED, message },
+      });
+      this.check();
+      await this.afterAttempt(current, { receipt, budget, patch: { ...patch, cost: charged ?? NO_CHARGE }, ambiguous: false, done: reason, failed: reason });
+      return;
+    }
     const done = this.store.transition(job.id, target, patch, reason, budget);
     if (usage) recordUsage(usage);
     await this.settleTake(done, "failed", undefined, usage, message);
@@ -1301,7 +1822,7 @@ class Engine implements JobEngine {
 
     let delivered = ref.path;
     if (output) {
-      const problem = await this.deliver(ref, params.output as string, ctx);
+      const problem = await this.deliver(ref, params.output as string, ctx, this.replaceableOutput(job));
       this.check();
       if (problem) {
         this.store.transition(
@@ -1335,6 +1856,18 @@ class Engine implements JobEngine {
     const budget = receipt.status === "completed" ? settleFinished(current, receipt.cost) : settleUnfinished(current, receipt.cost, true);
     receipt = withAccounting(receipt, accountingFor(current, receipt.cost, budget));
     const artifacts: JobArtifact[] = [{ ...stored, path: delivered }];
+    if (current.request.outcome) {
+      // The provider produced it and billed it: settled as above, and the loop decides what follows.
+      await this.afterAttempt(current, {
+        receipt,
+        budget,
+        patch: { artifacts, cost: receipt.cost },
+        ambiguous: false,
+        done: "the result was downloaded and verified",
+        failed: "the result failed validation",
+      });
+      return;
+    }
     if (receipt.status === "completed") {
       this.store.transition(id, "completed", { receipt, artifacts, cost: receipt.cost }, "the result was downloaded and verified", budget);
     } else {
@@ -1352,9 +1885,12 @@ class Engine implements JobEngine {
    * Copy a verified artifact to the requested output without replacing
    * anything; a string says why it could not. The output is checked again
    * here, before and after its directory is made: the job may finish long
-   * after it was accepted, and the workspace may have changed since.
+   * after it was accepted, and the workspace may have changed since. A
+   * later attempt under an outcome contract (`replace`) may replace the
+   * file an earlier attempt delivered there, while it still holds exactly
+   * the bytes recorded for it.
    */
-  private async deliver(ref: ArtifactRef, raw: string, ctx: ExecutionContext): Promise<string | undefined> {
+  private async deliver(ref: ArtifactRef, raw: string, ctx: ExecutionContext, replace?: { path: string; sha256: string }): Promise<string | undefined> {
     const checked = resolveFileParam("output", raw, ctx, "output");
     if ("failure" in checked) return `${checked.failure.error}`;
     const output = checked.path;
@@ -1382,11 +1918,48 @@ class Engine implements JobEngine {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") {
         // A collect that was interrupted after the copy left these same bytes (in a real file, not a link).
-        if (!(await lstat(output)).isSymbolicLink() && (await hashFile(output)).sha256 === ref.sha256) return undefined;
+        if (!(await lstat(output)).isSymbolicLink()) {
+          const held = (await hashFile(output)).sha256;
+          if (held === ref.sha256) return undefined;
+          if (replace !== undefined && replace.path === output && held === replace.sha256) return this.replaceDelivered(ref, raw, output, ctx);
+        }
         return `${output} already exists with other content; it was not replaced.`;
       }
       return `Could not write ${output}: ${messageOf(error)}.`;
     }
+  }
+
+  /**
+   * Replace the file an earlier attempt delivered at `output` with a
+   * verified artifact: written beside it, then renamed over it, so the
+   * output always holds one attempt's whole bytes.
+   */
+  private async replaceDelivered(ref: ArtifactRef, raw: string, output: string, ctx: ExecutionContext): Promise<string | undefined> {
+    const root = writeRootOf(output, ctx);
+    let target = output;
+    if (root !== undefined) {
+      try {
+        target = confinedTarget(output, root);
+      } catch {
+        return `${raw} now points outside the workspace (${root}); nothing was written there.`;
+      }
+    }
+    const beside = join(dirname(target), `.${basename(target)}.next-${randomBytes(4).toString("hex")}`);
+    try {
+      await copyFile(ref.path, beside, constants.COPYFILE_EXCL);
+      await rename(beside, target);
+    } catch (error) {
+      await rm(beside, { force: true });
+      return `Could not replace ${output}: ${messageOf(error)}.`;
+    }
+    if (root !== undefined) {
+      try {
+        await confirmLanded(target, root);
+      } catch {
+        return `${raw} moved outside the workspace (${root}) while it was written; what was written was removed.`;
+      }
+    }
+    return undefined;
   }
 
   /** The receipt cost: the take's figure, else the reported charge, else the estimate made at submit. */
@@ -1529,6 +2102,18 @@ class Engine implements JobEngine {
     // The attempt limit first: past it nothing is checked, written, or sent.
     const overLimit = this.attemptsDenied(job);
     if (overLimit) return { ok: false, failure: overLimit };
+    const contract = job.request.outcome;
+    if (!recollect && contract !== undefined && job.attempts >= attemptLimit(contract)) {
+      return {
+        ok: false,
+        failure: jobError(
+          "JOB_NOT_RETRYABLE",
+          `Job ${jobId} made ${job.attempts} attempt(s), and its outcome contract allows ${attemptLimit(contract)}; nothing was sent.`,
+          "Submit a new job to try again, with a contract that allows more attempts (outcome.attempts.max).",
+          { jobId, attempts: job.attempts, max: attemptLimit(contract) },
+        ),
+      };
+    }
 
     if (recollect) {
       // The provider already finished: collect again from the same external id, with the hold the job still has.
@@ -1580,6 +2165,8 @@ class Engine implements JobEngine {
           policy: decision,
           routing: prepared.routing,
           ...routed,
+          // The evidence of the attempts made so far stays; the loop may go on.
+          ...(current.outcome ? { outcome: { attempts: current.outcome.attempts } } : {}),
         },
         reason,
         budget,
@@ -1666,6 +2253,17 @@ class Engine implements JobEngine {
     if (!job) return { ok: false, failure: this.notFound(jobId) };
     if (job.state !== "waiting_approval") return { ok: false, failure: this.notWaiting(job) };
     const why = reason?.trim();
+    if (job.outcome?.pending) {
+      // The next attempt of an improvement loop: the job ends with the evidence so far and the last attempt's receipt.
+      const message = `The next attempt (${job.outcome.pending.attempt}) was rejected via ${via}${why ? `: ${why}` : ""}. Nothing more was sent to the provider, and its reservation was released.`;
+      const ended = this.loopEnded(job, "approval_rejected", { message });
+      const last = job.outcome.receipt?.error;
+      const error: JobError = last ? { code: last.code, message: `${last.message} ${message}`, ...(last.kind ? { kind: last.kind } : {}) } : { code: JOB_REJECTED, message };
+      const rejected = this.store.transition(jobId, "failed", { ...ended, error }, "rejected", { release: true });
+      this.store.appendEvent(jobId, "rejected", { via, ...(why ? { reason: why } : {}) });
+      this.store.appendEvent(jobId, "improvement_stopped", { stopReason: "approval_rejected", attempts: job.outcome.attempts.length, message });
+      return { ok: true, job: this.store.getJob(jobId) ?? rejected };
+    }
     const error: JobError = {
       code: JOB_REJECTED,
       message: `Rejected via ${via}${why ? `: ${why}` : ""}. Nothing was sent to the provider, and its reservation was released.`,

@@ -68,14 +68,25 @@ export function isTerminalState(state: JobState): boolean {
  *   error that cannot have been billed, and the engine moves it to the next
  *   eligible candidate (a new attempt, like a retry). It waits for approval
  *   when the policy holds that candidate for it.
+ * - `improve`: an attempt under an outcome contract ended without meeting
+ *   it, the failure is retryable and the contract's attempts, spend limit
+ *   and the shared budget allow another, so the engine queues the next
+ *   attempt of the same request (a new attempt, like a retry). It waits for
+ *   approval when the policy holds the next attempt for it.
  */
-export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile", "approved", "fallback"] as const;
+export const GATED_REASONS = ["retry", "acknowledged_retry", "reconcile", "approved", "fallback", "improve"] as const;
 export type GatedReason = (typeof GATED_REASONS)[number];
 
 export interface TransitionEdge {
   to: JobState;
-  /** When set, the edge is accepted only with this reason. */
-  reason?: GatedReason;
+  /** When set, the edge is accepted only with this reason (or one of these reasons). */
+  reason?: GatedReason | readonly GatedReason[];
+}
+
+/** The reasons that gate `edge`, or undefined when it takes any reason. */
+export function edgeReasons(edge: TransitionEdge): readonly GatedReason[] | undefined {
+  if (edge.reason === undefined) return undefined;
+  return typeof edge.reason === "string" ? [edge.reason] : edge.reason;
 }
 
 /** The only definition of which moves are legal. */
@@ -94,9 +105,10 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
     { to: "cancelled" },
     // A remote paid call interrupted mid-flight: it may have been billed.
     { to: "unknown_external_state" },
-    // The attempt failed retryably and the next routing candidate takes over.
-    { to: "queued", reason: "fallback" },
-    { to: "waiting_approval", reason: "fallback" },
+    // The attempt failed retryably and the next routing candidate takes over,
+    // or it missed its outcome contract and the next attempt is queued.
+    { to: "queued", reason: ["fallback", "improve"] },
+    { to: "waiting_approval", reason: ["fallback", "improve"] },
   ],
   submitting: [
     { to: "waiting_external" },
@@ -104,15 +116,19 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
     { to: "collecting" },
     { to: "failed" },
     { to: "unknown_external_state" },
-    // The provider refused the submit retryably and the next routing candidate takes over.
-    { to: "queued", reason: "fallback" },
-    { to: "waiting_approval", reason: "fallback" },
+    // The provider refused the submit retryably and the next routing candidate
+    // takes over, or the next attempt under an outcome contract is queued.
+    { to: "queued", reason: ["fallback", "improve"] },
+    { to: "waiting_approval", reason: ["fallback", "improve"] },
   ],
   waiting_external: [
     { to: "collecting" },
     { to: "cancel_requested" },
     { to: "cancelled" },
     { to: "failed" },
+    // The provider reported the job failed, and the next attempt under an outcome contract is queued.
+    { to: "queued", reason: "improve" },
+    { to: "waiting_approval", reason: "improve" },
   ],
   cancel_requested: [
     { to: "cancelled" },
@@ -121,7 +137,13 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
     { to: "waiting_external" },
     { to: "failed" },
   ],
-  collecting: [{ to: "completed" }, { to: "failed" }],
+  collecting: [
+    { to: "completed" },
+    { to: "failed" },
+    // The result missed its outcome contract, and the next attempt is queued.
+    { to: "queued", reason: "improve" },
+    { to: "waiting_approval", reason: "improve" },
+  ],
   unknown_external_state: [
     { to: "queued", reason: "acknowledged_retry" },
     // The retry is over the approval threshold: it waits before anything is sent.
@@ -145,12 +167,13 @@ export const TRANSITIONS: Readonly<Record<JobState, readonly TransitionEdge[]>> 
 export function canTransition(from: JobState, to: JobState, reason?: string): boolean {
   const edge = TRANSITIONS[from]?.find((e) => e.to === to);
   if (!edge) return false;
-  return edge.reason === undefined || edge.reason === reason;
+  const reasons = edgeReasons(edge);
+  return reasons === undefined || (reasons as readonly string[]).includes(reason as string);
 }
 
-/** True when the edge starts a new attempt (a retry, or a routing fallback to the next candidate). */
+/** True when the edge starts a new attempt (a retry, a routing fallback to the next candidate, or the next attempt under an outcome contract). */
 export function isRetryTransition(reason: string | undefined): boolean {
-  return reason === "retry" || reason === "acknowledged_retry" || reason === "fallback";
+  return reason === "retry" || reason === "acknowledged_retry" || reason === "fallback" || reason === "improve";
 }
 
 export const INVALID_TRANSITION = "INVALID_TRANSITION";
@@ -164,8 +187,9 @@ export class InvalidTransitionError extends Error {
     readonly to: JobState,
     readonly reason?: string
   ) {
-    const gate = TRANSITIONS[from]?.find((e) => e.to === to)?.reason;
-    const why = gate ? ` (requires reason "${gate}"${reason ? `, got "${reason}"` : ""})` : "";
+    const edge = TRANSITIONS[from]?.find((e) => e.to === to);
+    const gate = edge ? edgeReasons(edge) : undefined;
+    const why = gate ? ` (requires reason ${gate.map((r) => `"${r}"`).join(" or ")}${reason ? `, got "${reason}"` : ""})` : "";
     super(`Job ${jobId} cannot move from ${from} to ${to}${why}`);
     this.name = "InvalidTransitionError";
   }

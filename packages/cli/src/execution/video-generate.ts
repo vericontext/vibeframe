@@ -268,7 +268,7 @@ export async function planVideoGenerate(
     if (!outputMimeType || !VIDEO_OUTPUT_TYPES.includes(outputMimeType)) {
       return { failure: usageError(`video.generate writes .mp4 or .mov, not ${raw}.`) };
     }
-    const exists = existingOutput("video.generate", raw, output);
+    const exists = existingOutput("video.generate", raw, output, ctx.replaceOutput);
     if (exists) return { failure: exists };
   }
 
