@@ -30,7 +30,7 @@ one CI will give.
 ## Version Policy
 
 VibeFrame is still in `0.x`. **`patch` is the default and by far the most
-common bump.** `minor` is rare and must be explicitly justified — the shared
+common bump.** `minor` is rare and must be explicitly justified: the shared
 push gate (`scripts/pre-push-validate.sh`) blocks a non-patch bump that lacks a
 `Release-Type:` trailer (see step 10).
 
