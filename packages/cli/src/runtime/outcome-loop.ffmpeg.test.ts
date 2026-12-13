@@ -25,6 +25,7 @@ import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { Receipt } from "../execution/contract.js";
 import { estimateOperation } from "../execution/execute.js";
 import { hashFile } from "../takes/take.js";
+import { artifactPath } from "../jobs/artifact-store.js";
 import { isTerminalState } from "../jobs/states.js";
 import { openJobStore, type Job, type JobStore } from "../jobs/store.js";
 import { add, formatUsd, parseUsd, sub, ZERO, type Usd } from "../policy/money.js";
@@ -534,5 +535,65 @@ describe.skipIf(!ffmpegToolsAvailable())("the bounded improvement loop", () => {
 
     const retried = await engine.retry(id);
     expect(retried.ok ? "retried" : retried.failure.code).toBe("JOB_NOT_RETRYABLE");
+  });
+
+  it("a user retry of a stalled mock job with attempts left runs a third attempt that replaces the output it delivered", async () => {
+    writeFileSync(join(cwd, "frame.png"), clip.frame);
+    const id = await submit(
+      { ...UNMET, attempts: { max: 3 } },
+      { params: { provider: "mock", prompt: "a paper boat drifts", image: "frame.png", output: "retry3.mp4" } },
+    );
+    const stalled = await drive(id);
+    expect(stalled.state).toBe("failed");
+    expect(stalled.attempts).toBe(2);
+    expect(receiptOf(stalled).outcome!.stopReason).toBe("stalled");
+    const delivered = stalled.artifacts.find((artifact) => artifact.path === join(cwd, "retry3.mp4"));
+    expect(delivered).toBeDefined();
+
+    const retried = await engine.retry(id);
+    expect(retried.ok ? "retried" : retried.failure.code).toBe("retried");
+    // The bytes the earlier attempts delivered stay in the artifact store before the file may be replaced.
+    expect(existsSync(artifactPath(stateDir, delivered!.hash.value))).toBe(true);
+
+    const job = await drive(id);
+    expect(job.attempts).toBe(3);
+    expect(job.state).toBe("failed");
+    expect(job.error?.code).toBe("OUTCOME_UNMET");
+    const outcome = receiptOf(job).outcome!;
+    expect(outcome.attempts.map((a) => a.attempt)).toEqual([1, 2, 3]);
+    expect(outcome.stopReason).toBe("attempts_exhausted");
+    expect(existsSync(join(cwd, "retry3.mp4"))).toBe(true);
+    expect(job.artifacts.some((artifact) => artifact.path === join(cwd, "retry3.mp4"))).toBe(true);
+    expect(job.outcome?.pending).toBeUndefined();
+  });
+
+  it("a user retry refused when it is dispatched ends the job with the last receipt and a stop reason", async () => {
+    engine.halt();
+    // A policy changed after the retry was accepted refuses the third attempt at dispatch.
+    engine = createJobEngine({
+      store,
+      stateDir,
+      concurrency: 4,
+      pollIntervalMs: 1000,
+      hooks: { beforeRun: (job) => (job.attempts >= 3 ? setPolicy({ allowedProviders: ["grok"] }) : undefined) },
+    });
+    writeFileSync(join(cwd, "frame.png"), clip.frame);
+    const id = await submit(
+      { ...UNMET, attempts: { max: 3 } },
+      { params: { provider: "mock", prompt: "a paper boat drifts", image: "frame.png", output: "refused.mp4" } },
+    );
+    const stalled = await drive(id);
+    expect(receiptOf(stalled).outcome!.stopReason).toBe("stalled");
+
+    const retried = await engine.retry(id);
+    expect(retried.ok ? "retried" : retried.failure.code).toBe("retried");
+    const job = await drive(id);
+    expect(job.state).toBe("failed");
+    expect(job.attempts).toBe(3);
+    const outcome = receiptOf(job).outcome!;
+    expect(outcome.attempts).toHaveLength(2);
+    expect(outcome.stopReason).toBe("not_retryable");
+    expect(job.outcome).toMatchObject({ stopReason: "not_retryable" });
+    expect(job.outcome?.pending).toBeUndefined();
   });
 });

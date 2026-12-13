@@ -1382,7 +1382,7 @@ class Engine implements JobEngine {
       const pending = { attempt: current.attempts + 1 };
       const fell: FallbackResult = billed
         ? { moved: false, step: refusedStep(current, kind, "outcome_unknown") }
-        : await this.fallBack(current, kind, receipt.error?.message ?? "", { attempts, pending });
+        : await this.fallBack(current, kind, receipt.error?.message ?? "", { attempts, pending, receipt });
       this.check();
       if (fell.moved) return;
       const routing = withStep(current.routing, fell.step);
@@ -1520,13 +1520,14 @@ class Engine implements JobEngine {
   }
 
   /**
-   * What ending a loop that waits on its next attempt records: the last
-   * attempt's receipt with the stop reason, and the evidence so far. Empty
-   * for a job with no pending loop.
+   * What ending a loop that waits on its next attempt (the loop's own, or
+   * one a user retry queued) records: the last attempt's receipt with the
+   * stop reason, and the evidence so far. Empty for a job with no attempt
+   * evidence.
    */
   private loopEnded(job: Job, reason: StopReason, detail: StopDetail): JobPatch {
     const state = job.outcome;
-    if (!state?.pending) return {};
+    if (!state || (!state.pending && state.attempts.length === 0)) return {};
     const outcome = { attempts: state.attempts, stopReason: reason, stopDetail: detail };
     const last = state.receipt;
     if (!last?.outcome) return { outcome };
@@ -1538,7 +1539,7 @@ class Engine implements JobEngine {
    * may replace the file they were delivered to. A downloaded one is there
    * already; a file that no longer holds its bytes is left out.
    */
-  private async keepArtifacts(outputs: Artifact[]): Promise<void> {
+  private async keepArtifacts(outputs: Array<Pick<Artifact, "path" | "hash" | "bytes" | "mimeType">>): Promise<void> {
     for (const output of outputs) {
       if (existsSync(artifactPath(this.stateDir, output.hash.value)) || !existsSync(output.path)) continue;
       try {
@@ -2136,8 +2137,11 @@ class Engine implements JobEngine {
     // A new attempt is checked and priced again, and takes its own reservation.
     const { operation } = job.request;
     // A retry of a routed job is decided afresh: every candidate may run again.
+    // Under an outcome contract it may replace the output the job delivered, as its dispatch will see it.
     const prepared = await this.prepareAttempt(job, job.attempts + 1, []);
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
+    // The earlier bytes stay in the artifact store before the next attempt may replace the file.
+    if (contract !== undefined) await this.keepArtifacts(job.artifacts);
     const current = this.require(jobId);
     if (current.state !== job.state) {
       return { ok: false, failure: jobError("JOB_NOT_RETRYABLE", `Job ${jobId} moved to ${current.state} while the retry was checked; try again.`) };
@@ -2148,6 +2152,7 @@ class Engine implements JobEngine {
     const budget: TransitionBudget | undefined = reserve ? { reserve } : commitHeld(current);
     const target = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
     const routed = isRouted(current.request) ? { provider: prepared.provider, model: prepared.model } : {};
+    const estimateUsd = prepared.estimate.status === "estimated" ? prepared.estimate.usd : undefined;
     let retried: Job;
     try {
       retried = this.store.transition(
@@ -2159,14 +2164,24 @@ class Engine implements JobEngine {
           external: null,
           takeId: null,
           receipt: null,
-          artifacts: [],
+          // Under an outcome contract the delivered output stays the job's, so the next attempt may replace it.
+          artifacts: contract !== undefined ? current.artifacts : [],
           usage: null,
           estimate: prepared.estimate,
           policy: decision,
           routing: prepared.routing,
           ...routed,
-          // The evidence of the attempts made so far stays; the loop may go on.
-          ...(current.outcome ? { outcome: { attempts: current.outcome.attempts } } : {}),
+          // The evidence of the attempts made so far stays, with the last receipt, so the loop may go on
+          // and a refusal at dispatch or a rejection ends the job with them.
+          ...(current.outcome
+            ? {
+                outcome: {
+                  attempts: current.outcome.attempts,
+                  pending: { attempt: current.attempts + 1, ...(estimateUsd !== undefined ? { estimateUsd } : {}), ...(target === "waiting_approval" ? { waiting: "approval" as const } : {}) },
+                  ...(current.receipt ? { receipt: current.receipt } : {}),
+                },
+              }
+            : {}),
         },
         reason,
         budget,
