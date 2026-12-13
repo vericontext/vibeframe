@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.118.2] - 2026-12-13
+
+### CI/CD
+
+- run the slow tests once, skip tests for Markdown-only changes, and retry the FFmpeg install (#478)
+
+### Documentation
+
+- show The Receipt, a launch film made under a five-dollar ceiling (#483)
+- lead with the execution engine, and keep only tool-facing files at the root (#480)
+- MODELS.md keeps only what the model catalog cannot say (#477)
+- one map for the docs, a generated OKF listing, and a link check (#476)
+- shorten the README and the landing page to one message (#471)
+
+### Fixed
+
+- the compose prompt shows a scene shape that passes vibe scene lint (#482)
+- price the character sheet in a stills-only build plan (#474)
+- record the model of the video provider that ran in a take's params (#473)
+- make a keyframe at its clip's ratio, so 16:9 clips are not cropped from 3:2 stills (#472)
+
+### Maintenance
+
+- name docs/models.md in the CI step, gate messages, and links (#481)
+- make the edit hook report, lint Bash edits on stop, gate the pushed checkout, and trim skills and agents (#479)
+- refresh the model catalog against the providers' live lists (#475)
+
 ## [0.118.1] - 2026-12-13
 
 ### CI/CD

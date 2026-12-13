@@ -1,6 +1,6 @@
 {
   "name": "@vibeframe/mcp-server",
-  "version": "0.118.1",
+  "version": "0.118.2",
   "description": "VibeFrame MCP server - the media execution engine for agents: generate video (Seedance, Grok, Runway, Kling, Gemini Omni) on your own keys, behind a hard cost cap.",
   "type": "module",
   "bin": {
