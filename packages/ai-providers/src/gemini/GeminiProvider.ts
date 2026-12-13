@@ -67,6 +67,7 @@ export type GeminiImageAnalysisResult = GeminiVideoResult;
 
 /** What each Gemini image model accepts, from Google's image-generation guide. */
 const GEMINI_IMAGE_CAPABILITIES: Record<string, { sizes: string[]; webSearch: boolean; imageSearch: boolean; maxInputs: number }> = {
+  "gemini-nano-banana-3": { sizes: ["1K", "2K", "4K"], webSearch: true, imageSearch: true, maxInputs: 14 },
   "gemini-nano-banana-2.1": { sizes: ["1K", "2K", "4K"], webSearch: true, imageSearch: true, maxInputs: 14 },
   "gemini-3.1-flash-image": { sizes: ["512px", "1K", "2K", "4K"], webSearch: true, imageSearch: true, maxInputs: 14 },
   "gemini-3.1-flash-lite-image": { sizes: ["1K"], webSearch: false, imageSearch: false, maxInputs: 14 },

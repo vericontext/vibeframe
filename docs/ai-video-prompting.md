@@ -82,9 +82,8 @@ setting and pose.
 - **`vibe edit image` accepts multiple input images** - pass the sheet (and, if
   you have them, a couple of extra angles) so identity is well-anchored. GPT
   Image 2 accepts up to ~8 reference images.
-- For identity-sensitive edits on `gpt-image-1.5/1`, the API exposes
-  `input_fidelity="high"`; on `gpt-image-2` lean on explicit preservation
-  language + a clean sheet instead.
+- For identity-sensitive edits on GPT Image 2 and later, lean on explicit
+  preservation language and a clean sheet.
 
 ### Consistency checklist (image)
 

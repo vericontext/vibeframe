@@ -5,7 +5,7 @@ import { estimateImageCostUsd } from "./image-cost.js";
 describe("estimateImageCostUsd", () => {
   it("prices each provider and model per image instead of reporting zero", () => {
     expect(estimateImageCostUsd("openai", undefined, 1).costUsd).toBe(0.211);
-    expect(estimateImageCostUsd("openai", "1.5", 2).costUsd).toBe(0.266);
+    expect(estimateImageCostUsd("openai", "flare", 2).costUsd).toBe(0.422);
     expect(estimateImageCostUsd("gemini", "lite", 1).costUsd).toBe(0.034);
     expect(estimateImageCostUsd("gemini", undefined, 3).costUsd).toBe(0.101);
     expect(estimateImageCostUsd("grok", "pro", 1).costUsd).toBe(0.08);

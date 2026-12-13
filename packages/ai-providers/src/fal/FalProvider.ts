@@ -24,7 +24,7 @@ import { resolveVideoModel } from "../video/models.js";
  *
  * Reference: https://artificialanalysis.ai/video/leaderboard/text-to-video
  */
-export type SeedanceVariant = "seedance-2.0" | "seedance-2.0-fast" | "seedance-2.5";
+export type SeedanceVariant = "seedance-2.0" | "seedance-2.0-fast" | "seedance-2.5" | "seedance-2.5-flash";
 
 // Endpoint ids match fal.ai's documented JS-client form exactly. They
 // don't carry a `fal-ai/` prefix despite the URL slug suggesting one —
@@ -33,18 +33,21 @@ const ENDPOINT_TEXT_TO_VIDEO: Record<SeedanceVariant, string> = {
   "seedance-2.0":      "bytedance/seedance-2.0/text-to-video",
   "seedance-2.0-fast": "bytedance/seedance-2.0/fast/text-to-video",
   "seedance-2.5":      "bytedance/seedance-2.5/text-to-video",
+  "seedance-2.5-flash": "bytedance/seedance-2.5/flash/text-to-video",
 };
 
 const ENDPOINT_IMAGE_TO_VIDEO: Record<SeedanceVariant, string> = {
   "seedance-2.0":      "bytedance/seedance-2.0/image-to-video",
   "seedance-2.0-fast": "bytedance/seedance-2.0/fast/image-to-video",
   "seedance-2.5":      "bytedance/seedance-2.5/image-to-video",
+  "seedance-2.5-flash": "bytedance/seedance-2.5/flash/image-to-video",
 };
 
 const ENDPOINT_REFERENCE_TO_VIDEO: Record<SeedanceVariant, string> = {
   "seedance-2.0":      "bytedance/seedance-2.0/reference-to-video",
   "seedance-2.0-fast": "bytedance/seedance-2.0/fast/reference-to-video",
   "seedance-2.5":      "bytedance/seedance-2.5/reference-to-video",
+  "seedance-2.5-flash": "bytedance/seedance-2.5/flash/reference-to-video",
 };
 
 
@@ -53,6 +56,7 @@ const MAX_DURATION_SEC: Record<SeedanceVariant, number> = {
   "seedance-2.0": 15,
   "seedance-2.0-fast": 15,
   "seedance-2.5": 30,
+  "seedance-2.5-flash": 30,
 };
 
 /**
@@ -101,23 +105,26 @@ export function estimateSeedanceVideoCostUsd(opts: {
   durationSec: number;
   resolution?: string;
   aspectRatio?: string;
-  fast?: boolean;
+  /** The Seedance model; Seedance 2.0 when unset. */
+  variant?: SeedanceVariant;
   hasVideoReference?: boolean;
-  /** Price Seedance 2.5 instead of 2.0 */
-  v25?: boolean;
 }): number {
   const shortSide = SEEDANCE_SHORT_SIDE[opts.resolution ?? "720p"] ?? 720;
   const [a, b] = (opts.aspectRatio ?? "16:9").split(":").map(Number);
   const ratioFactor = a > 0 && b > 0 ? Math.max(a, b) / Math.min(a, b) : 16 / 9;
   const longSide = Math.round(shortSide * ratioFactor);
   const tokensPerSecond = (shortSide * longSide * 24) / 1024;
-  const rate = opts.v25
-    ? shortSide >= 1080
-      ? SEEDANCE_25_1080P_USD_PER_1K_TOKENS
-      : SEEDANCE_25_USD_PER_1K_TOKENS
-    : SEEDANCE_USD_PER_1K_TOKENS;
+  const variant = opts.variant ?? "seedance-2.0";
+  // 2.5 Flash bills at the 2.0 token rate (fal, 2026-12-13: $0.1345/s at
+  // 480p, $0.3024/s at 720p), and tops out at 720p.
+  const rate =
+    variant === "seedance-2.5"
+      ? shortSide >= 1080
+        ? SEEDANCE_25_1080P_USD_PER_1K_TOKENS
+        : SEEDANCE_25_USD_PER_1K_TOKENS
+      : SEEDANCE_USD_PER_1K_TOKENS;
   let usdPerSecond = (tokensPerSecond / 1000) * rate;
-  if (opts.fast && !opts.v25 && shortSide <= 720) usdPerSecond *= SEEDANCE_FAST_FACTOR;
+  if (variant === "seedance-2.0-fast" && shortSide <= 720) usdPerSecond *= SEEDANCE_FAST_FACTOR;
   if (opts.hasVideoReference) usdPerSecond *= SEEDANCE_VIDEO_REF_FACTOR;
   return Number((usdPerSecond * Math.max(0, opts.durationSec)).toFixed(2));
 }
@@ -213,8 +220,8 @@ export class FalProvider implements AIProvider, VideoGenerator {
     } else if (image) {
       input.image_url = image;
     }
-    // Seedance 2.5's schema has no negative_prompt or seed.
-    if (variant !== "seedance-2.5") {
+    // Seedance 2.5's schemas (2.5 and 2.5 Flash) have no negative_prompt or seed.
+    if (variant !== "seedance-2.5" && variant !== "seedance-2.5-flash") {
       if (request.negativePrompt) input.negative_prompt = request.negativePrompt;
       if (typeof request.seed === "number") input.seed = request.seed;
     }

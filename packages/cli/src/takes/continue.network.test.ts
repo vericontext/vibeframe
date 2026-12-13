@@ -172,7 +172,7 @@ describe("take edit", () => {
         return jsonResponse({
           id,
           status: "completed",
-          model: "gemini-omni-1.1-flash",
+          model: "gemini-omni-1.2-flash",
           // The usage shape of a real 10 s interaction (probe, 2026-11-16); a follow-up turn reads the first clip as input.
           usage: id === "int-1"
             ? { total_input_tokens: 11, total_cached_tokens: 0, total_output_tokens: 57_920, total_thought_tokens: 432 }
@@ -191,15 +191,15 @@ describe("take edit", () => {
       take: { via: "cli", command: "generate video", cwd: project },
     });
     expect(generated.takeId).toBeDefined();
-    // Omni bills tokens; the take prices them from the catalog ($1.50 in, $17.50 per 1M out, thinking as output).
+    // Omni bills tokens; the take prices them from the catalog ($1.50 in, $12 per 1M out, thinking as output).
     const first = readTake(generated.takeId!).cost;
     expect(first.basis).toBe("metered");
-    expect(first.usd).toBeCloseTo(11 * 1.5e-6 + (57_920 + 432) * 17.5e-6, 5);
+    expect(first.usd).toBeCloseTo(11 * 1.5e-6 + (57_920 + 432) * 12e-6, 5);
 
     const plan = await executeTakeContinue(options(generated.takeId!, { continuation: "edit", prompt: "make it dusk", dryRun: true }));
     if (!plan.success) throw new Error(plan.error);
     expect(plan.estimate.basis).toBe("estimate");
-    expect(plan.estimate.usd).toBeCloseTo((3 + 58_000) * 1.5e-6 + 60_000 * 17.5e-6, 5);
+    expect(plan.estimate.usd).toBeCloseTo((3 + 58_000) * 1.5e-6 + 60_000 * 12e-6, 5);
 
     const result = await executeTakeContinue(options(generated.takeId!, { continuation: "edit", prompt: "make it dusk", command: "take edit" }));
     if (!result.success) throw new Error(result.error);
@@ -210,7 +210,7 @@ describe("take edit", () => {
     expect(readFileSync(result.outputPath!)).toEqual(videoBytes("int-2"));
     const edit = readTake(result.takeId!);
     expect(edit).toMatchObject({ parent: generated.takeId, operation: "edit", provider: "omni", status: "completed", cost: { basis: "metered" } });
-    expect(edit.cost.usd).toBeCloseTo(58_000 * 1.5e-6 + (57_920 + 400) * 17.5e-6, 5);
+    expect(edit.cost.usd).toBeCloseTo(58_000 * 1.5e-6 + (57_920 + 400) * 12e-6, 5);
     // The estimate is a ceiling: the longest clip plus the earlier clip read as context.
     expect(plan.estimate.usd).toBeGreaterThanOrEqual(edit.cost.usd);
   });

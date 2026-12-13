@@ -32,7 +32,7 @@ async function create() {
 describeVideoContract("OmniProvider", {
   create,
   request: { prompt: "A paper boat drifts", aspectRatio: "16:9" },
-  defaultModel: "gemini-omni-1.1-flash",
+  defaultModel: "gemini-omni-1.2-flash",
   scriptSuccess: (net) => {
     scriptInteraction(net, { status: "completed", steps: [VIDEO_STEP] });
     // The contract suite downloads from fake.media; Omni's real URL is the Files API.
@@ -70,7 +70,7 @@ describe("OmniProvider requests", () => {
     await omni.submitVideo({ prompt: "a paper boat", aspectRatio: "9:16", resolution: "1080p" });
 
     expect(submitted()).toEqual({
-      model: "gemini-omni-1.1-flash",
+      model: "gemini-omni-1.2-flash",
       input: "a paper boat",
       background: true,
       response_format: { type: "video", aspect_ratio: "9:16", resolution: "1080p", delivery: "uri" },

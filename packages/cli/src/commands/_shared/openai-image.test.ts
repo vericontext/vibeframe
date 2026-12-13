@@ -12,8 +12,8 @@ describe("resolveOpenAIImageModel", () => {
     ["gpt-image-2.5-flare", "gpt-image-2.5-flare", "GPT Image 2.5 Flare"],
     ["2", "gpt-image-2", "GPT Image 2"],
     ["gpt-image-2", "gpt-image-2", "GPT Image 2"],
-    ["1.5", "gpt-image-1.5", "GPT Image 1.5"],
-    ["gpt-image-1.5", "gpt-image-1.5", "GPT Image 1.5"],
+    ["2.6", "gpt-image-2.6-sunburst", "GPT Image 2.6 Sunburst"],
+    ["2.6-flare", "gpt-image-2.6-flare", "GPT Image 2.6 Flare"],
     ["dalle", "gpt-image-2.5-sunburst", "GPT Image 2.5 Sunburst"],
   ] as const)("model alias %s → openaiModel=%s, label=%s", (alias, expectedModel, expectedLabel) => {
     // Regression cover for the v0.52.0 bug: the label must always describe

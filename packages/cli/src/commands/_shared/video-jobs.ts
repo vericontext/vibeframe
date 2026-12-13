@@ -35,7 +35,7 @@ export const VIDEO_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   grok: "Grok Imagine",
   kling: "Kling",
   runway: "Runway",
-  omni: "Gemini Omni 1.1 Flash",
+  omni: "Gemini Omni 1.2 Flash",
 };
 
 /** A video generator for `provider`, with the given key or the configured one. */

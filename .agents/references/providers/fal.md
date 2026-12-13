@@ -1,6 +1,6 @@
 ---
 provider: fal
-checked: 2026-10-17
+checked: 2026-12-13
 env: [FAL_API_KEY, IMGBB_API_KEY]   # IMGBB only for uploading local i2v images
 models_endpoint: none
 models_in_use:
@@ -16,6 +16,10 @@ models_in_use:
   - bytedance/seedance-2.5/image-to-video
   - bytedance/seedance-2.5/text-to-video
   - bytedance/seedance-2.5/reference-to-video
+  - seedance-2.5-flash          # our variant name, `--seedance-model 2.5-flash`
+  - bytedance/seedance-2.5/flash/image-to-video
+  - bytedance/seedance-2.5/flash/text-to-video
+  - bytedance/seedance-2.5/flash/reference-to-video
 models_recommended: []
 ---
 
@@ -37,7 +41,8 @@ Per-second figures below are fal's own 16:9 approximations.
 | `bytedance/seedance-2.0/fast/...` | video | GA | $0.0112 / 1k tokens; ~$0.2419/s 720p | 480p / 720p only (docs) |
 | `bytedance/seedance-2.0/mini/...` | video | GA | $0.007 / 1k tokens; ~$0.0721/s 480p, ~$0.1547/s 720p | Cheapest Seedance tier (docs) |
 | `bytedance/seedance-2.{0,5}/us/...` | video | GA | not checked | US-hosted variants exist in the listing (probe) |
-| `bytedance/seedance-2.5/fast/...` | - | does not exist | - | Not in the platform model search; the model page is an empty shell (probe) |
+| `bytedance/seedance-2.5/flash/{text,image,reference}-to-video` | video | GA, tagged new (Runway lists 2026-11-16) | $0.014 / 1k tokens; ~$0.1345/s 480p, ~$0.3024/s 720p | **In use** (`--seedance-model 2.5-flash`). The fast tier of 2.5: 4-30 s or `auto`, 480p / 720p, `generate_audio`, `end_image_url` on i2v; no `seed` or `negative_prompt` (docs, 2026-12-13) |
+| `bytedance/seedance-2.5/fast/...` | - | does not exist | - | The fast tier is named `flash`, not `fast` (probe, docs) |
 | `fal-ai/bytedance/seedance/v1*/...` | video | v1 lite deprecated, v1 pro / v1.5 pro active | not checked | Older generation (probe) |
 | `bytedance/seedream/v5/{pro,lite,flash}/...`, `fal-ai/bytedance/seedream/v4.5/...` | image | active (v3 deprecated) | not checked | Text-to-image, edit, layerize (probe) |
 | `fal-ai/flux-2`, `fal-ai/flux-2/klein/...` | image | active | not checked | FLUX.2 base plus klein 4b / 9b LoRA variants (probe) |
