@@ -47,6 +47,8 @@ vibe host setup claude-desktop ~/dev/videos --write
   Remotion and Hyperframes.
 - [Migrating to the execution layer](migration/execution-engine.md) - what the
   experimental execution layer means for existing CLI users.
+- [The execution layer](execution-layer.md) - a keyless tour of the experimental
+  execution layer.
 - [Media workflows](workflows.md) and [HTTP execution API and SDK](execution-api.md) -
   the experimental workflow format, runtime API and SDK.
 
