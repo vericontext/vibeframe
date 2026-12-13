@@ -259,7 +259,8 @@ What a caller can reach over HTTP grows with the contract: each executor that mo
 
 M6 makes the M5 execution API usable as the execution backend of an outside creative application, and operable on another host.
 This section was added at commit `e2be790` and describes what was built; the decisions and their reasons are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md), and the integration guide is [the Eikonexus integration page](../integrations/eikonexus.md).
-The real Eikonexus application has not been integrated, and no remote host was used.
+The real Eikonexus application has not been integrated.
+A runtime on a second machine was checked by hand once afterwards, over Tailscale and on the mock provider only (see the implementation ledger).
 
 ### What moved in M6
 

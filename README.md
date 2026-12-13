@@ -436,7 +436,7 @@ vibe job list --runtime-url http://127.0.0.1:8787 --runtime-token "$(cat ./vibe-
 The OpenAPI document is [packages/cli/schemas/api/openapi.json](packages/cli/schemas/api/openapi.json), regenerated with `pnpm gen:openapi`.
 Jobs carry an opaque caller context and correlation id, and named runtime profiles let `vibe job` reach a runtime on another host.
 [examples/eikonexus-integration](examples/eikonexus-integration) is an example client that uses the API the way a creative application would; the real Eikonexus application has not been integrated.
-Verified on the mock providers, the fake provider network and loopback sockets on one machine only, never on a real remote host.
+Verified on the mock providers, the fake provider network and loopback sockets, and once by hand against a runtime on a second machine over a private network (Tailscale), on the mock provider only; no live provider was used.
 The guide is [docs/execution-api.md](docs/execution-api.md), and the integration contract is [docs/integrations/eikonexus.md](docs/integrations/eikonexus.md).
 
 ### Routing

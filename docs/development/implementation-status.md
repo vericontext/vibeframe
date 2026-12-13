@@ -19,6 +19,7 @@ Every claim below carries exactly one tag:
 - **UNIT-VERIFIED**: pure logic, covered by in-process tests with no external tool and no faked network.
 - **MOCK-VERIFIED**: covered by tests that run the real code path against the fake provider network (`packages/cli/src/testing/fake-provider-network.ts`), which replaces `fetch` and answers like the provider; no real host is contacted.
 - **LOCAL-INTEGRATION-VERIFIED**: covered by tests or runs that execute real local tools (FFmpeg, ffprobe) or the built CLI process on this machine.
+- **REMOTE-HOST-VERIFIED**: checked by hand in a recorded run with the runtime on a second machine reached over a real network; the test suite does not repeat it.
 - **UNVERIFIED**: built but not exercised by any test or run recorded here.
 
 Nothing tagged MOCK-VERIFIED has been run against a live provider.
@@ -1249,7 +1250,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | --- | --- | --- |
 | The built CLI started with `--api-host 0.0.0.0` and both tokens from the environment, called over `127.0.0.1`, answers 200 with the API token, 401 without it, with a wrong one and with the approval token off the approve route, and 403 `APPROVAL_NOT_ALLOWED` for an approval with the API token, the job left waiting; the approval token approves. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "serves the API token over 127.0.0.1, refuses requests without it with 401, and refuses approval with the API token with 403" |
 | With `--api-no-auth` on `0.0.0.0` it still refuses to start with `API_BIND_UNSAFE`, also with both tokens in the environment. | LOCAL-INTEGRATION-VERIFIED | `api/remote-bind.process.test.ts`: "still refuses to start with --api-no-auth on 0.0.0.0 (API_BIND_UNSAFE), with both tokens in the environment"; the M5 test `api/process.test.ts`: "refuses a non-loopback --api-host with --api-no-auth: exit non-zero, API_BIND_UNSAFE, nothing listening and no lock" already covered the refusal without tokens in the environment |
-| The same holds for a runtime on a real remote host, reached over a real network. | UNVERIFIED | No remote host was used |
+| The same holds for a runtime on a real remote host, reached over a real network. | REMOTE-HOST-VERIFIED | Run on 2026-12-13, with the built CLI installed from its npm tarball on a second Mac and started there bound to its Tailscale address, and the clients on this machine reaching it over Tailscale, keyless and on the mock provider only: no token 401, an `Origin` header 403, the API token refused on approve with `APPROVAL_NOT_ALLOWED`, both token files mode 0600 and neither token in the ready line |
 
 #### AC-15 and AC-16: the integration guide and remote operation
 
@@ -1260,7 +1261,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 | Remote operation is documented: tokens on the runtime host and the client, runtime profiles, artifact transfer, a private network or VPN over a public bind, TLS in front of plain HTTP off loopback, and the host asleep or powered off. | UNVERIFIED | [Remote operation](../integrations/eikonexus.md#remote-operation) and [the execution API page's security section](../execution-api.md#security); no test covers documents |
 | On a restart on the same state directory, recovery leaves the job states the guide lists: a waiting provider job is polled and completed without a second submit, a local job cut off in `running` fails with `RUNTIME_INTERRUPTED`, and a paid call cut off is `unknown_external_state`. | MOCK-VERIFIED | M2's `runtime/process-recovery.network.test.ts`: "loses no job, never resubmits, and completes the waiting video job by polling after the restart"; `runtime/engine.test.ts`: "fails a job interrupted in running with RUNTIME_INTERRUPTED after a crash"; `runtime/recovery.network.test.ts`: "leaves a submit the provider accepted before its handle was stored in unknown_external_state" |
 | A job in `waiting_approval` keeps waiting across a restart, and a runtime on a host that wakes from sleep carries on polling without a recovery pass. | UNVERIFIED | Code reading of `recover()` in `runtime/engine.ts` (it touches no `waiting_approval` job); no test stops a runtime with a job waiting for approval, and no test suspends a host |
-| Remote operation works against a runtime on a real remote host, over a real private network, VPN or TLS proxy. | UNVERIFIED | No remote host was used; every test binds loopback or `0.0.0.0` on one machine |
+| Remote operation works against a runtime on a real remote host, over a real private network, VPN or TLS proxy. | REMOTE-HOST-VERIFIED | Run on 2026-12-13, with the built CLI installed from its npm tarball on a second Mac and started there bound to its Tailscale address, and the clients on this machine reaching it over Tailscale, keyless and on the mock provider only: `vibe job submit --runtime-url --wait` completed; a job submitted with caller context by one process and found by correlation id from another directory carried the caller and the runtime id in its receipt; its download matched the receipt's sha256; events resumed from `Last-Event-ID` without gaps or duplicates; outputs stayed in the runtime's own workspaces. A VPN other than Tailscale and a TLS proxy were not tried. |
 
 #### AC-17: this section
 
@@ -1583,7 +1584,7 @@ The tags are the ones defined above, used as M7 used them:
 Test names are quoted exactly as they appear in the test files, so each one can be found with `grep -F` in the file named beside it; for a parameterized test the quoted text is its template or the fixed part of it.
 FFmpeg-backed tests skip where FFmpeg is absent, by the existing convention.
 This section records no test counts and no run results: the full suite and the project-wide checks are the tester's gate, and the tester's report is the record.
-No paid provider call was made for M8, no model-backed evaluator was run, and no live provider or remote host was used.
+No paid provider call was made for M8, no model-backed evaluator was run, and no live provider was used.
 
 ### Surfaces
 
@@ -1808,7 +1809,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `d
 - The stalled rule compares an attempt with the one before it only, so a provider whose failures alternate keeps trying until the attempt limit.
 - The mock video provider returns the same clip every time, so on the mock alone an improvement loop either stops as `not_retryable` (when the request states the `duration` the clip measures), `attempts_exhausted` or `stalled`; an attempt that meets the contract after one that missed is shown only on the fake provider network.
 - Approving an improvement attempt over HTTP, and through `vibe workflow approve` for a workflow step, go through the same engine approval as the CLI path, but no test of their own covers them.
-- Everything is verified on the mock providers, the fake provider network, loopback sockets and local FFmpeg on one machine; no live provider, real evaluator or remote host was used.
+- Everything is verified on the mock providers, the fake provider network, loopback sockets and local FFmpeg on one machine, plus one manual run against a runtime on a second machine over Tailscale (M6, REMOTE-HOST-VERIFIED); no live provider or real evaluator was used.
 
 ### Not built in M8
 
@@ -1893,7 +1894,8 @@ Milestone 10 should start only after those runs have produced receipts worth lea
 ### Fixes after the M8 gate
 
 The M8 review left three non-blocking findings open at the gate, and the judge noted that `vibe job submit --wait` exited 0 for a job that ended failed.
-The stall and `--wait` rows have tests that failed on the gated code and pass now; the replacement row is tested on the new helper that replaced the hidden sibling file, and the last row is the ledger alone.
+The stall, `--wait`, mock video and check-order rows have tests that failed on the gated code and pass now; the replacement row is tested on the new helper that replaced the hidden sibling file, and the ledger row is the ledger alone.
+The later rows came from running the example client against a runtime on another host, and from running the suite without FFmpeg as the CI runner does.
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
@@ -1901,3 +1903,7 @@ The stall and `--wait` rows have tests that failed on the gated code and pass no
 | An attempt that may replace an earlier attempt's delivered output keeps the earlier bytes in the artifact store and puts nothing beside the user's file, so a runtime that dies mid-attempt leaves no hidden file in the user's directory; the bytes are copied back from the store when the attempt writes nothing or throws. | UNIT-VERIFIED | `runtime/replace-output.test.ts` |
 | `vibe job submit --wait` exits 1 with `JOB_NOT_COMPLETED`, the job in `data.job`, when the job ends failed, cancelled or with an unknown outcome, locally and over HTTP, as `vibe workflow ... --wait` does for a run. | LOCAL-INTEGRATION-VERIFIED | `api/cli-remote.test.ts`: "exits with JOB_NOT_COMPLETED from submit --wait when the job ends failed, locally and over HTTP, with the job in data" |
 | The user-retry spend-limit refusal has its own ledger row (above, in the M8 done-when ledger). | UNVERIFIED | Ledger only |
+| In a durable job the mock video provider may leave out `output`: the video is rendered into the artifact store's staging directory and kept only in the store, and nothing is written into the job's workspace; outside a job it still needs an output and names `vibe job submit`. Found when the example client, which collects results by download and names no output, could not use the mock provider against a runtime on another host. | LOCAL-INTEGRATION-VERIFIED | `runtime/mock-video-no-output.ffmpeg.test.ts`; `api/example-client.process.test.ts`: "runs the whole flow on the free mock provider: no output on the runtime's host, and a running job that cannot be cancelled is reported, not failed" |
+| The example client reports a job it cannot cancel (one the runtime already runs on its own machine) and follows it to its end, instead of failing the flow. | LOCAL-INTEGRATION-VERIFIED | Same process test |
+| `operation execute` refuses a contract allowing more than one attempt with `USAGE_ERROR` before it checks for FFmpeg, so a machine without FFmpeg hears what is wrong with the request. | UNIT-VERIFIED | `execution/outcome.test.ts`: "operation execute refuses more than one attempt and names vibe job submit", run with FFmpeg off the PATH |
+| Every test that needs FFmpeg skips where it is absent: the suite passes with FFmpeg off the PATH, as on the CI runner. | LOCAL-INTEGRATION-VERIFIED | `VIBE_TEST_INTEGRATION=1 vitest run` in `packages/cli` with a PATH holding every tool but ffmpeg and ffprobe |
