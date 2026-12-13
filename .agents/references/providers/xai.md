@@ -56,6 +56,7 @@ Prices are per 1M tokens (input / cached input / output) below the 200k-prompt l
 
 ## Gotchas
 
+- A generation returns one frame more than asked (5 s comes back as 5.0417 s at 24 fps), and charges land on whole cents: 5 s Lite 480p billed $0.11 and 5 s 1.5 720p $0.71 on every clip (25 clips, 2026-11-29 and 2026-12-13), above the $0.10 and $0.70 the listed rates give for 5 s. `estimateUsage` prices the returned length and rounds up to the cent, so the reservation is never below the charge (probe).
 - Retired LLM and image slugs do not fail; they silently redirect and bill at the target's price (probe, docs).
 - `grok-4-1-fast-reasoning` is now `grok-4.3` at `low` effort; a listing check by `id` alone misses this, so compare the `id` of `GET /v1/models/{id}` (probe).
 - Reasoning models reject `presencePenalty`, `frequencyPenalty`, and `stop` with an error; `logprobs` is silently ignored on `grok-4.20` and newer (docs).

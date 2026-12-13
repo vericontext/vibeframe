@@ -7,6 +7,7 @@ import { ProviderError, classifyProviderError } from "../shared/errors.js";
 import { fetchDeclaredBytes, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 import { imageMimeOf } from "../image/image-mime.js";
+import { priceRecord } from "../usage/price.js";
 
 /**
  * Grok Imagine model versions
@@ -65,6 +66,8 @@ const CONTINUATION_MODEL: GrokVideoModel = "grok-imagine-video";
 const DEFAULT_VIDEO_RESOLUTION = "720p";
 const GROK_VIDEO_RESOLUTIONS = ["480p", "720p", "1080p"];
 /** An edit keeps the source clip's length, capped at 8.7 s, at no more than 720p (docs). */
+/** xAI returns one frame more than asked, at 24 fps. */
+const ONE_FRAME_SECONDS = 1 / 24;
 const EDIT_MAX_SECONDS = 8.7;
 
 /**
@@ -241,10 +244,14 @@ export class GrokProvider implements AIProvider, VideoGenerator, ImageGenerator 
   }
 
   /**
-   * The seconds `request` bills at its resolution, priced from the catalog.
-   * xAI reports the real charge on the finished job. An extension bills the
-   * added seconds and an edit its output (the source's length, at most
-   * 8.7 s), both on the continuation model at 720p (probe, 2026-11-16).
+   * The most `request` can bill, priced from the catalog; xAI reports the real
+   * charge on the finished job. A generation comes back one frame longer than
+   * asked (5 s -> 5.0417 s) and is charged in whole cents, so it is priced at
+   * that length and rounded up to the cent: never below what xAI billed for
+   * 3 s Lite 720p ($0.09), 5 s Lite 480p ($0.11), 5 s 1.5 720p ($0.71), or
+   * 1 s 1.5 1080p ($0.25). An extension bills the added seconds and an edit its
+   * output (the source's length, at most 8.7 s), both on the continuation
+   * model at 720p (probe, 2026-11-16).
    */
   estimateUsage(request: VideoRequest): VideoUsage {
     if (request.from) {
@@ -255,7 +262,10 @@ export class GrokProvider implements AIProvider, VideoGenerator, ImageGenerator 
     const model = resolveVideoModel(this.id, request.model).id;
     const size = GROK_VIDEO_RESOLUTIONS.includes(request.resolution ?? "") ? request.resolution! : DEFAULT_VIDEO_RESOLUTION;
     const seconds = Math.round(Math.min(15, Math.max(1, request.durationSec || 5)));
-    return { provider: this.id, kind: "video", model, size, amount: { unit: "seconds", count: seconds } };
+    const asked: VideoUsage = { provider: this.id, kind: "video", model, size, amount: { unit: "seconds", count: seconds + ONE_FRAME_SECONDS } };
+    const usd = priceRecord({ ...asked, at: Date.now() });
+    if (usd === undefined) return { ...asked, amount: { unit: "seconds", count: seconds } };
+    return { ...asked, amount: { unit: "usd", amount: Math.ceil(usd * 100 - 1e-9) / 100 } };
   }
 
   async getVideoJob(job: VideoJob): Promise<VideoJobState> {
