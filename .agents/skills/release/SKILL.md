@@ -30,7 +30,7 @@ one CI will give.
 ## Version Policy
 
 VibeFrame is still in `0.x`. **`patch` is the default and by far the most
-common bump.** `minor` is rare and must be explicitly justified — the shared
+common bump.** `minor` is rare and must be explicitly justified: the shared
 push gate (`scripts/pre-push-validate.sh`) blocks a non-patch bump that lacks a
 `Release-Type:` trailer (see step 10).
 
@@ -67,7 +67,7 @@ When unsure, use `patch`.
 npm version` for this step because recursive pnpm includes the root package.
 
    ```bash
-   for dir in packages/cli packages/ai-providers packages/mcp-server apps/web; do
+   for dir in packages/cli packages/ai-providers packages/mcp-server packages/sdk apps/web; do
      (cd "$dir" && npm version "$NEW_VERSION" --no-git-tag-version)
    done
    ```

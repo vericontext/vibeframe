@@ -354,7 +354,7 @@ The tool list is in [packages/mcp-server/README.md](packages/mcp-server/README.m
 ## Experimental
 
 Everything in this section is built in this repository and covered by tests, but it is verified only on the keyless `mock` providers, the fake provider network the tests use (`packages/cli/src/testing/fake-provider-network.ts`, which answers like a provider without contacting one), and local integration on one machine (real FFmpeg and ffprobe, the built CLI as its own process, loopback sockets).
-None of it has been run against a live paid provider, a real remote host, or a real application integration.
+None of it has been run against a live paid provider or a real application integration; a runtime on a second machine was checked once by hand, on the mock provider only.
 Treat it as a preview: the shapes are versioned (contract, workflow and API version `"1"`, changed only by additions), but nothing here is production-ready.
 Which test backs each claim, and with which kind of verification, is recorded in [the implementation status](docs/development/implementation-status.md).
 

@@ -6,6 +6,9 @@ It generates video assets on the user's own provider keys (Seedance, Runway,
 Kling, Gemini Omni) behind dry runs and a hard `--max-cost` ceiling, delegates scene
 composition to upstream Hyperframes, and builds the generation, cost, and
 review layer around it.
+Underneath it, an experimental execution layer runs media operations through
+one contract: durable jobs on a local runtime, policies and budgets, workflows,
+an HTTP API, routing, and outcome contracts (see `ARCHITECTURE.md`).
 
 ## CLI Shape
 
@@ -22,6 +25,8 @@ Canonical user-facing workflows:
   `docs/take-graph.md`)
 - Setup & hosts: `setup`, `doctor`, `host`
 - Lower-level operations: `scene`, `design`, `detect`, `media`, `assemble`
+- Execution layer (experimental): `capability`, `operation`, `job`, `runtime`,
+  `workflow`, `policy`, `budget` (see `docs/execution-api.md`)
 
 Do not introduce docs, examples, or agent instructions that use removed
 namespaces such as `vibe ai`, `vibe project`, `vibe export`, `vibe pipeline`,
