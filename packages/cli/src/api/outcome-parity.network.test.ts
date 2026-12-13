@@ -233,7 +233,8 @@ describe("outcome contract parity over the CLI, MCP and HTTP", () => {
     expectNothingRan();
   });
 
-  it("accepts a valid contract on validate and estimate on every surface, with the same answer", async () => {
+  // validate refuses a contract where FFmpeg is missing, since nothing could measure it.
+  it.skipIf(!ffmpegToolsAvailable())("accepts a valid contract on validate and estimate on every surface, with the same answer", async () => {
     const outcome = { requirements: { format: "image/png", resolution: { width: 64, height: 36 }, aspectRatio: "16:9", artifactCount: 1 }, maxSpendUsd: "0.00" };
     const request = { operation: "image.generate", params: image, outcome };
     const cli = await viaCli("validate", "image.generate", image, outcome);

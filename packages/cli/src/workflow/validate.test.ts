@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { StructuredError } from "../commands/output.js";
 import { renderMockPng } from "../execution/mock-image.js";
 import { createFakeProviderNetwork, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
@@ -111,7 +112,8 @@ describe("validateWorkflow accepts", () => {
     expect(byId.final.when).toEqual({ ref: "inputs.transcode", equals: true });
   });
 
-  it("an outcome contract on a step, parsed by the contract and kept on the normalized step", async () => {
+  // validate checks the first steps can run, and a contract cannot be measured where FFmpeg is missing.
+  it.skipIf(!ffmpegToolsAvailable())("an outcome contract on a step, parsed by the contract and kept on the normalized step", async () => {
     const still = { requirements: { format: "image/png", resolution: { width: 64, height: 36 }, aspectRatio: "16:9" }, maxSpendUsd: "0.05" };
     const clip = { requirements: { format: "video/mp4", durationSeconds: { min: 1.5, max: 2.5 }, audio: "absent", artifactCount: 1 }, attempts: { max: 3 }, semantic: { evaluator: "mock" } };
     let definition = withStep(example(), 0, { ...example().steps[0], outcome: still });

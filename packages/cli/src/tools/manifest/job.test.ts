@@ -301,7 +301,8 @@ describe("the outcome argument of the operation and job tools", () => {
     expect(readdirSync(cwd)).toEqual([]);
   });
 
-  it("accepts a valid outcome on validate and estimate without running anything", async () => {
+  // validate refuses a contract where FFmpeg is missing, since nothing could measure it.
+  it.skipIf(!ffmpegToolsAvailable())("accepts a valid outcome on validate and estimate without running anything", async () => {
     const outcome = { requirements: { format: "image/png", resolution: { width: 32, height: 16 } }, maxSpendUsd: "0.00" };
     const validated = await call("operation_validate", { operation: "image.generate", params: mockParams, outcome });
     expect(validated.result).toMatchObject({ success: true, valid: true, provider: "mock" });
