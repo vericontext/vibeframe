@@ -22,7 +22,7 @@
   "properties": {
     "schemaVersion": { "const": "1" },
     "executionId": { "type": "string", "pattern": "^exec_[0-9a-z]+_[0-9a-f]{8}$" },
-    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect"] },
+    "operation": { "enum": ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"] },
     "status": { "enum": ["completed", "failed"] },
     "request": { "type": "object" },
     "provider": { "type": ["string", "null"] },
@@ -76,6 +76,7 @@
     },
     "result": { "type": "object" },
     "takeId": { "type": "string", "pattern": "^take_[0-9a-z]+_[0-9a-f]{8}$" },
+    "jobId": { "description": "The durable job that ran this execution, when it ran as one.", "type": "string", "minLength": 1 },
     "error": {
       "type": "object",
       "additionalProperties": false,

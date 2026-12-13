@@ -9,9 +9,11 @@
  * and the extension disagree.
  */
 
-import { rm, writeFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import { execSafe } from "./exec-safe.js";
+import { confinedTarget, confirmLanded } from "./path-confine.js";
 
 export type ImageFormat = "png" | "jpeg" | "webp";
 
@@ -34,24 +36,46 @@ export function detectImageFormat(buffer: Buffer): ImageFormat | undefined {
   return undefined;
 }
 
+const FORMAT_EXTENSIONS: Record<ImageFormat, string> = { png: ".png", jpeg: ".jpg", webp: ".webp" };
+
+export interface WriteImageOptions {
+  /** Create the file or fail with EEXIST: never replace a file or follow a symlink at `path`. */
+  exclusive?: boolean;
+  /** Refuse (PathEscapeError) unless `path`, symlinks followed, is inside this directory when written. */
+  confineTo?: string;
+}
+
+/**
+ * Convert `buffer` to `wanted` in a private temporary directory, so FFmpeg
+ * never writes, or reads a pattern from, the caller's path.
+ */
+async function convertImage(buffer: Buffer, actual: ImageFormat, wanted: ImageFormat): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), "vibe-image-"));
+  try {
+    const source = join(dir, `source${FORMAT_EXTENSIONS[actual]}`);
+    const target = join(dir, `converted${FORMAT_EXTENSIONS[wanted]}`);
+    await writeFile(source, buffer, { flag: "wx" });
+    await execSafe("ffmpeg", ["-n", "-loglevel", "error", "-i", source, "-frames:v", "1", target]);
+    return await readFile(target);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Write `buffer` to `path`, converting it first when its format does not
  * match the path's extension. Unknown formats or extensions are written
- * unchanged.
+ * unchanged. Only the final write touches `path`.
  */
-export async function writeImageFile(path: string, buffer: Buffer): Promise<void> {
+export async function writeImageFile(path: string, buffer: Buffer, options: WriteImageOptions = {}): Promise<void> {
   const wanted = EXTENSION_FORMATS[extname(path).toLowerCase()];
   const actual = detectImageFormat(buffer);
-  if (!wanted || !actual || wanted === actual) {
-    await writeFile(path, buffer);
+  const bytes = wanted && actual && wanted !== actual ? await convertImage(buffer, actual, wanted) : buffer;
+  if (options.confineTo === undefined) {
+    await writeFile(path, bytes, { flag: options.exclusive ? "wx" : "w" });
     return;
   }
-
-  const source = `${path}.source.${actual === "jpeg" ? "jpg" : actual}`;
-  await writeFile(source, buffer);
-  try {
-    await execSafe("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-frames:v", "1", path]);
-  } finally {
-    await rm(source, { force: true });
-  }
+  const target = confinedTarget(path, options.confineTo);
+  await writeFile(target, bytes, { flag: options.exclusive ? "wx" : "w" });
+  await confirmLanded(target, options.confineTo);
 }

@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2 section, which records what M2 built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -57,6 +57,46 @@ The planned shape, as recorded in the M1 plan:
 - Artifact hashes reuse `hashFile` (sha256) from `packages/cli/src/takes/take.ts`, the same hash takes already store.
 
 M1 adds no durable jobs, no persistent state, no receipt store, no new provider adapters and no new operation families.
+
+## The M2 slice
+
+M2 adds durable jobs and a local runtime on top of the contract.
+This section was added at commit `e397805` and describes what was built; the decisions and their reasons are in [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md).
+
+### What moved in M2
+
+- **Execution requests can run as durable jobs.**
+  `vibe job submit <operation> --params <json>` and the MCP tool `job_submit` hand an execution request to a local runtime (`vibe runtime start`), which persists it as a job and runs it after the submitting process has exited.
+  `vibe job inspect`, `job list`, `job events`, `job cancel` and `job retry`, with matching MCP tools, follow and control it, and `vibe runtime status` and `runtime_status` report whether a runtime is running.
+- **The execute path is split in two.**
+  `prepareOperation()` in `packages/cli/src/execution/execute.ts` runs every M1 check and refusal and returns a run or a plan without running it; `executeOperation()` is built on it and behaves as in M1.
+  The runtime calls `prepareOperation()` at submit and again when the job starts, so a refused request never becomes a job.
+- **`video.generate` is the first asynchronous operation.**
+  Its descriptor has `executionMode: "async"`, lists the providers in `VIDEO_GENERATOR_PROVIDERS` with their catalog models, and is built in `packages/cli/src/execution/video-generate.ts` with no model id literal.
+  It runs only as a durable job, through the existing `executeVideoGenerate` with `wait: false`, so its take is recorded by `withTake` at submit and settled once by `settleSubmittedTake` when the job finishes.
+  `vibe operation execute video.generate` is refused with a hint to submit a job.
+- **Provider requests gained two narrow tools.**
+  `withSingleAttempt` in `packages/ai-providers/src/shared/http.ts` turns off `providerRequest`'s retries for one call tree, and the job path wraps the paid submit in it.
+  `fetchVideo` on `VideoGenerator`, implemented by every registered video provider, returns the downloaded bytes with the size and digest the server declared, so the job can verify them.
+- **New state, in one directory.**
+  The job journal, the runtime lock and the content-addressed artifact store live in one state directory: `--state-dir`, else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`.
+  Nothing is created there until a runtime starts on it; the read commands create nothing.
+- **Receipts of jobs are kept.**
+  A job stores its receipt, with the job's id in the receipt's optional `jobId` field.
+  A receipt from `vibe operation execute` is still returned and not stored.
+
+### What stays in M2
+
+- `vibe operation execute`, `vibe capability list` and their MCP tools need no runtime and behave as in M1 for every sync operation.
+- `.vibeframe/jobs` records and `vibe status job` are unchanged and need no runtime.
+  Durable jobs are bridged to them, not migrated: a durable job writes no legacy record, `vibe status job` never reads the journal, and a take is settled by whichever path owns its provider job.
+- `vibe generate video`, `generate music`, `vibe build`, `vibe render` and the other existing asynchronous commands keep their current path and their job records.
+- The take graph is still the only spend record, the catalog the only source of model ids, and the tool manifest the only place MCP tools are defined.
+
+### Relation to the later direction
+
+The later direction below is unchanged.
+M2 delivers the durable jobs named in its second item, building beside the job records `vibe status job` reads rather than on them; moving the existing asynchronous commands onto durable jobs is still a separate decision.
 
 ## What stays
 

@@ -1,8 +1,12 @@
 /**
  * The CLI's fake provider network: the shared harness from
  * `@vibeframe/ai-providers/testing` plus default happy-path routes for the
- * providers a project build uses.
+ * providers a project build uses, and a simulated asynchronous video
+ * provider for durable job tests (`simulateAsyncVideoProvider`).
  */
+
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 import {
   FAKE_MP3,
@@ -173,4 +177,198 @@ export function createFakeProviderNetwork(): FakeProviderNetwork {
         usage: { cost_in_usd_ticks: FAKE_GROK_TICKS },
       })
     );
+}
+
+// ── simulated asynchronous video provider ───────────────────────────────────
+
+/** The catalog providers the simulation takes over: Runway has a cancel API, Grok has none. */
+export const SIMULATED_VIDEO_PROVIDERS = ["runway", "grok"] as const;
+export type SimulatedVideoProvider = (typeof SIMULATED_VIDEO_PROVIDERS)[number];
+
+/** What one provider was sent, by kind of request. */
+export interface SimulatedRequestCounts {
+  submits: number;
+  polls: number;
+  cancels: number;
+  downloads: number;
+}
+
+export type SimulatedRequestKind = "submit" | "poll" | "cancel" | "download";
+
+/** One line of the request log. */
+export interface SimulatedRequestLogEntry {
+  provider: SimulatedVideoProvider;
+  kind: SimulatedRequestKind;
+  method: string;
+  path: string;
+  /** The provider job the request is about; absent on a submit, which has none yet. */
+  jobId?: string;
+  at: string;
+}
+
+export interface SimulateAsyncVideoOptions {
+  /** Polls a job answers "running" before it completes (once released). Default 1. */
+  pollsUntilDone?: number;
+  /** Hold every job running until `release()` is called. */
+  held?: boolean;
+  /** Hold every job running until this file exists, so another process can release it. */
+  gateFile?: string;
+  /**
+   * `accept` answers with a job id. `timeout-after-accept` records the
+   * submit as received and then fails it with an Error named
+   * `TimeoutError`, as a request that timed out after the provider took it.
+   * `network-error-after-accept` does the same with a plain network error,
+   * which `providerRequest` would otherwise retry.
+   */
+  submit?: "accept" | "timeout-after-accept" | "network-error-after-accept";
+  /** `ok` cancels the job (Runway `DELETE` answers 204); `refuse` answers 400 and the job keeps running. */
+  cancel?: "ok" | "refuse";
+  /**
+   * `ok` serves the video with its Content-Length and sha-256 `Repr-Digest`.
+   * `truncated` serves half of it under the full Content-Length.
+   * `corrupt-digest` serves all of it under a digest that does not match.
+   */
+  download?: "ok" | "truncated" | "corrupt-digest";
+  /**
+   * Append every request to this file as one JSON line
+   * (`SimulatedRequestLogEntry`), written synchronously, so the counts
+   * survive a SIGKILL of the process hosting the network.
+   */
+  requestLog?: string;
+}
+
+export interface SimulatedAsyncVideo {
+  /** Requests each provider received in this process. */
+  counts: Record<SimulatedVideoProvider, SimulatedRequestCounts>;
+  /** The bytes a finished job serves, and their sha-256 (hex). */
+  video: Buffer;
+  sha256: string;
+  /** Let held jobs complete. */
+  release(): void;
+}
+
+const zeroCounts = (): SimulatedRequestCounts => ({ submits: 0, polls: 0, cancels: 0, downloads: 0 });
+
+const COUNT_OF: Record<SimulatedRequestKind, keyof SimulatedRequestCounts> = {
+  submit: "submits",
+  poll: "polls",
+  cancel: "cancels",
+  download: "downloads",
+};
+
+/** Per-provider request counts from a request log file; zeros when it does not exist. */
+export function countRequestLog(path: string): Record<SimulatedVideoProvider, SimulatedRequestCounts> {
+  const counts = { runway: zeroCounts(), grok: zeroCounts() };
+  if (!existsSync(path)) return counts;
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    if (!line.trim()) continue;
+    const entry = JSON.parse(line) as SimulatedRequestLogEntry;
+    counts[entry.provider][COUNT_OF[entry.kind]] += 1;
+  }
+  return counts;
+}
+
+function sha256Of(bytes: Buffer): Buffer {
+  return createHash("sha256").update(bytes).digest();
+}
+
+/**
+ * Take over the routes of two catalog video providers on `net` with a
+ * controllable asynchronous job lifecycle: Runway (`POST` submit, `GET`
+ * task, `DELETE` task, so it can cancel) and Grok (`POST` submit, `GET`
+ * video, no cancel API). The real provider classes run against it through
+ * `createVideoGenerator`. A finished job serves its video from
+ * `https://fake.media/sim/<provider>/<job id>.mp4`.
+ *
+ * Job ids carry a random part, so a runtime restarted on a fresh network
+ * never mistakes a new job for an old one. Poll counts are per job and per
+ * network: a job polled from a new process starts counting again.
+ */
+export function simulateAsyncVideoProvider(net: FakeProviderNetwork, options: SimulateAsyncVideoOptions = {}): SimulatedAsyncVideo {
+  const pollsUntilDone = options.pollsUntilDone ?? 1;
+  const counts = { runway: zeroCounts(), grok: zeroCounts() };
+  const polled = new Map<string, number>();
+  const cancelled = new Set<string>();
+  let released = !options.held;
+  const video = FAKE_MP4;
+  const digest = sha256Of(video);
+  let submitted = 0;
+
+  const record = (provider: SimulatedVideoProvider, kind: SimulatedRequestKind, req: { method: string; path: string }, jobId?: string) => {
+    counts[provider][COUNT_OF[kind]] += 1;
+    if (options.requestLog) {
+      const entry: SimulatedRequestLogEntry = { provider, kind, method: req.method, path: req.path, ...(jobId ? { jobId } : {}), at: new Date().toISOString() };
+      appendFileSync(options.requestLog, `${JSON.stringify(entry)}\n`);
+    }
+  };
+
+  const submit = (provider: SimulatedVideoProvider, req: { method: string; path: string }): string => {
+    record(provider, "submit", req);
+    if (options.submit === "timeout-after-accept") {
+      const error = new Error("The operation was aborted due to timeout");
+      error.name = "TimeoutError";
+      throw error;
+    }
+    if (options.submit === "network-error-after-accept") throw new TypeError("fetch failed: socket hang up");
+    return `sim-${provider}-${++submitted}-${randomBytes(4).toString("hex")}`;
+  };
+
+  /** Where a polled job stands: cancelled, still running, or done. */
+  const advance = (jobId: string): "cancelled" | "running" | "done" => {
+    if (cancelled.has(jobId)) return "cancelled";
+    const polls = (polled.get(jobId) ?? 0) + 1;
+    polled.set(jobId, polls);
+    const open = released && (!options.gateFile || existsSync(options.gateFile));
+    return open && polls > pollsUntilDone ? "done" : "running";
+  };
+
+  const videoUrl = (provider: SimulatedVideoProvider, jobId: string) => `https://fake.media/sim/${provider}/${jobId}.mp4`;
+
+  net
+    .on("POST", "api.dev.runwayml.com", /^\/v1\/(image|text)_to_video$/, (req) => jsonResponse({ id: submit("runway", req) }))
+    .on("GET", "api.dev.runwayml.com", /^\/v1\/tasks\/[^/]+$/, (req) => {
+      const id = req.path.split("/").at(-1) ?? "";
+      record("runway", "poll", req, id);
+      const state = advance(id);
+      if (state === "cancelled") return jsonResponse({ id, status: "CANCELLED" });
+      if (state === "running") return jsonResponse({ id, status: "RUNNING", progress: 0.5 });
+      return jsonResponse({ id, status: "SUCCEEDED", output: [videoUrl("runway", id)], cost: { credits: FAKE_RUNWAY_CREDITS } });
+    })
+    .on("DELETE", "api.dev.runwayml.com", /^\/v1\/tasks\/[^/]+$/, (req) => {
+      const id = req.path.split("/").at(-1) ?? "";
+      record("runway", "cancel", req, id);
+      if (options.cancel === "refuse") return jsonResponse({ error: "Task cannot be cancelled." }, 400);
+      cancelled.add(id);
+      return new Response(null, { status: 204 });
+    })
+    .on("POST", "api.x.ai", /^\/v1\/videos\/generations$/, (req) => jsonResponse({ request_id: submit("grok", req) }))
+    .on("GET", "api.x.ai", /^\/v1\/videos\/[^/]+$/, (req) => {
+      const id = req.path.split("/").at(-1) ?? "";
+      record("grok", "poll", req, id);
+      if (advance(id) !== "done") return jsonResponse({ status: "pending", progress: 50 });
+      return jsonResponse({ status: "done", video: { url: videoUrl("grok", id), duration: 5 }, usage: { cost_in_usd_ticks: FAKE_GROK_TICKS } });
+    })
+    .on("GET", "fake.media", /^\/sim\/(runway|grok)\/[^/]+\.mp4$/, (req) => {
+      const [, , provider, file] = req.path.split("/");
+      record(provider as SimulatedVideoProvider, "download", req, file.replace(/\.mp4$/, ""));
+      const body = options.download === "truncated" ? video.subarray(0, Math.floor(video.length / 2)) : video;
+      const declared = options.download === "corrupt-digest" ? sha256Of(Buffer.concat([video, Buffer.from("corrupt")])) : digest;
+      return new Response(new Uint8Array(body), {
+        status: 200,
+        headers: {
+          "content-type": "video/mp4",
+          "content-length": String(video.length),
+          "repr-digest": `sha-256=:${declared.toString("base64")}:`,
+        },
+      });
+    });
+
+  return {
+    counts,
+    video,
+    sha256: digest.toString("hex"),
+    release: () => {
+      released = true;
+    },
+  };
 }

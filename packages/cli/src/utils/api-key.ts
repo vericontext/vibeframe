@@ -2,9 +2,10 @@ import { createInterface } from "node:readline";
 import { readFile, writeFile, access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { config } from "dotenv";
+import { readFileSync } from "node:fs";
+import { config, parse as parseDotenv } from "dotenv";
 import chalk from "chalk";
-import { getApiKeyFromConfig, PROVIDER_ENV_ALIASES } from "../config/index.js";
+import { getApiKeyFromConfig, loadConfig, PROVIDER_ENV_ALIASES } from "../config/index.js";
 import { ApiKeyError } from "./api-key-error.js";
 
 export { ApiKeyError };
@@ -33,6 +34,13 @@ function getEnvValue(envVar: string): string | undefined {
   );
 }
 
+/**
+ * The process environment as it was before the first `loadEnv()` copied
+ * .env values into it. Undefined until then, when `process.env` is still
+ * exactly the launch environment.
+ */
+let launchEnv: NodeJS.ProcessEnv | undefined;
+
 /** Bound for the upward .env walk — covers any sane workspace nesting. */
 const MAX_ENV_WALK_LEVELS = 10;
 
@@ -51,6 +59,8 @@ const MAX_ENV_WALK_LEVELS = 10;
  */
 export function loadEnv(projectDir?: string): void {
   if (process.env.VIBE_NO_DOTENV === "1") return;
+  // The environment the process was started with, before any .env reaches it.
+  launchEnv ??= { ...process.env };
   if (projectDir) config({ path: resolve(projectDir, ".env"), debug: false, quiet: true });
   const home = homedir();
   let dir = process.cwd();
@@ -287,4 +297,55 @@ async function saveApiKeyToEnv(envVar: string, apiKey: string): Promise<void> {
   }
 
   await writeFile(envPath, content, "utf-8");
+}
+
+function lookup(env: Record<string, string | undefined>, envVar: string): string | undefined {
+  return env[envVar] || PROVIDER_ENV_ALIASES[envVar]?.map((alias) => env[alias]).find(Boolean);
+}
+
+/** The .env values `loadEnv()` would see from `dir`, nearest file first, without touching `process.env`. */
+function dotenvChain(dir: string): Record<string, string> {
+  const merged: Record<string, string> = {};
+  if (process.env.VIBE_NO_DOTENV === "1") return merged;
+  const home = homedir();
+  let current = resolve(dir);
+  for (let level = 0; level < MAX_ENV_WALK_LEVELS; level++) {
+    let text: string | undefined;
+    try {
+      text = readFileSync(resolve(current, ".env"), "utf-8");
+    } catch {
+      text = undefined;
+    }
+    if (text !== undefined) {
+      for (const [name, value] of Object.entries(parseDotenv(text))) {
+        if (!(name in merged)) merged[name] = value;
+      }
+    }
+    const parent = dirname(current);
+    if (current === home || parent === current) break;
+    current = parent;
+  }
+  return merged;
+}
+
+/**
+ * The key a command run in `cwd` would use, resolved for that directory
+ * alone: config.yaml found from `cwd` (project, then user), then the
+ * environment this process was launched with, then the .env files from
+ * `cwd` upward. Unlike {@link getConfiguredApiKey} it never reads the .env
+ * files around this process's own working directory and never writes
+ * `process.env`, so a long-lived process (the job runtime) serving several
+ * workspaces bills each request to that workspace's own key. A missing key
+ * throws {@link ApiKeyError}; the key is never stored.
+ */
+export async function resolveWorkspaceApiKey(envVar: string, providerName: string, cwd: string): Promise<string> {
+  const providerKey = providerKeyForEnvVar(envVar);
+  if (providerKey) {
+    const config = await loadConfig({ cwd });
+    const fromConfig = config?.providers[providerKey as keyof typeof config.providers];
+    if (fromConfig) return fromConfig;
+  }
+  const key = lookup(launchEnv ?? process.env, envVar) ?? lookup(dotenvChain(cwd), envVar);
+  if (!key) throw new ApiKeyError(envVar, providerName);
+  return key;
 }

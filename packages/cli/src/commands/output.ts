@@ -8,6 +8,7 @@ import ora from "ora";
 import { isProviderError } from "@vibeframe/ai-providers";
 import { ApiKeyError } from "../utils/api-key-error.js";
 import { InputError } from "./validate.js";
+import { StateDirError } from "../jobs/paths.js";
 import { actualCostSince } from "./_shared/actual-cost.js";
 import { writeStdout } from "../utils/stdout-guard.js";
 
@@ -139,6 +140,9 @@ export function failureFromError(
   if (error instanceof ApiKeyError) return error.toStructured();
   // Bad input is the caller's to fix, not a provider failure to retry.
   if (error instanceof InputError) return usageError(error.message);
+  if (error instanceof StateDirError) {
+    return jobError("STATE_DIR_UNSAFE", error.message, "Use a directory you own with mode 0700 (VIBEFRAME_RUNTIME_DIR or --state-dir), or fix this one with chmod 700.");
+  }
   const message = error instanceof Error ? error.message : String(error);
   const text = prefix ? `${prefix}: ${message}` : message;
   if (isProviderError(error)) return providerFailure(text, error.kind);
@@ -168,6 +172,40 @@ export function notFoundError(path: string): StructuredError {
 
 export function generalError(msg: string, suggestion?: string): StructuredError {
   return { success: false, error: msg, code: "ERROR", exitCode: ExitCode.GENERAL, suggestion, retryable: false };
+}
+
+// ── Durable jobs and the local runtime ───────────────────────────────────
+
+/** The refusals of `vibe job` and `vibe runtime`, each with the exit code it leaves with. */
+const JOB_ERROR_EXIT = {
+  JOB_NOT_FOUND: ExitCode.NOT_FOUND,
+  IDEMPOTENCY_CONFLICT: ExitCode.USAGE,
+  JOB_NOT_CANCELLABLE: ExitCode.USAGE,
+  JOB_ALREADY_TERMINAL: ExitCode.USAGE,
+  JOB_NOT_RETRYABLE: ExitCode.USAGE,
+  RETRY_NEEDS_ACKNOWLEDGEMENT: ExitCode.USAGE,
+  CANCEL_NOT_CONFIRMED: ExitCode.GENERAL,
+  RUNTIME_NOT_RUNNING: ExitCode.GENERAL,
+  RUNTIME_ALREADY_RUNNING: ExitCode.GENERAL,
+  RUNTIME_UNAUTHORIZED: ExitCode.GENERAL,
+  RUNTIME_PROTOCOL_ERROR: ExitCode.GENERAL,
+  RUNTIME_ERROR: ExitCode.GENERAL,
+  STATE_DIR_UNSAFE: ExitCode.GENERAL,
+} as const;
+
+export type JobErrorCode = keyof typeof JOB_ERROR_EXIT;
+
+/** A structured job or runtime refusal. Only `RUNTIME_NOT_RUNNING` is retryable: starting the runtime fixes it. */
+export function jobError(code: JobErrorCode, msg: string, suggestion?: string, data?: Record<string, unknown>): StructuredError {
+  return {
+    success: false,
+    error: msg,
+    code,
+    exitCode: JOB_ERROR_EXIT[code],
+    suggestion,
+    retryable: code === "RUNTIME_NOT_RUNNING",
+    ...(data ? { data } : {}),
+  };
 }
 
 /**
@@ -293,6 +331,9 @@ export const COST_ESTIMATES: Record<string, { min: number; max: number; unit: st
   "generate video-extend": { min: 0.50, max: 5.00, unit: "per video" },
   "take extend": { min: 0.50, max: 5.00, unit: "per video" },
   "take edit": { min: 0.50, max: 5.00, unit: "per video" },
+  // Submitting charges nothing; the job then runs one operation, at most a video generation.
+  "job submit": { min: 0, max: 5.00, unit: "per job" },
+  "job retry": { min: 0, max: 5.00, unit: "per job" },
   "edit image": { min: 0.05, max: 0.50, unit: "per edit" },
   // Transcription + translation + one TTS call per line.
   "audio dub": { min: 0.05, max: 1.00, unit: "per file" },

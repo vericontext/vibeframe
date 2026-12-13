@@ -1,0 +1,204 @@
+/**
+ * video.generate: one text-to-video clip from a catalog video provider.
+ *
+ * The operation is asynchronous: the provider accepts the request, works
+ * for minutes, and is polled until the clip can be downloaded. It runs only
+ * as a durable job, so this module does not run it. It describes the
+ * operation (providers from the video registry, models from the catalog)
+ * and prepares a request: every refusal that needs no network happens here,
+ * and what comes back is what the job engine hands to executeVideoGenerate
+ * (which records the take at submit) plus the expected cost.
+ *
+ * Nothing here names a provider or a model: providers come from
+ * VIDEO_GENERATOR_PROVIDERS, models and their limits from the catalog, keys
+ * from VIDEO_PROVIDER_ENV.
+ */
+
+import { VIDEO_GENERATOR_PROVIDERS, defaultModel, findModel, listModels, modelLifecycle, type VideoRequest } from "@vibeframe/ai-providers";
+
+import type { VideoGenerateOptions } from "../commands/ai-video.js";
+import { VIDEO_PROVIDER_ENV, VIDEO_PROVIDER_LABELS, expectedVideoCostUsd } from "../commands/_shared/video-jobs.js";
+import { failureFromError, usageError, type StructuredError } from "../commands/output.js";
+import { resolveWorkspaceApiKey } from "../utils/api-key.js";
+import { videoModelFlagsFor, videoRequestProblem } from "../utils/model-lifecycle.js";
+import { resolveProvider } from "../utils/provider-resolver.js";
+import { mimeForExtension } from "./artifacts.js";
+import type { ExecutionContext, ParameterSchema, ProviderDescriptor } from "./contract.js";
+import { existingOutput, resolveFileParam } from "./execute.js";
+
+/** The video types video.generate writes. */
+export const VIDEO_OUTPUT_TYPES = ["video/mp4", "video/quicktime"];
+
+/** The request parameters every video provider takes for a text-to-video clip. */
+export const VIDEO_PARAMETERS = ["provider", "model", "prompt", "output", "duration", "ratio", "resolution", "seed", "negative"];
+
+/** The aspect ratios the video job contract carries (VideoRequest.aspectRatio). */
+const VIDEO_RATIOS: Array<NonNullable<VideoRequest["aspectRatio"]>> = ["16:9", "9:16", "1:1", "4:5"];
+
+/** What executeVideoGenerate uses when the request leaves them out; the expected cost prices the same request. */
+const DEFAULT_DURATION_SEC = 5;
+const DEFAULT_RATIO: NonNullable<VideoRequest["aspectRatio"]> = "16:9";
+
+/** Every registered video provider with its catalog models. */
+export function videoProviders(): ProviderDescriptor[] {
+  return VIDEO_GENERATOR_PROVIDERS.map((id): ProviderDescriptor => {
+    const models = listModels({ provider: id, kind: "video" });
+    return {
+      id,
+      mock: false,
+      location: "remote",
+      cost: "paid",
+      models: models.map((m) => ({ id: m.id, label: m.label, aliases: [...(m.aliases ?? [])], status: m.status })),
+      defaultModel: models.some((m) => m.default) ? defaultModel(id, "video").id : null,
+      parameters: [...VIDEO_PARAMETERS],
+    };
+  });
+}
+
+/** The parameter schema of video.generate for these providers. */
+export function videoParameters(providers: ProviderDescriptor[]): Record<string, ParameterSchema> {
+  return {
+    provider: {
+      type: "string",
+      enum: providers.map((p) => p.id),
+      description: "Video provider. Default: the configured or first available video provider with a key.",
+    },
+    model: { type: "string", minLength: 1, description: "Catalog model id or alias for the provider. Default: the provider's catalog default." },
+    prompt: { type: "string", minLength: 1, description: "What the clip shows." },
+    output: {
+      type: "string",
+      minLength: 1,
+      description: "Also copy the finished clip here (.mp4 or .mov); must not exist yet. The job's artifact store keeps it either way.",
+    },
+    duration: { type: "integer", minimum: 1, maximum: 60, description: `Clip length in seconds, within the model's limits. Default ${DEFAULT_DURATION_SEC}.` },
+    ratio: { type: "string", enum: [...VIDEO_RATIOS], description: `Aspect ratio. Default ${DEFAULT_RATIO}.` },
+    resolution: { type: "string", minLength: 1, description: "Output resolution where the model offers a choice, e.g. 720p." },
+    seed: { type: "integer", minimum: 0, maximum: 4294967295, description: "Seed where the provider takes one." },
+    negative: { type: "string", minLength: 1, description: "What the clip should avoid, where the provider takes a negative prompt." },
+  };
+}
+
+/** A checked video.generate request: what the job engine needs to submit, poll, and price it. */
+export interface VideoGeneratePlan {
+  /** Video registry id. */
+  provider: string;
+  /** Catalog id of the model the job runs on. */
+  model: string;
+  /**
+   * The options for executeVideoGenerate. They submit without waiting
+   * (`wait: false`) and carry the take context, so the take is recorded at
+   * submit; the engine adds `onSubmitted` to persist the job handle.
+   */
+  options: VideoGenerateOptions;
+  /** Absolute path the finished clip is also copied to, when the request named one. */
+  output?: string;
+  /** The MIME type the output's extension promises. */
+  outputMimeType?: string;
+  /**
+   * What the request is expected to cost in USD, priced from the catalog;
+   * undefined when the catalog cannot price it. Opens no connection. Rejects
+   * with the ProviderError a provider that meters its submissions would
+   * refuse the request with.
+   */
+  expectedCostUsd(): Promise<number | undefined>;
+}
+
+type Params = Record<string, unknown>;
+
+/**
+ * Check a video.generate request (its parameters already match the
+ * descriptor's schema) and plan the job, or say why it is refused: an
+ * unlisted provider or model, a model the request cannot select or that is
+ * retired, a length or resolution the model does not offer, an output path
+ * out of bounds, of the wrong type, or already taken, or no API key.
+ */
+export async function prepareVideoGenerate(
+  descriptor: { providers: ProviderDescriptor[] },
+  params: Params,
+  ctx: ExecutionContext,
+): Promise<{ failure: StructuredError } | { plan: VideoGeneratePlan }> {
+  const provider = (params.provider as string | undefined) ?? resolveProvider("video")?.name ?? VIDEO_GENERATOR_PROVIDERS[0];
+  const entry = descriptor.providers.find((p) => p.id === provider);
+  if (!entry) {
+    return { failure: usageError(`Provider "${provider}" is not listed for video.generate. Available: ${descriptor.providers.map((p) => p.id).join(", ")}.`) };
+  }
+
+  const asked = params.model as string | undefined;
+  const spec = findModel(provider, "video", asked);
+  if (!spec) {
+    return { failure: usageError(`Model "${asked}" is not listed for provider "${provider}". Available: ${entry.models.map((m) => m.id).join(", ")}.`) };
+  }
+  const flags = videoModelFlagsFor(provider, spec.id);
+  if (Object.keys(flags).length === 0 && spec.id !== defaultModel(provider, "video").id) {
+    return { failure: usageError(`Provider "${provider}" runs only its default model through video.generate; ${spec.id} cannot be selected.`) };
+  }
+  const lifecycle = modelLifecycle(spec);
+  if (lifecycle.state === "retired") return { failure: usageError(lifecycle.message) };
+
+  const duration = params.duration as number | undefined;
+  const resolution = params.resolution as string | undefined;
+  const problem = videoRequestProblem(spec, { duration, resolution });
+  if (problem) return { failure: usageError(problem) };
+
+  let output: string | undefined;
+  let outputMimeType: string | undefined;
+  if (params.output !== undefined) {
+    const raw = params.output as string;
+    const resolved = resolveFileParam("output", raw, ctx, "output");
+    if ("failure" in resolved) return resolved;
+    output = resolved.path;
+    outputMimeType = mimeForExtension(output);
+    if (!outputMimeType || !VIDEO_OUTPUT_TYPES.includes(outputMimeType)) {
+      return { failure: usageError(`video.generate writes .mp4 or .mov, not ${raw}.`) };
+    }
+    const exists = existingOutput("video.generate", raw, output);
+    if (exists) return { failure: exists };
+  }
+
+  // The key is the one the request's own workspace resolves to, never the
+  // caller's or the runtime's; it travels in memory only, never in a job record.
+  const envVar = VIDEO_PROVIDER_ENV[provider];
+  let apiKey: string | undefined;
+  if (envVar) {
+    try {
+      apiKey = await resolveWorkspaceApiKey(envVar, VIDEO_PROVIDER_LABELS[provider] ?? provider, ctx.cwd);
+    } catch (error) {
+      return { failure: failureFromError(error) };
+    }
+  }
+
+  const prompt = params.prompt as string;
+  const ratio = params.ratio as VideoRequest["aspectRatio"] | undefined;
+  const seed = params.seed as number | undefined;
+  const negative = params.negative as string | undefined;
+  const request: VideoRequest = {
+    prompt,
+    model: spec.id,
+    durationSec: duration ?? DEFAULT_DURATION_SEC,
+    aspectRatio: ratio ?? DEFAULT_RATIO,
+    resolution,
+    seed,
+    negativePrompt: negative,
+  };
+  return {
+    plan: {
+      provider,
+      model: spec.id,
+      options: {
+        prompt,
+        provider: provider as VideoGenerateOptions["provider"],
+        ...flags,
+        duration,
+        ratio,
+        resolution,
+        seed,
+        negative,
+        wait: false,
+        take: { via: ctx.via, command: ctx.via === "mcp" ? "job_submit" : "job submit", cwd: ctx.cwd },
+        ...(apiKey ? { apiKey } : {}),
+      },
+      ...(output ? { output, outputMimeType } : {}),
+      expectedCostUsd: () => expectedVideoCostUsd(provider, request),
+    },
+  };
+}

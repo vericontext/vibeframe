@@ -10,6 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { VIDEO_GENERATOR_PROVIDERS } from "@vibeframe/ai-providers";
+
+import { VIDEO_PROVIDER_ENV } from "../../commands/_shared/video-jobs.js";
 import { CONTRACT_VERSION, listCapabilities } from "../../execution/index.js";
 import { buildMcpDispatcher } from "../adapters/mcp.js";
 import { manifest } from "./index.js";
@@ -23,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(cwd, { recursive: true, force: true });
 });
 
@@ -41,6 +45,11 @@ describe("capability_list", () => {
   it("filters to one operation", async () => {
     const result = await call("capability_list", { operation: "media.resize" });
     expect((result.capabilities as Array<{ operation: string }>).map((c) => c.operation)).toEqual(["media.resize"]);
+  });
+
+  it("lists video.generate as an async operation", async () => {
+    const result = await call("capability_list", { operation: "video.generate" });
+    expect(result.capabilities).toEqual([expect.objectContaining({ operation: "video.generate", executionMode: "async", cost: expect.objectContaining({ kind: "paid" }) })]);
   });
 });
 
@@ -72,6 +81,16 @@ describe("operation_execute", () => {
     });
     expect(result).toMatchObject({ success: false, code: "USAGE_ERROR" });
     expect(String(result.error)).toContain("bogusParam");
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it("refuses an async operation with a hint to submit it as a job, and writes nothing", async () => {
+    const provider = VIDEO_GENERATOR_PROVIDERS[0];
+    vi.stubEnv(VIDEO_PROVIDER_ENV[provider], "test-video-key");
+    const result = await call("operation_execute", { operation: "video.generate", params: { provider, prompt: "x", output: "clip.mp4" } });
+    expect(result).toMatchObject({ success: false, code: "USAGE_ERROR" });
+    expect(String(result.error)).toContain("durable job");
+    expect(String(result.suggestion)).toContain("vibe job submit video.generate");
     expect(readdirSync(cwd)).toEqual([]);
   });
 

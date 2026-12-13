@@ -1,10 +1,10 @@
 /**
  * `vibe capability list` and `vibe operation execute` from the built CLI,
  * with no provider keys, no .env, and an empty config home: discovery lists
- * the four operations, the mock image provider writes a file and prints a
+ * the five operations, the mock image provider writes a file and prints a
  * completed receipt, and a refused request (unknown operation, unknown
- * parameter) exits non-zero with the JSON error envelope on stderr and
- * writes nothing.
+ * parameter, an async operation) exits non-zero with the JSON error envelope
+ * on stderr and writes nothing.
  */
 
 import { execFile } from "node:child_process";
@@ -53,13 +53,17 @@ function run(args: string[]): Promise<Run> {
 const files = () => readdirSync(cwd).filter((name) => name !== ".config");
 
 describe("vibe capability list", () => {
-  it("lists the four operations as JSON without keys", async () => {
+  it("lists the five operations as JSON without keys, video.generate as async", async () => {
     const result = await run(["capability", "list"]);
     expect(result.code).toBe(0);
-    const envelope = JSON.parse(result.stdout) as { command: string; data: { contractVersion: string; capabilities: Array<{ operation: string }> } };
+    const envelope = JSON.parse(result.stdout) as {
+      command: string;
+      data: { contractVersion: string; capabilities: Array<{ operation: string; executionMode: string }> };
+    };
     expect(envelope.command).toBe("capability list");
     expect(envelope.data.contractVersion).toBe("1");
-    expect(envelope.data.capabilities.map((c) => c.operation)).toEqual(["image.generate", "media.resize", "media.thumbnail", "media.inspect"]);
+    expect(envelope.data.capabilities.map((c) => c.operation)).toEqual(["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"]);
+    expect(envelope.data.capabilities.map((c) => c.executionMode)).toEqual(["sync", "sync", "sync", "sync", "async"]);
   });
 
   it("filters to one operation", async () => {
@@ -110,6 +114,18 @@ describe("vibe operation execute", () => {
     expect(error).toMatchObject({ success: false, code: "USAGE_ERROR" });
     expect(error.message).toContain("bogusParam");
     expect(existsSync(join(cwd, "never.png"))).toBe(false);
+    expect(files()).toEqual(before);
+  });
+
+  it("refuses video.generate, which runs only as a job, and writes nothing", async () => {
+    const before = files();
+    const result = await run(["operation", "execute", "video.generate", "--params", JSON.stringify({ prompt: "a paper boat", output: "clip.mp4" })]);
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).toBe("");
+    const error = JSON.parse(result.stderr) as { success: boolean; code: string; message: string; suggestion?: string };
+    expect(error).toMatchObject({ success: false, code: "USAGE_ERROR" });
+    expect(error.message).toContain("durable job");
+    expect(error.suggestion).toContain("vibe job submit video.generate");
     expect(files()).toEqual(before);
   });
 

@@ -13,30 +13,9 @@ import { Command } from "commander";
 import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
-import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError } from "./output.js";
+import { parseParams } from "./_shared/parse-params.js";
+import { exitWithError, failureFromError, isJsonMode, outputSuccess } from "./output.js";
 import { executeOperation, receiptFailure, type Receipt } from "../execution/index.js";
-
-/** `--params` as given on the command line (a JSON string) or merged from `--stdin` (an object). */
-function parseParams(raw: unknown): Record<string, unknown> {
-  if (raw === undefined) return {};
-  let value: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      value = JSON.parse(raw);
-    } catch (error) {
-      exitWithError(
-        usageError(
-          `--params is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-          `Pass a JSON object, e.g. --params '{"input":"in.png","width":320,"height":180,"output":"out.png"}'.`,
-        ),
-      );
-    }
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    exitWithError(usageError("--params must be a JSON object.", "Run `vibe capability list --json` for each operation's parameters."));
-  }
-  return value as Record<string, unknown>;
-}
 
 /** One line for an operation result such as media.inspect's probe: streams and container. */
 function summarizeResult(result: Record<string, unknown>): string {

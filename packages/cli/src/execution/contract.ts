@@ -14,7 +14,7 @@ import type { StructuredError } from "../commands/output.js";
 
 export const CONTRACT_VERSION = "1";
 
-export const OPERATION_IDS = ["image.generate", "media.resize", "media.thumbnail", "media.inspect"] as const;
+export const OPERATION_IDS = ["image.generate", "media.resize", "media.thumbnail", "media.inspect", "video.generate"] as const;
 export type OperationId = (typeof OPERATION_IDS)[number];
 
 export function isOperationId(value: string): value is OperationId {
@@ -40,6 +40,12 @@ export interface ParametersSchema {
 }
 
 export type CostKind = "free" | "paid";
+/**
+ * `sync` operations run to their receipt in one call (`vibe operation
+ * execute`); `async` ones start work at a provider that finishes later and
+ * run only as durable jobs (`vibe job submit`).
+ */
+export type ExecutionMode = "sync" | "async";
 export type Location = "local" | "remote";
 
 export interface ProviderModel {
@@ -72,7 +78,7 @@ export interface CapabilityDescriptor {
   parameters: ParametersSchema;
   /** Empty for operations that run locally without a provider. */
   providers: ProviderDescriptor[];
-  executionMode: "sync";
+  executionMode: ExecutionMode;
   cost: { kind: CostKind; basis: string; unit: string };
   /** Where the default provider runs; each provider states its own. */
   location: Location;
@@ -145,6 +151,8 @@ export interface Receipt {
   result?: Record<string, unknown>;
   /** The take a paid generation recorded; its cost is the take's. */
   takeId?: string;
+  /** The durable job that ran this execution, when it ran as one. */
+  jobId?: string;
   error?: { code: string; message: string; kind?: string };
 }
 

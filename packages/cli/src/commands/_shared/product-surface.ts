@@ -27,6 +27,14 @@ const EXPLICIT_COMMAND_METADATA: Record<string, ProductSurfaceMetadata> = {
 
   "capability.list": { surface: "agent", note: "Execution contract capability discovery." },
   "operation.execute": { surface: "agent", note: "Execution contract entrypoint; returns a versioned receipt." },
+  "job.submit": { surface: "agent", note: "Durable job intake; the local runtime runs the job." },
+  "job.inspect": { surface: "agent", note: "Durable job state, artifacts, and receipt; no runtime needed." },
+  "job.list": { surface: "agent", note: "Durable job listing; no runtime needed." },
+  "job.cancel": { surface: "agent", note: "Durable job cancellation through the runtime." },
+  "job.retry": { surface: "agent", note: "Durable job retry through the runtime." },
+  "job.events": { surface: "agent", note: "Durable job event log by sequence number; no runtime needed." },
+  "runtime.start": { surface: "agent", note: "Foreground local runtime that runs durable jobs." },
+  "runtime.status": { surface: "agent", note: "Local runtime liveness and job counts." },
 
   "design.validate": { surface: "public", note: "Validate the DESIGN.md visual contract." },
 

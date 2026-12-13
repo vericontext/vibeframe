@@ -2454,6 +2454,179 @@ exports[`CLI --describe schemas (drift detection) > vibe inspect render --descri
 }
 `;
 
+exports[`CLI --describe schemas (drift detection) > vibe job cancel --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Cancel a job; with a provider that cannot cancel, the job keeps its state and records why",
+  "name": "job.cancel",
+  "note": "Durable job cancellation through the runtime.",
+  "parameters": {
+    "properties": {
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job events --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Print a job's event log in sequence order, optionally only events after a sequence number",
+  "name": "job.events",
+  "note": "Durable job event log by sequence number; no runtime needed.",
+  "parameters": {
+    "properties": {
+      "after": {
+        "description": "Only events with a sequence number greater than this",
+        "type": "string",
+      },
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job inspect --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show one job: state, history, external id, artifacts, error, cost, and receipt",
+  "name": "job.inspect",
+  "note": "Durable job state, artifacts, and receipt; no runtime needed.",
+  "parameters": {
+    "properties": {
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`] = `
+{
+  "cost": "free",
+  "description": "List durable jobs, optionally only those in one state",
+  "name": "job.list",
+  "note": "Durable job listing; no runtime needed.",
+  "parameters": {
+    "properties": {
+      "state": {
+        "description": "Only jobs in this state, e.g. queued, waiting_external, completed",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job retry --describe 1`] = `
+{
+  "cost": "high",
+  "description": "Run a failed or cancelled job again (a paid job submitted again is billed again); a job in unknown_external_state needs --acknowledge-unknown",
+  "name": "job.retry",
+  "note": "Durable job retry through the runtime.",
+  "parameters": {
+    "properties": {
+      "acknowledgeUnknown": {
+        "description": "Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it",
+        "type": "boolean",
+      },
+      "id": {
+        "description": "Job id",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "required": [
+      "id",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1`] = `
+{
+  "cost": "high",
+  "description": "Submit an operation as a durable job to the running runtime",
+  "name": "job.submit",
+  "note": "Durable job intake; the local runtime runs the job.",
+  "parameters": {
+    "properties": {
+      "idempotencyKey": {
+        "description": "Same key and request returns the existing job; same key with a different request is refused",
+        "type": "string",
+      },
+      "operation": {
+        "description": "Operation id, e.g. image.generate or video.generate",
+        "type": "string",
+      },
+      "params": {
+        "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+      "wait": {
+        "description": "Wait until the job is finished (or its outcome is unknown) and print its final state",
+        "type": "boolean",
+      },
+    },
+    "required": [
+      "operation",
+    ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
 exports[`CLI --describe schemas (drift detection) > vibe media duration --describe 1`] = `
 {
   "cost": "free",
@@ -3054,6 +3227,52 @@ exports[`CLI --describe schemas (drift detection) > vibe run --describe 1`] = `
     "required": [
       "pipeline",
     ],
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe runtime start --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Start the runtime in the foreground until SIGINT or SIGTERM",
+  "name": "runtime.start",
+  "note": "Foreground local runtime that runs durable jobs.",
+  "parameters": {
+    "properties": {
+      "concurrency": {
+        "description": "How many jobs run at once (default 4)",
+        "type": "number",
+      },
+      "pollInterval": {
+        "description": "How often queued jobs start and waiting jobs are polled, in ms (default 5000)",
+        "type": "number",
+      },
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "surface": "agent",
+}
+`;
+
+exports[`CLI --describe schemas (drift detection) > vibe runtime status --describe 1`] = `
+{
+  "cost": "free",
+  "description": "Show whether a runtime is running on the state directory, and its job counts",
+  "name": "runtime.status",
+  "note": "Local runtime liveness and job counts.",
+  "parameters": {
+    "properties": {
+      "stateDir": {
+        "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
+        "type": "string",
+      },
+    },
     "type": "object",
   },
   "surface": "agent",

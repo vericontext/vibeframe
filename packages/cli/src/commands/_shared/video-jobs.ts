@@ -16,7 +16,7 @@ import {
   type VideoJob,
   type VideoRequest,
 } from "@vibeframe/ai-providers";
-import { requireConfiguredApiKey } from "../../utils/api-key.js";
+import { requireConfiguredApiKey, resolveWorkspaceApiKey } from "../../utils/api-key.js";
 import { unknownVideoProviderMessage } from "./build-video-providers.js";
 import { resolveUploadHost } from "../../utils/upload-host.js";
 
@@ -49,6 +49,18 @@ export async function openVideoGenerator(provider: string, apiKey?: string): Pro
   // (API_KEY_MISSING), never ProviderError "auth".
   const key = await requireConfiguredApiKey(envVar, VIDEO_PROVIDER_LABELS[id] ?? id, apiKey);
   return createVideoGenerator(id, key);
+}
+
+/**
+ * Open a provider with the key the workspace `cwd` resolves to (see
+ * `resolveWorkspaceApiKey`), for a long-lived process that serves jobs from
+ * several workspaces: each job is polled and cancelled with its own key.
+ */
+export async function openWorkspaceVideoGenerator(provider: string, cwd: string): Promise<VideoGenerator> {
+  const id = provider.toLowerCase();
+  const envVar = VIDEO_PROVIDER_ENV[id];
+  if (!envVar) return openVideoGenerator(id);
+  return openVideoGenerator(id, await resolveWorkspaceApiKey(envVar, VIDEO_PROVIDER_LABELS[id] ?? id, cwd));
 }
 
 /**

@@ -19,7 +19,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 
@@ -198,13 +198,15 @@ export function isTakeId(value: string): boolean {
   return TAKE_ID.test(value);
 }
 
+/** Hash a file as a stream, so a large video never has to fit in memory. */
 export async function hashFile(path: string): Promise<TakeFile> {
-  const bytes = await readFile(path);
-  return {
-    path: resolve(path),
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  };
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer);
+    bytes += (chunk as Buffer).length;
+  }
+  return { path: resolve(path), sha256: hash.digest("hex"), bytes };
 }
 
 /**

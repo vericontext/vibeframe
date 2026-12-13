@@ -25,9 +25,9 @@
 
 import type { ProviderConfig } from "../interface/index.js";
 import { defaultModel } from "../catalog/catalog.js";
-import type { VideoContinuation, VideoGenerator, VideoJob, VideoJobState, VideoRequest, VideoUsage } from "../video/contract.js";
+import type { VideoContinuation, VideoDownload, VideoGenerator, VideoJob, VideoJobState, VideoRequest, VideoUsage } from "../video/contract.js";
 import { ProviderError, classifyProviderError } from "../shared/errors.js";
-import { providerRequest } from "../shared/http.js";
+import { fetchDeclaredBytes, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 
 export const OMNI_MODEL = defaultModel("omni", "video").id;
@@ -271,13 +271,16 @@ export class OmniProvider implements VideoGenerator {
     });
   }
 
+  async downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+    return (await this.fetchVideo(job, state)).bytes;
+  }
+
   /** The Files API download needs the key as a header. */
-  async downloadVideo(_job: VideoJob, state: VideoJobState): Promise<Uint8Array> {
+  async fetchVideo(_job: VideoJob, state: VideoJobState): Promise<VideoDownload> {
     if (!state.videoUrl) {
       throw new ProviderError({ kind: "not-found", provider: this.id, message: "Omni job has no video to download." });
     }
-    const response = await providerRequest(this.id, state.videoUrl, { headers: { "x-goog-api-key": this.requireKey() } });
-    return new Uint8Array(await response.arrayBuffer());
+    return fetchDeclaredBytes(this.id, state.videoUrl, { headers: { "x-goog-api-key": this.requireKey() } });
   }
 
   private requireKey(): string {

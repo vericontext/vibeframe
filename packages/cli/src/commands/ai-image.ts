@@ -28,6 +28,7 @@ import { numberedPath } from "./_shared/default-output.js";
 import { estimateImageCostUsd } from "./_shared/image-cost.js";
 import { withTake, type TakeContext, type TakeOutcome } from "../takes/record.js";
 import { execSafe, commandExists } from "../utils/exec-safe.js";
+import type { WriteImageOptions } from "../utils/image-file.js";
 import { executorFailure, failureFromError, generalError, notFoundError, providerFailure, type StructuredError } from "./output.js";
 
 // ============================================================================
@@ -48,6 +49,8 @@ export interface ImageGenerateOptions {
   count?: number;
   model?: string;
   apiKey?: string;
+  /** How the image file is written: without replacing anything, and inside which directory. */
+  write?: WriteImageOptions;
   /** Who is asking, for the take this generation records. */
   take?: TakeContext;
 }
@@ -131,7 +134,7 @@ async function runImageGenerate(options: ImageGenerateOptions): Promise<ImageGen
     const outputPaths: string[] = [];
     if (options.output) {
       for (const [i, img] of result.images.entries()) {
-        outputPaths.push(await saveImage(i === 0 ? options.output : numberedPath(options.output, i + 1), img.bytes));
+        outputPaths.push(await saveImage(i === 0 ? options.output : numberedPath(options.output, i + 1), img.bytes, options.write));
       }
     }
     return {

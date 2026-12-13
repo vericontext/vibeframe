@@ -1,0 +1,87 @@
+/**
+ * A real runtime OS process on the fake provider network, for tests that
+ * kill it without any graceful shutdown.
+ *
+ * Test-only: nothing in `src/index.ts` imports it, so it is not in the CLI
+ * bundle. Run it as `node --import tsx runtime-fixture.ts --state-dir <dir>`
+ * with these options (each also readable from the environment variable in
+ * brackets):
+ *
+ * - `--state-dir <dir>` (`VIBEFRAME_RUNTIME_DIR`): the runtime's state directory.
+ * - `--request-log <file>` (`VIBE_FIXTURE_REQUEST_LOG`): the simulated
+ *   provider appends every request it receives here, one JSON line each,
+ *   so the counts survive a SIGKILL. On start the fixture appends one
+ *   `{"marker":"runtime-start",...}` line, so a reader can tell requests
+ *   made after a restart from those made before it.
+ * - `--gate-file <file>` (`VIBE_FIXTURE_GATE_FILE`): simulated video jobs
+ *   keep running until this file exists.
+ * - `--poll-interval <ms>` (`VIBE_FIXTURE_POLL_INTERVAL_MS`, default 50).
+ *
+ * It installs the fake provider network with `simulateAsyncVideoProvider`
+ * in this process (only this process's `fetch` is faked), sets a fake
+ * Runway key in its own environment, starts the runtime, and prints one
+ * JSON ready line on stdout. SIGINT or SIGTERM stops it gracefully.
+ */
+
+import { appendFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+
+import { startRuntime } from "../runtime/runtime.js";
+import { createFakeProviderNetwork, simulateAsyncVideoProvider } from "./fake-provider-network.js";
+
+const { values } = parseArgs({
+  options: {
+    "state-dir": { type: "string" },
+    "request-log": { type: "string" },
+    "gate-file": { type: "string" },
+    "poll-interval": { type: "string" },
+  },
+});
+
+const stateDir = values["state-dir"] ?? process.env.VIBEFRAME_RUNTIME_DIR;
+const requestLog = values["request-log"] ?? process.env.VIBE_FIXTURE_REQUEST_LOG;
+const gateFile = values["gate-file"] ?? process.env.VIBE_FIXTURE_GATE_FILE;
+const pollIntervalMs = Number(values["poll-interval"] ?? process.env.VIBE_FIXTURE_POLL_INTERVAL_MS ?? 50);
+
+if (!stateDir) {
+  process.stderr.write("runtime-fixture: --state-dir is required\n");
+  process.exit(2);
+}
+
+process.env.RUNWAY_API_SECRET = "fixture-runway-key";
+
+const net = createFakeProviderNetwork();
+net.install();
+simulateAsyncVideoProvider(net, {
+  ...(requestLog ? { requestLog } : {}),
+  ...(gateFile ? { gateFile } : {}),
+});
+
+if (requestLog) {
+  appendFileSync(requestLog, `${JSON.stringify({ marker: "runtime-start", pid: process.pid, at: new Date().toISOString() })}\n`);
+}
+
+const runtime = await startRuntime({
+  stateDir,
+  pollIntervalMs,
+  log: (message) => process.stderr.write(`[runtime-fixture] ${message}\n`),
+});
+
+process.stdout.write(
+  `${JSON.stringify({ pid: runtime.pid, port: runtime.port, stateDir: runtime.stateDir, recovery: runtime.recovery })}\n`,
+);
+
+const stop = () => {
+  runtime
+    .stop()
+    .then(() => {
+      net.uninstall();
+      process.exit(0);
+    })
+    .catch((error: unknown) => {
+      process.stderr.write(`[runtime-fixture] stop failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    });
+};
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);
