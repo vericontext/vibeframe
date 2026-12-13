@@ -31,18 +31,17 @@ explicitly asks after seeing the report.
 Run the cheap checks first; go deep only where signal appears.
 
 1. **Build graph & structure** — packages build cleanly (`pnpm build`), no orphan
-   or duplicated modules, workspace deps point the right way (cli → core →
-   ai-providers, not backwards). Stray top-level files, dead `apps/`/`packages/`
+   or duplicated modules, workspace deps point the right way (cli and
+   mcp-server → ai-providers, never backwards; sdk depends on neither). Stray top-level files, dead `apps/`/`packages/`
    corners.
 2. **CLI ↔ docs drift** — `vibe schema --list` top-level groups vs the "CLI
-   Shape" lists in `AGENTS.md`, `README.md`,
-   `DEMO-*.md`. Removed namespaces (`vibe ai/project/export/pipeline`) must not
+   Shape" lists in `AGENTS.md` and `README.md`. Removed namespaces (`vibe ai/project/export/pipeline`) must not
    appear. `pnpm gen:reference:check` clean. `docs/cli-reference.md` is
    generated — check the generator, not the output.
-3. **Doc accuracy** — `README.md`, `AGENTS.md`, `CONTEXT.md`, `docs/*` describe
+3. **Doc accuracy** — `README.md`, `AGENTS.md`, `docs/*` describe
    the current surface. Stale commands, dead links, counts that disagree with
-   reality (defer count specifics to `version-checker`; note overlaps, don't
-   duplicate its job).
+   reality (`bash scripts/sync-counts.sh --check` and `pnpm docs:check` cover
+   counts and links; report what they miss).
 4. **Dead code & exports** — unused exports, unreachable command modules,
    commented-out blocks, `TODO`/`FIXME`/`HACK`/`XXX` debt with a count and the
    worst offenders.
