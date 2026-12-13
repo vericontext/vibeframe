@@ -4895,7 +4895,7 @@ exports[`envelope shape (--dry-run --json) > generate image (low cost, OpenAI de
 exports[`envelope shape (--dry-run --json) > generate video (high cost, async) 1`] = `
 {
   "command": "generate video",
-  "costUsd": 0.7,
+  "costUsd": 0.71,
   "data": {
     "params": {
       "duration": "5",
