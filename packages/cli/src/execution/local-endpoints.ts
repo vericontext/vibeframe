@@ -16,9 +16,8 @@
  * invalid never repeats the value.
  *
  * A valid image endpoint makes the `local` provider of image.generate
- * appear in the capability listing (`configuredLocalEndpoint`, read
- * synchronously because the descriptors are); whether it answers is asked
- * only when a request is routed or run.
+ * appear in the capability listing (`configuredLocalEndpoint`); whether it
+ * answers is asked only when a request is routed or run.
  *
  * `probeEndpoint` makes one bounded request with `node:http` (not `fetch`,
  * so nothing that replaces `fetch` sees it): any HTTP answer is reachable,
@@ -33,7 +32,7 @@ import { request as httpsRequest } from "node:https";
 import { parse as parseYaml } from "yaml";
 
 import { isLoopbackHost } from "../api/config.js";
-import { LEGACY_USER_CONFIG_PATH, USER_CONFIG_PATH, loadConfig, type VibeConfig } from "../config/index.js";
+import { LEGACY_USER_CONFIG_PATH, USER_CONFIG_PATH, type VibeConfig } from "../config/index.js";
 
 /** The environment variable that names the local image endpoint; it wins over the config file. */
 export const LOCAL_IMAGE_ENDPOINT_ENV = "VIBEFRAME_LOCAL_IMAGE_ENDPOINT";
@@ -111,31 +110,12 @@ export interface ReadLocalEndpointsOptions {
 
 /**
  * The configured local endpoints, one per kind that is set: the
- * environment variable when it is non-empty, else the user config.
+ * environment variable when it is non-empty, else the user config (the
+ * file `loadConfig({ scope: "user" })` reads). Synchronous, because the
+ * capability descriptors that list the `local` provider are built
+ * synchronously on every call.
  */
-export async function readLocalEndpoints(options: ReadLocalEndpointsOptions = {}): Promise<LocalEndpoint[]> {
-  let config: VibeConfig | null | undefined = options.config;
-  let configProblem: string | undefined;
-  if (config === undefined) {
-    try {
-      config = await loadConfig({ scope: "user" });
-    } catch {
-      config = null;
-      configProblem = UNREADABLE_CONFIG;
-    }
-  }
-  return endpointsFrom(options.env ?? process.env, config, configProblem);
-}
-
-const UNREADABLE_CONFIG = "The user config cannot be read, so its local endpoints are not used.";
-
-/**
- * `readLocalEndpoints` without waiting: the same endpoints, the user config
- * read synchronously from the same file `loadConfig({ scope: "user" })`
- * reads. For the capability descriptors, which are built synchronously on
- * every call.
- */
-export function readLocalEndpointsSync(options: ReadLocalEndpointsOptions = {}): LocalEndpoint[] {
+export function readLocalEndpoints(options: ReadLocalEndpointsOptions = {}): LocalEndpoint[] {
   let config: VibeConfig | null | undefined = options.config;
   let configProblem: string | undefined;
   if (config === undefined) {
@@ -144,7 +124,7 @@ export function readLocalEndpointsSync(options: ReadLocalEndpointsOptions = {}):
       config = path === undefined ? null : ((parseYaml(readFileSync(path, "utf-8")) as VibeConfig | null) ?? null);
     } catch {
       config = null;
-      configProblem = UNREADABLE_CONFIG;
+      configProblem = "The user config cannot be read, so its local endpoints are not used.";
     }
   }
   return endpointsFrom(options.env ?? process.env, config, configProblem);
@@ -152,7 +132,7 @@ export function readLocalEndpointsSync(options: ReadLocalEndpointsOptions = {}):
 
 /** The configured endpoint of `kind` when it is valid (an http(s) URL on a loopback host), else undefined. */
 export function configuredLocalEndpoint(kind: LocalEndpointKind, options: ReadLocalEndpointsOptions = {}): LocalEndpoint | undefined {
-  return readLocalEndpointsSync(options).find((endpoint) => endpoint.kind === kind && endpoint.valid && endpoint.url !== null);
+  return readLocalEndpoints(options).find((endpoint) => endpoint.kind === kind && endpoint.valid && endpoint.url !== null);
 }
 
 function endpointsFrom(env: NodeJS.ProcessEnv, config: VibeConfig | null, configProblem: string | undefined): LocalEndpoint[] {

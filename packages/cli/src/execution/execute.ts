@@ -1025,6 +1025,11 @@ async function checkCandidates(
   return result;
 }
 
+/** A refusal with the routing decision added to its data. */
+function withRouting(failure: StructuredError, decision: RoutingDecision): StructuredError {
+  return { ...failure, data: { ...(failure.data ?? {}), routing: decision } };
+}
+
 /**
  * The refusal of a routed request with no winner. A provider the request
  * named is refused with its own check's error (the one the request always
@@ -1032,11 +1037,6 @@ async function checkCandidates(
  * constraints exclude it; it is never replaced. With no provider named,
  * `NO_ELIGIBLE_PROVIDER`. Each carries the decision in `data.routing`.
  */
-/** A refusal with the routing decision added to its data. */
-function withRouting(failure: StructuredError, decision: RoutingDecision): StructuredError {
-  return { ...failure, data: { ...(failure.data ?? {}), routing: decision } };
-}
-
 function routingRefusal(operation: string, decision: RoutingDecision, candidates: Map<string | null, CheckedCandidate>, requested: { provider: string | null }): StructuredError {
   const named = requested.provider === null ? undefined : decision.candidates.find((candidate) => candidate.provider === requested.provider);
   if (named) {

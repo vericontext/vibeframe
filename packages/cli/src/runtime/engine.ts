@@ -447,8 +447,7 @@ function maxDurationError(jobId: string, seconds: number, ending: string): JobEr
 }
 
 /** The execution request a job runs: its operation, params and routing member. */
-function requestOf(job: Job): ExecutionRequest {
-  const { operation, params, routing } = job.request;
+function requestOf({ operation, params, routing }: JobRequest): ExecutionRequest {
   return { operation, params, ...(routing !== undefined ? { routing } : {}) };
 }
 
@@ -458,8 +457,8 @@ function triedProviders(job: Job): string[] {
 }
 
 /** True when the request is routed: it has a routing member and names no provider. */
-function isRouted(job: Job): boolean {
-  return job.request.routing !== undefined && typeof job.request.params.provider !== "string";
+function isRouted(request: JobRequest): boolean {
+  return request.routing !== undefined && typeof request.params.provider !== "string";
 }
 
 /** The job's routing decision with one more fallback step. */
@@ -473,7 +472,7 @@ function withStep(routing: RoutingDecision | undefined, step: RoutingFallbackSte
  * changed since. Retrying it decides and reserves again.
  */
 function rerouted(job: Job, prepared: Extract<PreparedOperation, { ok: true }>): StructuredError | undefined {
-  if (!isRouted(job) || prepared.provider === job.provider) return undefined;
+  if (!isRouted(job.request) || prepared.provider === job.provider) return undefined;
   return routingError(
     "ROUTING_CHANGED",
     `Job ${job.id} was accepted for ${job.provider ?? "no provider"}, but routing now picks ${prepared.provider ?? "no provider"}; nothing was sent.`,
@@ -580,14 +579,11 @@ class Engine implements JobEngine {
     }
 
     // The policy is decided here, in the contract, from the policy file of this runtime's state directory.
-    const prepared = await prepareOperation(
-      { operation: request.operation, params, ...(request.routing !== undefined ? { routing: request.routing } : {}) },
-      { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots },
-    );
+    const prepared = await prepareOperation(requestOf(request), { cwd: request.cwd, via: request.via, stateDir: this.stateDir, allowedRoots: this.allowedRoots });
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
 
     // A routed request names no provider: the job records the one routing chose.
-    const routed = request.routing !== undefined && typeof params.provider !== "string";
+    const routed = isRouted(request);
     let provider = routed ? prepared.provider : typeof params.provider === "string" ? params.provider : null;
     let model = routed ? prepared.model : typeof params.model === "string" ? params.model : null;
     let cost: ReceiptCost | null = null;
@@ -870,7 +866,7 @@ class Engine implements JobEngine {
     this.check();
     const { operation } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await this.dispatchCheck(job);
+    const prepared = await this.prepareAttempt(job, job.attempts, triedProviders(job));
     this.check();
     const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
@@ -959,17 +955,16 @@ class Engine implements JobEngine {
     }
   }
 
-  /** The contract's checks of a job about to start its attempt: its request, its attempt number, and the providers it fell back from. */
-  private dispatchCheck(job: Job): Promise<PreparedOperation> {
+  /** The contract's checks of a job's attempt `attempts`, with the providers routing must not pick again. */
+  private prepareAttempt(job: Job, attempts: number, excludeProviders: string[]): Promise<PreparedOperation> {
     const { cwd, via } = job.request;
-    const tried = triedProviders(job);
-    return prepareOperation(requestOf(job), {
+    return prepareOperation(requestOf(job.request), {
       cwd,
       via,
       stateDir: this.stateDir,
       allowedRoots: this.allowedRoots,
-      attempts: job.attempts,
-      ...(tried.length > 0 ? { excludeProviders: tried } : {}),
+      attempts,
+      ...(excludeProviders.length > 0 ? { excludeProviders } : {}),
     });
   }
 
@@ -980,7 +975,7 @@ class Engine implements JobEngine {
    * kind is considered only to record why the job does not move.
    */
   private fallsBack(job: Job, kind: string): boolean {
-    return isRouted(job) && job.provider !== null && retryableKind(kind);
+    return isRouted(job.request) && job.provider !== null && retryableKind(kind);
   }
 
   /**
@@ -999,15 +994,8 @@ class Engine implements JobEngine {
     if (AMBIGUOUS_KINDS.has(kind)) return { moved: false, step: refusedStep(job, kind, "outcome_unknown") };
     const from = job.provider ?? "unknown";
     const tried = [...new Set([...triedProviders(job), from])];
-    const { operation, cwd, via } = job.request;
-    const prepared = await prepareOperation(requestOf(job), {
-      cwd,
-      via,
-      stateDir: this.stateDir,
-      allowedRoots: this.allowedRoots,
-      attempts: job.attempts + 1,
-      excludeProviders: tried,
-    });
+    const { operation } = job.request;
+    const prepared = await this.prepareAttempt(job, job.attempts + 1, tried);
     this.check();
     if (!prepared.ok || prepared.provider === null) return { moved: false, step: refusedStep(job, kind, "no_candidate") };
     const to = prepared.provider;
@@ -1080,7 +1068,7 @@ class Engine implements JobEngine {
     const job = this.store.transition(id, "submitting", {}, "submitting to the provider");
     const { operation, cwd, via } = job.request;
     // Decided again at dispatch: a policy changed since submit refuses here, before any provider request.
-    const prepared = await this.dispatchCheck(job);
+    const prepared = await this.prepareAttempt(job, job.attempts, triedProviders(job));
     this.check();
     const refused = prepared.ok ? (unapproved(job, prepared.decision, operation) ?? rerouted(job, prepared)) : prepared.failure;
     if (refused) {
@@ -1559,8 +1547,9 @@ class Engine implements JobEngine {
     }
 
     // A new attempt is checked and priced again, and takes its own reservation.
-    const { operation, cwd, via } = job.request;
-    const prepared = await prepareOperation(requestOf(job), { cwd, via, stateDir: this.stateDir, allowedRoots: this.allowedRoots, attempts: job.attempts + 1 });
+    const { operation } = job.request;
+    // A retry of a routed job is decided afresh: every candidate may run again.
+    const prepared = await this.prepareAttempt(job, job.attempts + 1, []);
     if (!prepared.ok) return { ok: false, failure: prepared.failure };
     const current = this.require(jobId);
     if (current.state !== job.state) {
@@ -1571,8 +1560,7 @@ class Engine implements JobEngine {
     // Without a new reservation, a hold the previous attempt kept (it may have been billed) is committed.
     const budget: TransitionBudget | undefined = reserve ? { reserve } : commitHeld(current);
     const target = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
-    // A retry of a routed job is decided afresh: every candidate may run again.
-    const routed = isRouted(current) ? { provider: prepared.provider, model: prepared.model } : {};
+    const routed = isRouted(current.request) ? { provider: prepared.provider, model: prepared.model } : {};
     let retried: Job;
     try {
       retried = this.store.transition(

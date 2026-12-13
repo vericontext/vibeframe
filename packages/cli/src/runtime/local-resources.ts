@@ -136,7 +136,7 @@ export async function detectLocalResources(stateDir: string, options: DetectLoca
     probeTool("ffmpeg"),
     probeTool("ffprobe"),
     freeDiskBytes(stateDir),
-    readLocalEndpoints(endpointOptions).then((endpoints) => reportLocalEndpoints(endpoints, options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS)),
+    reportLocalEndpoints(readLocalEndpoints(endpointOptions), options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS),
   ]);
   const free = freemem();
   return {

@@ -314,12 +314,16 @@ function reasonFor(candidate: RoutingCandidateInput, inputs: RoutingInputs): Rou
 
 /** `pool` ordered by the selection rule: the first is the winner. */
 function rank(pool: RoutingCandidate[], policy: DecisionPolicy, inputs: RoutingInputs): RoutingCandidate[] {
-  const position = (list: readonly string[], candidate: RoutingCandidate) => {
-    const at = candidate.provider === null ? -1 : list.indexOf(candidate.provider);
-    return at === -1 ? list.length : at;
-  };
   const indexed = pool.map((candidate, index) => ({ candidate, index }));
   const byIndex = (a: { index: number }, b: { index: number }) => a.index - b.index;
+  /** Listed providers in the list's order, then the rest; ties in capability order. */
+  const inOrder = (list: readonly string[]) => {
+    const position = (candidate: RoutingCandidate) => {
+      const at = candidate.provider === null ? -1 : list.indexOf(candidate.provider);
+      return at === -1 ? list.length : at;
+    };
+    return indexed.sort((a, b) => position(a.candidate) - position(b.candidate) || byIndex(a, b)).map((entry) => entry.candidate);
+  };
   switch (policy) {
     case "cheapest":
       return indexed
@@ -331,9 +335,9 @@ function rank(pool: RoutingCandidate[], policy: DecisionPolicy, inputs: RoutingI
         })
         .map((entry) => entry.candidate);
     case "preference":
-      return indexed.sort((a, b) => position(inputs.routing?.prefer ?? [], a.candidate) - position(inputs.routing?.prefer ?? [], b.candidate) || byIndex(a, b)).map((entry) => entry.candidate);
+      return inOrder(inputs.routing?.prefer ?? []);
     case "default":
-      return indexed.sort((a, b) => position(inputs.defaultOrder, a.candidate) - position(inputs.defaultOrder, b.candidate) || byIndex(a, b)).map((entry) => entry.candidate);
+      return inOrder(inputs.defaultOrder);
     case "explicit":
       return pool.filter((candidate) => candidate.provider === inputs.requested.provider);
   }

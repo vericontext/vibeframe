@@ -63,7 +63,7 @@ function providerKeyForEnvVar(envVar: string): string | null {
 }
 
 /** True when the resolver counts `candidate` as having a key: none needed, one in the environment, or one in config.yaml. */
-export function hasCandidateKey(candidate: ProviderCandidate): boolean {
+function hasCandidateKey(candidate: ProviderCandidate): boolean {
   if (candidate.envVar === null) return true;
   if (hasApiKey(candidate.envVar)) return true;
   const providerKey = providerKeyForEnvVar(candidate.envVar);
