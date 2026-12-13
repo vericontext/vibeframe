@@ -981,7 +981,8 @@ class Engine implements JobEngine {
   /**
    * After a routed attempt failed retryably: move the job to the next
    * eligible candidate, or say why it does not. An ambiguous kind (the
-   * provider may have run and billed it) never moves the job. Otherwise the
+   * provider may have run and billed it) never moves the job off a remote
+   * provider; a run on this machine cannot have billed, so it can. Otherwise the
    * contract decides again with the tried providers excluded and the next
    * attempt's number; with a candidate, one commit takes the fallback edge
    * (to waiting_approval when the policy holds the candidate for approval),
@@ -991,7 +992,8 @@ class Engine implements JobEngine {
    * the candidate.
    */
   private async fallBack(job: Job, kind: string, message: string): Promise<FallbackResult> {
-    if (AMBIGUOUS_KINDS.has(kind)) return { moved: false, step: refusedStep(job, kind, "outcome_unknown") };
+    // A run on this machine (the local endpoint, a mock) bills nothing, so an ambiguous failure there is safe to move on from.
+    if (AMBIGUOUS_KINDS.has(kind) && !this.ranLocally(job)) return { moved: false, step: refusedStep(job, kind, "outcome_unknown") };
     const from = job.provider ?? "unknown";
     const tried = [...new Set([...triedProviders(job), from])];
     const { operation } = job.request;

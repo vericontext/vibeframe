@@ -15,6 +15,7 @@
  * - No part of the endpoint URL but its origin reaches a decision, a receipt or a listing.
  */
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,6 +32,7 @@ import { openJobStore, type JobStore } from "../jobs/store.js";
 import { writePolicy } from "../policy/policy.js";
 import { createJobEngine, type JobEngine } from "../runtime/engine.js";
 import { FAKE_PNG, createFakeProviderNetwork, jsonResponse, type FakeProviderNetwork } from "../testing/fake-provider-network.js";
+import { detectMime } from "./artifacts.js";
 import { LOCAL_IMAGE_PROVIDER, getCapability, listCapabilities } from "./capabilities.js";
 import type { ExecutionContext, ExecutionRequest, Receipt } from "./contract.js";
 import { estimateOperation, executeOperation, prepareOperation, validateOperation } from "./execute.js";
@@ -222,6 +224,25 @@ describe("running on the local endpoint", () => {
     expect(cloudRequests()).toHaveLength(0);
   });
 
+  it("writes the format the output names when the endpoint returns another, so the file matches its declared type", async () => {
+    const jpeg = join(root, "card.jpg");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-f", "png_pipe", "-i", "pipe:0", "-frames:v", "1", jpeg], { input: FAKE_PNG });
+    const { host, origin } = await endpointUp();
+    net.on("POST", host, GENERATIONS, () => jsonResponse({ data: [{ b64_json: readFileSync(jpeg).toString("base64") }] }));
+    configure(origin);
+
+    const asPng = receiptOf(await executeOperation(image({ provider: "local" }), ctx));
+    expectValidReceipt(asPng);
+    expect(asPng).toMatchObject({ status: "completed", outputs: [{ mimeType: "image/png" }] });
+    expect(detectMime(readFileSync(join(cwd, "card.png")))).toBe("image/png");
+
+    net.on("POST", host, GENERATIONS, () => jsonResponse({ data: [{ b64_json: FAKE_PNG.toString("base64") }] }));
+    const asJpeg = receiptOf(await executeOperation(image({ provider: "local", output: "card.jpg" }), ctx));
+    expectValidReceipt(asJpeg);
+    expect(asJpeg).toMatchObject({ status: "completed", outputs: [{ mimeType: "image/jpeg" }] });
+    expect(detectMime(readFileSync(join(cwd, "card.jpg")))).toBe("image/jpeg");
+  });
+
   it("refuses a parameter the local provider does not take, before any request", async () => {
     configure((await endpointUp()).origin);
     const failure = await refused(image({ provider: "local", quality: "high" }));
@@ -234,7 +255,26 @@ describe("running on the local endpoint", () => {
     if (!validated.ok) throw new Error(validated.failure.error);
     expect(validated.validated.provider).not.toBe("local");
     expect(validated.validated.routing.policy).toBe("default");
-    expect(candidate(validated.validated.routing, "local")).toMatchObject({ eligible: true, location: "local" });
+    expect(candidate(validated.validated.routing, "local")).toMatchObject({ eligible: false, location: "local", reason: { code: "not_requested" } });
+  });
+
+  it("does not probe the local endpoint for a request with no routing member, which the resolver never sends there", async () => {
+    const { server, origin } = await endpointUp();
+    let probes = 0;
+    server.on("request", () => probes++);
+    configure(origin);
+
+    for (const entry of [validateOperation, estimateOperation, prepareOperation]) {
+      const result = await entry(image({}), ctx);
+      if (!result.ok) throw new Error(result.failure.error);
+    }
+    expect(probes).toBe(0);
+
+    // A routed request still asks whether the endpoint answers.
+    const routed = await validateOperation(image({}, { execution: "prefer_local" }), ctx);
+    if (!routed.ok) throw new Error(routed.failure.error);
+    expect(routed.validated.provider).toBe("local");
+    expect(probes).toBeGreaterThan(0);
   });
 });
 
@@ -321,6 +361,35 @@ describe("a durable job on the local endpoint", () => {
       expect(job.receipt?.routing).toEqual(validated.validated.routing);
       expect(readFileSync(join(cwd, "card.png"))).toEqual(FAKE_PNG);
       expect(net.requests.map((req) => req.host)).toEqual([host]);
+    } finally {
+      engine.halt();
+      store.close();
+    }
+  });
+
+  it("moves a prefer_local job to the cloud when the local endpoint drops mid-call, since a local run cannot have billed", async () => {
+    const { host, origin } = await endpointUp();
+    net.on("POST", host, GENERATIONS, () => {
+      throw new TypeError("fetch failed: socket hang up");
+    });
+    configure(origin);
+    const store: JobStore = openJobStore(stateDir);
+    const engine: JobEngine = createJobEngine({ store, stateDir, concurrency: 2, pollIntervalMs: 1000 });
+    try {
+      const submitted = await engine.submit({ operation: "image.generate", params: { prompt: "a title card", output: "card.png" }, cwd, via: "cli", routing: { execution: "prefer_local" } });
+      if (!submitted.ok) throw new Error(`submit refused: ${submitted.failure.error}`);
+      expect(submitted.job.provider).toBe("local");
+      for (let i = 0; i < 4 && !["completed", "failed", "unknown_external_state"].includes(store.getJob(submitted.job.id)!.state); i++) {
+        await engine.tick();
+        await engine.idle();
+      }
+
+      const job = store.getJob(submitted.job.id)!;
+      expect(job.state).toBe("completed");
+      expect(job.provider).not.toBe("local");
+      expect(job.routing?.fallback?.[0]).toMatchObject({ from: "local", kind: "network", outcome: "taken", to: job.provider });
+      expect(net.to(host)).toHaveLength(1);
+      expect(cloudRequests().map((req) => req.host)).toEqual([CLOUD_HOSTS[job.provider!]]);
     } finally {
       engine.halt();
       store.close();

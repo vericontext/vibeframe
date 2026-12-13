@@ -1779,7 +1779,7 @@ Cost tier: `free`
 - `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
-- `maxCostUsd` _(number)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 #### `vibe operation execute`
 
@@ -1798,7 +1798,7 @@ Cost tier: `high`
 - `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
-- `maxCostUsd` _(number)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 #### `vibe operation validate`
 
@@ -1817,7 +1817,7 @@ Cost tier: `free`
 - `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
-- `maxCostUsd` _(number)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 ### `job`
 
@@ -1964,7 +1964,7 @@ Cost tier: `high`
 - `routingPolicy` _(string)_ - How to choose the provider when --params names none: cheapest or preference
 - `prefer` _(string)_ - Providers in the order to try them, comma-separated (implies --routing-policy preference)
 - `execution` _(string)_ - Where the request may run: local_only, cloud_only, prefer_local, prefer_cloud, any
-- `maxCostUsd` _(number)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
+- `maxCostUsd` _(string)_ - The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible
 
 ### `runtime`
 
@@ -2025,8 +2025,8 @@ Cost tier: `free`
 - `maxAttempts` _(number)_ - The most attempts one job may make, the first included
 - `maxDuration` _(number)_ - The longest one job may run, in seconds
 - `unknownCost` _(string)_ _(allow \| approve \| deny)_ - Unpriced work: allow, approve, or deny (default deny under --max-spend, else allow)
-- `approvalThreshold` _(number)_ - Requests estimated above this amount wait for approval, e.g. 1.00
-- `maxSpend` _(number)_ - The shared spend limit of the state directory, e.g. 10.00
+- `approvalThreshold` _(string)_ - Requests estimated above this amount wait for approval, e.g. 1.00
+- `maxSpend` _(string)_ - The shared spend limit of the state directory, e.g. 10.00
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 
 #### `vibe policy show`

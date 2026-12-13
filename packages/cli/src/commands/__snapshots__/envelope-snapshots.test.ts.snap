@@ -2758,7 +2758,7 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
       },
       "maxCostUsd": {
         "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
-        "type": "number",
+        "type": "string",
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or video.generate",
@@ -2868,7 +2868,7 @@ exports[`CLI --describe schemas (drift detection) > vibe operation estimate --de
       },
       "maxCostUsd": {
         "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
-        "type": "number",
+        "type": "string",
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or video.generate",
@@ -2914,7 +2914,7 @@ exports[`CLI --describe schemas (drift detection) > vibe operation execute --des
       },
       "maxCostUsd": {
         "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
-        "type": "number",
+        "type": "string",
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or media.resize",
@@ -2960,7 +2960,7 @@ exports[`CLI --describe schemas (drift detection) > vibe operation validate --de
       },
       "maxCostUsd": {
         "description": "The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible",
-        "type": "number",
+        "type": "string",
       },
       "operation": {
         "description": "Operation id, e.g. image.generate or media.resize",
@@ -3115,7 +3115,7 @@ exports[`CLI --describe schemas (drift detection) > vibe policy set --describe 1
       },
       "approvalThreshold": {
         "description": "Requests estimated above this amount wait for approval, e.g. 1.00",
-        "type": "number",
+        "type": "string",
       },
       "file": {
         "description": "A JSON file holding the policy document; rule flags are laid over it",
@@ -3135,7 +3135,7 @@ exports[`CLI --describe schemas (drift detection) > vibe policy set --describe 1
       },
       "maxSpend": {
         "description": "The shared spend limit of the state directory, e.g. 10.00",
-        "type": "number",
+        "type": "string",
       },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",

@@ -25,7 +25,7 @@
  * never throws.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
@@ -120,14 +120,36 @@ export function readLocalEndpoints(options: ReadLocalEndpointsOptions = {}): Loc
   let configProblem: string | undefined;
   if (config === undefined) {
     try {
-      const path = [USER_CONFIG_PATH, LEGACY_USER_CONFIG_PATH].find((candidate) => existsSync(candidate));
-      config = path === undefined ? null : ((parseYaml(readFileSync(path, "utf-8")) as VibeConfig | null) ?? null);
+      config = readUserConfigFile([USER_CONFIG_PATH, LEGACY_USER_CONFIG_PATH]);
     } catch {
       config = null;
       configProblem = "The user config cannot be read, so its local endpoints are not used.";
     }
   }
   return endpointsFrom(options.env ?? process.env, config, configProblem);
+}
+
+/** The last parse of the user config, kept while the file's path, size and mtime stay the same. */
+let cachedConfig: { key: string; config: VibeConfig | null } | undefined;
+
+/**
+ * The first of `paths` that exists, parsed as YAML, or null when none
+ * does. The parse is kept until the file's path, size or mtime changes,
+ * because the capability listing reads it on every call and the runtime
+ * lists capabilities on every scheduling pass. A file that does not parse
+ * throws, every time.
+ */
+export function readUserConfigFile(paths: readonly string[]): VibeConfig | null {
+  for (const path of paths) {
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (!info) continue;
+    const key = `${path}\0${info.size}\0${info.mtimeMs}`;
+    if (cachedConfig?.key === key) return cachedConfig.config;
+    const config = (parseYaml(readFileSync(path, "utf-8")) as VibeConfig | null) ?? null;
+    cachedConfig = { key, config };
+    return config;
+  }
+  return null;
 }
 
 /** The configured endpoint of `kind` when it is valid (an http(s) URL on a loopback host), else undefined. */

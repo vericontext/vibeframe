@@ -182,7 +182,7 @@ Synchronous `vibe operation execute` does not fall back: it has no budget reserv
 
 **Which kinds fall back.**
 The fallback kinds are computed, not listed: the kinds the provider error taxonomy marks retryable (`ProviderError.retryable`), minus the engine's `AMBIGUOUS_KINDS` (`timeout`, `network`, `provider`).
-Today that leaves `rate-limit`.
+Today that leaves `rate-limit` (and, for an attempt that ran on this machine, the ambiguous kinds too; see below).
 A non-retryable kind (`auth`, `invalid-request`, `moderation` and the others) never falls back: another provider would not change the request.
 
 **Why possibly billed kinds do not fall back.**
@@ -190,6 +190,7 @@ After a timeout, a dropped connection or a provider-side error, the provider may
 Sending the same request to a second provider on the job's own would risk paying twice for one output.
 Those kinds keep their M2 and M3 handling (the hold stays committed, or the job is left in `unknown_external_state` for reconcile), and the job records a refused fallback step with reason `outcome_unknown`.
 For the same reason a failed attempt whose receipt reports a charge above zero does not fall back.
+A failed attempt that ran on this machine (the local image endpoint, a mock provider) is the exception: it cannot have billed, so a `timeout`, `network` or `provider` failure there falls back like `rate-limit` does, for example from the local endpoint to the cloud under `prefer_local`.
 The person can still retry the job, which decides again.
 
 **How the move is made.**

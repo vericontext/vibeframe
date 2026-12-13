@@ -6,6 +6,7 @@ import { resolveCatalogModel } from "../video/models.js";
 import { ProviderError, classifyProviderError } from "../shared/errors.js";
 import { fetchDeclaredBytes, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
+import { imageMimeOf } from "../image/image-mime.js";
 
 /**
  * Grok Imagine model versions
@@ -179,7 +180,10 @@ export class GrokProvider implements AIProvider, VideoGenerator, ImageGenerator 
     const data = (await response.json()) as { data?: Array<{ b64_json?: string }> };
     const images = (data.data ?? [])
       .filter((img) => img.b64_json)
-      .map((img) => ({ bytes: fromBase64(img.b64_json!), mimeType: "image/jpeg" }));
+      .map((img) => {
+        const bytes = fromBase64(img.b64_json!);
+        return { bytes, mimeType: imageMimeOf(bytes, "image/jpeg") };
+      });
     if (images.length === 0) {
       throw new ProviderError({ kind: "provider", provider: this.imageProvider, message: "Grok returned no image." });
     }

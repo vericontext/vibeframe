@@ -1000,30 +1000,31 @@ async function checkCandidates(
   const hasKey = keyLookup(ctx.cwd);
   const entries: Array<{ provider: string | null; mock: boolean; location: Location }> =
     descriptor.providers.length > 0 ? descriptor.providers.map((p) => ({ provider: p.id, mock: p.mock, location: p.location })) : [{ provider: null, mock: false, location: descriptor.location }];
-  const result = new Map<string | null, CheckedCandidate>();
-  for (const entry of entries) {
+  const checkEntry = async (entry: (typeof entries)[number]): Promise<CheckedCandidate> => {
     const base = { provider: entry.provider, model: null, location: entry.location, mock: entry.mock, estimate: null, problem: null };
-    if (preExcluded(entry, requested, routing)) {
-      result.set(entry.provider, { input: base });
-      continue;
-    }
+    if (preExcluded(entry, requested, routing)) return { input: base };
     const check =
       given?.ok && given.target.provider === entry.provider ? given : await checkCandidate(descriptor, entry.provider === null ? params : { ...params, provider: entry.provider }, loaded, ctx);
-    if (!check.ok) {
-      result.set(entry.provider, { input: { ...base, model: check.target?.model ?? null, problem: check.reason }, check, failure: check.failure });
-      continue;
+    if (!check.ok) return { input: { ...base, model: check.target?.model ?? null, problem: check.reason }, check, failure: check.failure };
+    if (routing === null && check !== given && check.target.kind === "image" && check.target.local) {
+      // Without routing the resolver's provider runs, and the resolver never picks the local endpoint: it is not probed.
+      return { input: { ...base, model: check.target.model, location: check.target.location, estimate: check.estimate, problem: UNROUTED_LOCAL }, check };
     }
     const missing = await unavailable(check.target, hasKey);
     const failure = missing?.failure ?? (check.verdict.ok ? undefined : check.verdict.failure);
     const problem = missing?.reason ?? (check.verdict.ok ? null : policyReason(check.verdict.failure));
-    result.set(entry.provider, {
-      input: { ...base, model: check.target.model, location: check.target.location, estimate: check.estimate, problem },
-      check,
-      ...(failure ? { failure } : {}),
-    });
-  }
-  return result;
+    return { input: { ...base, model: check.target.model, location: check.target.location, estimate: check.estimate, problem }, check, ...(failure ? { failure } : {}) };
+  };
+  // The candidates are independent, so their checks (a key lookup, a local endpoint probe) run at the same time.
+  const results = await Promise.all(entries.map(checkEntry));
+  return new Map(entries.map((entry, index) => [entry.provider, results[index]]));
 }
+
+/** Why the local endpoint is not a candidate of a request with no routing member; it is not probed. */
+const UNROUTED_LOCAL: RoutingReason = {
+  code: "not_requested",
+  message: "Not checked: a request without routing runs the resolver's provider, which is never the local endpoint. Give routing (execution, policy or prefer) to consider it.",
+};
 
 /** A refusal with the routing decision added to its data. */
 function withRouting(failure: StructuredError, decision: RoutingDecision): StructuredError {
@@ -1248,8 +1249,10 @@ export interface OperationEstimate {
  * Estimate one request: the contract checks, the provider and model, then
  * the catalog estimate (exactly zero for local work and the mock provider,
  * `unknown` with no amount when the catalog has no price). The policy's
- * verdict is reported, not enforced. Checks no path and no key, runs
- * nothing, writes nothing, reserves nothing.
+ * verdict is reported, not enforced. Checks no path and reads no key
+ * value (routing checks which providers have a key configured, and probes
+ * a configured local endpoint); runs nothing, writes nothing, reserves
+ * nothing.
  */
 export async function estimateOperation(
   request: ExecutionRequest,

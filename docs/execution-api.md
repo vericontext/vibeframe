@@ -186,7 +186,7 @@ curl -s -H "$AUTH" "$URL/v1/jobs/$ROUTED/receipt" | jq -c '{status: .receipt.sta
 {"status":"completed","provider":"mock","winner":{"provider":"mock","model":null,"location":"local"}}
 ```
 
-The job's `routing` and the receipt's `routing` equal what validate returned for the same request, and the job's events include a `routing_decided` event with the winner, the rule and each candidate's reason code.
+The job's `routing` and the receipt's `routing` equal what validate returned for the same request, and a job submitted with a routing member gets a `routing_decided` event with the winner, the rule and each candidate's reason code (a job without one keeps the events it had).
 A request with no routing member gets a decision too (`policy` `explicit` or `default`), and runs where it always did.
 
 How the members combine:

@@ -36,7 +36,7 @@ export function addRoutingOptions(command: Command): Command {
     .option("--routing-policy <policy>", `How to choose the provider when --params names none: ${ROUTING_POLICIES.join(" or ")}`)
     .option("--prefer <providers>", "Providers in the order to try them, comma-separated (implies --routing-policy preference)")
     .option("--execution <placement>", `Where the request may run: ${PLACEMENTS.join(", ")}`)
-    .option("--max-cost-usd <usd>", 'The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible');
+    .option("--max-cost-usd <amount>", 'The most one run may cost, as decimal USD such as "0.05"; a provider priced above it, or not priced, is not eligible');
 }
 
 /**

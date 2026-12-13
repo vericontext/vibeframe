@@ -1344,7 +1344,7 @@ No paid provider call was made for M7, and no real local model server was used.
 | Request member | `routing: {policy?, prefer?, execution?, maxCostUsd?}` on every execution request (`request.schema.json` `$defs/routing`, contract version still `"1"`) | `parseRouting()`, `unlistedPreference()` in `execution/routing.ts`, from `checkRequest()` in `execution/execute.ts` |
 | Decision | `routing` on validate and estimate results, `Job.routing`, `Receipt.routing` (`receipt.schema.json` `$defs/routingDecision`), `data.routing` of routing refusals | `decideRouting()` in `execution/routing.ts`, called once from `assess()` in `execution/execute.ts` |
 | Error codes | `NO_ELIGIBLE_PROVIDER` and `PROVIDER_NOT_ELIGIBLE` (HTTP 422), `ROUTING_CHANGED` (job error) | `routingError()` in `commands/output.ts`, `routingRefusal()` in `execution/execute.ts`, `rerouted()` in `runtime/engine.ts`, `api/errors.ts` |
-| CLI options | `vibe operation validate\|estimate\|execute` and `vibe job submit` `--routing <json> --routing-policy <policy> --prefer <providers> --execution <placement> --max-cost-usd <usd>` | `addRoutingOptions()`, `routingFromFlags()`, `routingLines()`, `exitWithRefusal()` in `commands/_shared/routing-options.ts` |
+| CLI options | `vibe operation validate\|estimate\|execute` and `vibe job submit` `--routing <json> --routing-policy <policy> --prefer <providers> --execution <placement> --max-cost-usd <amount>` | `addRoutingOptions()`, `routingFromFlags()`, `routingLines()`, `exitWithRefusal()` in `commands/_shared/routing-options.ts` |
 | MCP tool argument | `routing` on `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` | `routingSchema` in `tools/manifest/operation.ts`, the same executors |
 | Route body member | `routing` on `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs`; `ValidatedOperation` and `OperationEstimate` components | `operationRequest()` in `api/routes.ts` |
 | Route | `GET /v1/runtime/capabilities` (bearer) | `ctx.capabilities()` from `startRuntime()` |
@@ -1547,6 +1547,21 @@ These are out of scope for M7 and are not claimed anywhere above:
 - more than one local generation adapter, and local adapters for operations other than image.generate;
 - routing in the legacy `vibe generate` and `vibe build` paths, which keep their provider flags;
 - fallback for synchronous `vibe operation execute`;
-- fallback on provider error kinds that may have been billed (`timeout`, `network`, `provider`);
+- fallback on provider error kinds that may have been billed (`timeout`, `network`, `provider`) on a remote provider (an attempt that ran on this machine falls back, see the fixes below);
 - outcome contracts, evaluation loops and quality-driven retries, and secure remote runtime work;
 - verification against a live paid provider or a real local model server.
+
+### Fixes after the M7 gate
+
+The M7 review left seven non-blocking findings; six needed a change, and one (the written local image not matching its extension) proved already handled by the image writer and now has a test.
+Each changed row has a test that fails on the gated code and passes now.
+
+| Claim | Tag | Evidence |
+| --- | --- | --- |
+| `vibe schema` types the decimal-string money options (`--max-cost-usd` of `vibe operation validate\|estimate\|execute` and `vibe job submit`, `--max-spend` and `--approval-threshold` of `vibe policy set`) as strings, the type their parsers accept, so a `--stdin` payload built from the schema is not refused. | UNIT-VERIFIED | `commands/schema-money.test.ts` |
+| A request with no routing member does not probe the local image endpoint, which the resolver never picks; the local candidate is reported `not_requested` with that reason. A routed request still probes it, and candidates are checked concurrently. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "does not probe the local endpoint for a request with no routing member, which the resolver never sends there" |
+| The user config that names local endpoints is read and parsed once per change of the file (path, size, mtime), not on every capability lookup. | UNIT-VERIFIED | `execution/local-endpoints-cache.test.ts` |
+| The local, OpenAI and Grok image adapters label each image with the type its bytes are (PNG, JPEG, WebP, GIF), not a fixed one. | MOCK-VERIFIED | `image/image-contract.test.ts` (ai-providers): "labels each image with the type its bytes are, not a fixed one" |
+| An image the local endpoint returns in another format is written in the format the output path names, and the receipt's MIME type matches the file. | LOCAL-INTEGRATION-VERIFIED | `execution/local-image.network.test.ts`: "writes the format the output names when the endpoint returns another, so the file matches its declared type" (FFmpeg converts) |
+| A `prefer_local` job whose local endpoint drops mid-call (`network`) falls back to a cloud candidate within budget and approval, because a run on this machine cannot have billed; a remote provider's ambiguous failure still does not fall back. | MOCK-VERIFIED | `execution/local-image.network.test.ts`: "moves a prefer_local job to the cloud when the local endpoint drops mid-call, since a local run cannot have billed" |
+| The `operation_estimate` tool and `estimateOperation` say what routing checks (which providers have a key, whether a local endpoint answers) instead of "checks no key"; the API guide says a `routing_decided` event is recorded only for a job submitted with a routing member. | UNVERIFIED | Wording only: `tools/manifest/operation.ts`, `execution/execute.ts`, `docs/execution-api.md` |

@@ -18,6 +18,7 @@
 import { fromBase64, type ImageGenerator, type ImageRequest, type ImageResultSet } from "../image/contract.js";
 import { ProviderError } from "../shared/errors.js";
 import { providerRequest } from "../shared/http.js";
+import { imageMimeOf } from "../image/image-mime.js";
 
 /** The provider id the local generator reports in its errors and results. */
 export const LOCAL_IMAGE_PROVIDER = "local";
@@ -87,11 +88,14 @@ class LocalImageGenerator implements ImageGenerator {
     }
     const images = (Array.isArray(data?.data) ? data.data : [])
       .filter((img): img is { b64_json: string; revised_prompt?: unknown } => typeof img?.b64_json === "string" && img.b64_json.length > 0)
-      .map((img) => ({
-        bytes: fromBase64(img.b64_json),
-        mimeType: "image/png",
-        ...(typeof img.revised_prompt === "string" ? { revisedPrompt: img.revised_prompt } : {}),
-      }));
+      .map((img) => {
+        const bytes = fromBase64(img.b64_json);
+        return {
+          bytes,
+          mimeType: imageMimeOf(bytes, "image/png"),
+          ...(typeof img.revised_prompt === "string" ? { revisedPrompt: img.revised_prompt } : {}),
+        };
+      });
     if (images.length === 0) {
       throw new ProviderError({ kind: "provider", provider: this.imageProvider, message: "The local image endpoint returned no image." });
     }
