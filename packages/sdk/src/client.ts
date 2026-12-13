@@ -218,10 +218,10 @@ export class VibeFrameClient {
     };
   }
 
-  /** The runtime's version, pid, state directory and job counts. */
+  /** The runtime's version, runtime id, pid, state directory and job counts. */
   async health(): Promise<Health> {
-    const { status, version, pid, stateDir, counts } = await this.#json<Health>("GET", "/v1/health");
-    return { status, version, pid, stateDir, counts };
+    const { status, version, runtimeId, pid, stateDir, counts } = await this.#json<Health>("GET", "/v1/health");
+    return { status, version, runtimeId, pid, stateDir, counts };
   }
 
   /** Send one request; a non-2xx answer is thrown as a `VibeFrameApiError`. */
@@ -255,12 +255,13 @@ export class VibeFrameClient {
   }
 
   #submit(request: SubmitJobRequest): Promise<SubmitJobResult> {
-    const { idempotencyKey, correlationId, cwd, operation, params } = request;
+    const { idempotencyKey, correlationId, caller, cwd, operation, params } = request;
     const body = {
       operation,
       params,
       ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
       ...(correlationId !== undefined ? { correlationId } : {}),
+      ...(caller !== undefined ? { caller } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
     };
     return this.#json<SubmitJobResult>("POST", "/v1/jobs", { json: body }).then(({ job, replay }) => ({ job, replay }));
@@ -275,6 +276,7 @@ export class VibeFrameClient {
     if (options.limit !== undefined) query.set("limit", String(options.limit));
     if (options.cursor !== undefined) query.set("cursor", options.cursor);
     if (options.state !== undefined) query.set("state", Array.isArray(options.state) ? options.state.join(",") : options.state);
+    if (options.correlationId !== undefined) query.set("correlationId", options.correlationId);
     const { jobs, nextCursor } = await this.#json<JobPage>("GET", "/v1/jobs", { query });
     return { jobs, nextCursor };
   }

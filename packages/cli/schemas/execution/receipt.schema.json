@@ -77,6 +77,25 @@
     "result": { "type": "object" },
     "takeId": { "type": "string", "pattern": "^take_[0-9a-z]+_[0-9a-f]{8}$" },
     "jobId": { "description": "The durable job that ran this execution, when it ran as one.", "type": "string", "minLength": 1 },
+    "caller": {
+      "description": "The caller context the job was submitted with, as given: opaque to the runtime, which never interprets it. Absent when the job had none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "application": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "correlationId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "externalProjectRef": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "runtime": {
+      "description": "The runtime that ran the job, by its stable id. An identifier, not a credential.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^rt_[0-9a-f]{32}$" }
+      }
+    },
     "accounting": {
       "description": "What the execution policy decided, what the shared budget held, and where the cost ended up. Amounts are decimal strings of USD; the float cost above is unchanged.",
       "type": "object",

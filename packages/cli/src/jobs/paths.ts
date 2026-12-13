@@ -2,13 +2,14 @@
  * Where the durable job state lives.
  *
  * The state directory holds the job journal, the runtime's single-writer
- * lock and the content-addressed artifact store. It resolves from an
+ * lock, the content-addressed artifact store and the runtime's id. It resolves from an
  * explicit flag, else `VIBEFRAME_RUNTIME_DIR`, else `<config home>/runtime`
  * (`VIBEFRAME_CONFIG_HOME` or `~/.vibeframe`). Nothing here touches the disk
  * at import time, so commands that never use jobs create nothing.
  */
 
-import { chmodSync, lstatSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -118,4 +119,50 @@ export function apiApprovalTokenPath(stateDir: string): string {
 /** The runtime-owned working directories of jobs and workflow runs submitted over the execution API. */
 export function workspacesDir(stateDir: string): string {
   return join(stateDir, "workspaces");
+}
+
+/**
+ * The runtime's stable id: `rt_` and 32 hex digits, generated once per
+ * state directory on the first start and kept in this file. It names the
+ * runtime (health, status, receipts); it is not a token and grants nothing.
+ */
+export const RUNTIME_ID_FILE = "runtime-id";
+const RUNTIME_ID = /^rt_[0-9a-f]{32}$/;
+
+export function runtimeIdPath(stateDir: string): string {
+  return join(stateDir, RUNTIME_ID_FILE);
+}
+
+/** The id recorded in the state directory; undefined when there is none yet, or the file is not a regular file holding one. */
+export function readRuntimeId(stateDir: string): string | undefined {
+  const file = runtimeIdPath(stateDir);
+  try {
+    if (!lstatSync(file).isFile()) return undefined;
+    const id = readFileSync(file, "utf-8").trim();
+    return RUNTIME_ID.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The state directory's runtime id, created (owner-only) when it has none.
+ * Called by the runtime once it holds the state directory. A file that
+ * exists but holds no id is refused rather than replaced, so an id is
+ * never silently changed.
+ */
+export function ensureRuntimeId(stateDir: string): string {
+  const known = readRuntimeId(stateDir);
+  if (known !== undefined) return known;
+  const file = runtimeIdPath(stateDir);
+  const id = `rt_${randomBytes(16).toString("hex")}`;
+  try {
+    writeFileSync(file, `${id}\n`, { mode: 0o600, flag: "wx" });
+    return id;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const written = readRuntimeId(stateDir);
+  if (written === undefined) throw new StateDirError(stateDir, `holds a ${RUNTIME_ID_FILE} file that is not a runtime id (remove it to make a new one)`);
+  return written;
 }

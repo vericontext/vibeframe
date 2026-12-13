@@ -301,7 +301,7 @@ function getEnvValue(envVar: string): string | undefined {
 }
 
 // Re-export types
-export type { VibeConfig } from "./schema.js";
+export type { RuntimeProfile, VibeConfig } from "./schema.js";
 export {
   createDefaultConfig,
   PROVIDER_ENV_ALIASES,

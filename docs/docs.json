@@ -16,7 +16,7 @@
       },
       {
         "group": "Guides",
-        "pages": ["projects", "take-graph", "workflows", "execution-api", "recipes", "ai-video-prompting"]
+        "pages": ["projects", "take-graph", "workflows", "execution-api", "integrations/eikonexus", "recipes", "ai-video-prompting"]
       },
       {
         "group": "Reference",

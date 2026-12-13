@@ -94,7 +94,7 @@ function runJob(s: JobStore, runId: string, stepId: string, usd: string, groupLi
 
 describe("schema 3", () => {
   it("is the current version, reached from 2 by an identity migration", () => {
-    expect(STORE_SCHEMA_VERSION).toBe(4);
+    expect(STORE_SCHEMA_VERSION).toBe(5);
     const step = MIGRATIONS.find((m) => m.from === 2);
     expect(step).toBeDefined();
     const ops = [{ op: "budget" as const, kind: "reserve" as const, jobId: "job_x", usd: "0.10" }];
@@ -146,7 +146,7 @@ describe("schema 3", () => {
     expect(header().schemaVersion).toBe(2);
 
     const s = store();
-    expect(header()).toEqual({ type: "header", schemaVersion: 4 });
+    expect(header()).toEqual({ type: "header", schemaVersion: 5 });
     expect(s.findByIdempotencyKey("m3-key")?.id).toBe("job_m3");
     s.transition("job_m3", "running");
     s.transition("job_m3", "completed", {}, "done", { settle: { usd: "0.25", status: "committed" } });

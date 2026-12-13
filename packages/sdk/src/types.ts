@@ -184,6 +184,25 @@ export interface ValidationCheck {
   actual?: string;
 }
 
+/**
+ * The submitting application's own context for a job: which application
+ * sent it, its correlation id, and its reference to the project the job
+ * belongs to. Each member is a non-empty string of at most 256 characters.
+ * The runtime stores it as given and returns it on the job, its events and
+ * its receipt; it compares only the correlation id, by equality, when a
+ * list filters on it, and never reads it otherwise.
+ */
+export interface CallerContext {
+  application?: string;
+  correlationId?: string;
+  externalProjectRef?: string;
+}
+
+/** The runtime that ran a job, by its stable id: an identifier, not a credential. */
+export interface RuntimeIdentity {
+  id: string;
+}
+
 export interface Receipt {
   schemaVersion: string;
   executionId: string;
@@ -203,6 +222,10 @@ export interface Receipt {
   result?: Record<string, unknown>;
   takeId?: string;
   jobId?: string;
+  /** The caller context the job was submitted with, as given; absent when it had none. */
+  caller?: CallerContext;
+  /** The runtime that ran the job; absent on an execution outside a runtime. */
+  runtime?: RuntimeIdentity;
   accounting?: {
     policy: PolicyDecision;
     reservation: Reservation | null;
@@ -279,8 +302,10 @@ export interface Job {
   error: JobError | null;
   cancelError?: JobError | null;
   idempotencyKey: string | null;
-  /** The caller's own reference, returned as given. */
+  /** The top-level correlation id the job was submitted with, else its caller context's. */
   correlationId?: string;
+  /** The caller context the job was submitted with, as given; absent when it had none. */
+  caller?: CallerContext;
   receipt: Receipt | null;
   estimate?: CostEstimate;
   reservation?: Reservation | null;
@@ -299,6 +324,8 @@ export interface JobEvent {
   /** The job's state after the event. */
   state?: JobState;
   data?: Record<string, unknown>;
+  /** The job's caller context, on every event of a job that has one. */
+  caller?: CallerContext;
 }
 
 export interface SubmitJobRequest {
@@ -307,8 +334,13 @@ export interface SubmitJobRequest {
   params: Record<string, unknown>;
   /** The same key with the same request returns the same job (`replay: true`). */
   idempotencyKey?: string;
-  /** Your own reference for the job, returned on it. */
+  /**
+   * Your own reference for the job, returned on it. An alias of
+   * `caller.correlationId`: send one of them, or the same value in both.
+   */
   correlationId?: string;
+  /** Your application's context for the job, stored and returned as given (on the job, its events and its receipt). */
+  caller?: CallerContext;
   /** An absolute directory inside one of the runtime's allowed roots; default a runtime-owned workspace. */
   cwd?: string;
 }
@@ -326,6 +358,8 @@ export interface ListJobsOptions {
   cursor?: string;
   /** Only jobs in this state, or in any of these states. */
   state?: JobState | JobState[];
+  /** Only jobs whose correlation id (the top-level one, else the caller context's) equals this value exactly. */
+  correlationId?: string;
 }
 
 export interface JobPage {
@@ -403,6 +437,8 @@ export interface ApiErrorBody {
 export interface Health {
   status: "ok";
   version: string;
+  /** The state directory's stable runtime id, which receipts carry as `runtime.id`; an identifier, not a credential. */
+  runtimeId: string;
   pid: number;
   stateDir: string;
   counts: Partial<Record<JobState, number>>;

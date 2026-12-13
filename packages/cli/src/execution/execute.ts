@@ -63,6 +63,7 @@ import { IMAGE_OUTPUT_TYPES, MOCK_PROVIDER, executionModeOf, getCapability, list
 import {
   CONTRACT_VERSION,
   type Artifact,
+  type CallerContext,
   type CapabilityDescriptor,
   type ExecutionContext,
   type ExecutionMode,
@@ -613,7 +614,8 @@ function prepareTarget(descriptor: CapabilityDescriptor, params: Params, ctx: Ex
 /**
  * The receipt of a run: its outputs are hashed and technically validated
  * here, and any failed check fails the receipt. A durable job passes its
- * id, and a run under the policy its accounting; the receipt records both.
+ * id, its caller context and the runtime's id, and a run under the policy
+ * its accounting; the receipt records them.
  */
 export async function buildReceipt(
   descriptor: CapabilityDescriptor,
@@ -621,7 +623,7 @@ export async function buildReceipt(
   outcome: Outcome,
   startedAt: Date,
   executionId: string,
-  options: { jobId?: string; accounting?: ReceiptAccounting } = {},
+  options: { jobId?: string; caller?: CallerContext; runtimeId?: string; accounting?: ReceiptAccounting } = {},
 ): Promise<Receipt> {
   const outputs: Artifact[] = [];
   const checks: ValidationCheck[] = [];
@@ -661,6 +663,8 @@ export async function buildReceipt(
     ...(outcome.result ? { result: outcome.result } : {}),
     ...(outcome.takeId ? { takeId: outcome.takeId } : {}),
     ...(options.jobId ? { jobId: options.jobId } : {}),
+    ...(options.caller ? { caller: { ...options.caller } } : {}),
+    ...(options.runtimeId ? { runtime: { id: options.runtimeId } } : {}),
     ...(options.accounting ? { accounting: options.accounting } : {}),
     ...(error ? { error } : {}),
   };

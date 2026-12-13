@@ -68,6 +68,8 @@ export interface ApiDeps {
   store: JobStore;
   orchestrator: WorkflowOrchestrator;
   stateDir: string;
+  /** The runtime's stable id, reported by the health route. */
+  runtimeId: string;
   log?: (message: string) => void;
   /** Replaces known secrets in what the API sends (bodies, SSE frames, header values); never applied to artifact bytes. */
   redact?: (text: string) => string;
@@ -444,6 +446,7 @@ export async function startApiServer(config: ApiConfig, deps: ApiDeps): Promise<
       store: deps.store,
       orchestrator: deps.orchestrator,
       stateDir: deps.stateDir,
+      runtimeId: deps.runtimeId,
       config,
       params,
       query: url.searchParams,

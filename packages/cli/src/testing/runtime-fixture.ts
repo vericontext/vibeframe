@@ -29,6 +29,11 @@
  * and xAI keys in its own environment, starts the runtime, and prints one
  * JSON ready line on stdout, with the API's URL and token (`apiUrl`,
  * `apiToken`) so a test can call it. SIGINT or SIGTERM stops it gracefully.
+ *
+ * The API's tokens are resolved as for `vibe runtime start`:
+ * `VIBEFRAME_API_TOKEN` and `VIBEFRAME_API_APPROVAL_TOKEN` when set, else
+ * the token files in the state directory. The ready line never carries the
+ * approval token.
  */
 
 import { appendFileSync, readFileSync } from "node:fs";

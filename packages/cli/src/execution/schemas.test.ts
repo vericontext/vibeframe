@@ -107,6 +107,29 @@ describe("the committed schemas", () => {
     expect(validateReceipt(withoutId)).toBe(false);
   });
 
+  it("validate a job receipt carrying caller context and the runtime identity, and reject malformed ones", async () => {
+    const mock = await receipt("image.generate", { provider: "mock", prompt: "caller", width: 16, height: 16, output: "c.png" });
+    // A synchronous execution outside a runtime carries neither.
+    expect(mock.caller).toBeUndefined();
+    expect(mock.runtime).toBeUndefined();
+
+    const caller = { application: "Studio app", correlationId: "run/../42", externalProjectRef: "https://example.test/p?id=ü" };
+    const runtime = { id: `rt_${"0123456789abcdef".repeat(2)}` };
+    expectValid(validateReceipt, { ...mock, jobId: "job_test", caller, runtime });
+    // Every caller member is optional; an empty context and a partial one validate.
+    expectValid(validateReceipt, { ...mock, jobId: "job_test", caller: {}, runtime });
+    expectValid(validateReceipt, { ...mock, jobId: "job_test", caller: { correlationId: "c-1" } });
+
+    expect(validateReceipt({ ...mock, caller: { ...caller, tenant: "x" } })).toBe(false);
+    expect(validateReceipt({ ...mock, caller: { application: 7 } })).toBe(false);
+    expect(validateReceipt({ ...mock, caller: { application: "" } })).toBe(false);
+    expect(validateReceipt({ ...mock, caller: { application: "x".repeat(257) } })).toBe(false);
+    expect(validateReceipt({ ...mock, caller: "studio" })).toBe(false);
+    expect(validateReceipt({ ...mock, runtime: {} })).toBe(false);
+    expect(validateReceipt({ ...mock, runtime: { id: "runtime-1" } })).toBe(false);
+    expect(validateReceipt({ ...mock, runtime: { ...runtime, token: "x" } })).toBe(false);
+  });
+
   it("validate the accounting of a receipt and reject float or invented amounts", async () => {
     const mock = await receipt("image.generate", { provider: "mock", prompt: "accounting", width: 8, height: 8, output: "a.png" });
     expect(mock.accounting).toEqual({ policy: { outcome: "allowed", rules: [] }, reservation: null, cost: { status: "confirmed", usd: "0.00", basis: "none" } });

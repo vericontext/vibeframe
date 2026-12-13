@@ -15,6 +15,27 @@
  * from `--runtime-url` gets a token only from `--runtime-token`, so a token
  * set for one runtime never reaches a host a flag names. `approve` and
  * `reject` stay local.
+ *
+ * `--runtime-profile <name>` (or `$VIBEFRAME_RUNTIME_PROFILE`) names a
+ * runtime defined under `runtimes.<name>` in the user config: its URL and
+ * where its token is (`config/runtime-profiles.ts`). The token is read
+ * when the command runs and goes only to the profile's URL; neither
+ * `--runtime-token` nor `$VIBEFRAME_RUNTIME_TOKEN` is ever sent to it.
+ *
+ * Which runtime a command talks to, first match wins:
+ *   1. a flag: `--runtime-profile`, `--runtime-url` or `--state-dir`, at
+ *      most one of them (two are a usage error, since they name two
+ *      runtimes), and `--runtime-token` only with `--runtime-url` or
+ *      `$VIBEFRAME_RUNTIME_URL`;
+ *   2. the environment: `$VIBEFRAME_RUNTIME_PROFILE` or
+ *      `$VIBEFRAME_RUNTIME_URL` (both set is a usage error);
+ *   3. the local state directory (`$VIBEFRAME_RUNTIME_DIR` or the default).
+ * A usage error is reported before any request is sent.
+ *
+ * `submit` attaches the caller's opaque context with
+ * `--caller-application`, `--caller-correlation-id` and
+ * `--caller-project-ref`, and `list --correlation-id` finds the jobs
+ * submitted with a correlation id, locally and over HTTP alike.
  */
 
 import { Command } from "commander";
@@ -24,6 +45,8 @@ import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
 import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
 import type { RuntimeTarget } from "../api/client.js";
+import { RUNTIME_PROFILE_ENV, resolveRuntimeProfile } from "../config/runtime-profiles.js";
+import type { CallerContext } from "../execution/contract.js";
 import type { Job, JobEvent } from "../jobs/store.js";
 import {
   executeJobApprove,
@@ -38,48 +61,94 @@ import {
 
 const STATE_DIR_HELP = "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)";
 const RUNTIME_URL_HELP =
-  "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir";
+  "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir or --runtime-profile";
 const RUNTIME_URL_SUBMIT_HELP = `${RUNTIME_URL_HELP}. A relative output in --params then resolves in the runtime's job workspace, not this directory`;
 const RUNTIME_TOKEN_HELP =
-  "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url";
+  "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url or a runtime profile";
+const RUNTIME_PROFILE_HELP =
+  "Talk to the runtime a named profile in the user config points to (runtimes.<name>: url, and tokenEnv or tokenFile), with that profile's token only (default: $VIBEFRAME_RUNTIME_PROFILE); cannot be combined with --runtime-url, --state-dir or --runtime-token";
 
 interface RuntimeUrlOptions {
   runtimeUrl?: string;
   runtimeToken?: string;
+  runtimeProfile?: string;
   stateDir?: string;
 }
 
-/**
- * The runtime to reach by URL, or undefined for the state directory. A flag
- * wins over its environment variable; an explicit --state-dir also wins
- * over $VIBEFRAME_RUNTIME_URL, but --runtime-url with --state-dir is a
- * usage error, since they name two runtimes. $VIBEFRAME_RUNTIME_TOKEN is
- * used only with $VIBEFRAME_RUNTIME_URL.
- */
-function runtimeTarget(options: RuntimeUrlOptions): { runtime?: RuntimeTarget } {
-  if (options.runtimeUrl !== undefined && options.stateDir !== undefined) {
-    exitWithError(usageError("--runtime-url and --state-dir name two different runtimes; give one of them.", "Use --runtime-url for a runtime reached over HTTP, or --state-dir for one on this machine."));
+const envValue = (name: string): string | undefined => process.env[name] || undefined;
+
+/** Resolve a named profile into its runtime, or exit with its usage error before anything is sent. */
+async function profileTarget(name: string, from: string, options: RuntimeUrlOptions): Promise<{ runtime: RuntimeTarget }> {
+  if (options.runtimeToken !== undefined) {
+    exitWithError(
+      usageError(
+        `--runtime-token is not sent to a runtime profile (${from} names "${name}"); the profile gives its own token.`,
+        "Drop --runtime-token, or set tokenEnv or tokenFile in the profile.",
+      ),
+    );
   }
+  const resolved = await resolveRuntimeProfile(name);
+  if (!resolved.ok) exitWithError(resolved.failure);
+  return { runtime: resolved.target };
+}
+
+/**
+ * The runtime to reach by URL, or undefined for the state directory (the
+ * order is in this file's header). Explicit flags win over the
+ * environment; two flags that name runtimes, or two environment variables
+ * that do, are a usage error. $VIBEFRAME_RUNTIME_TOKEN is used only with
+ * $VIBEFRAME_RUNTIME_URL, and a profile's token only with its URL.
+ */
+async function runtimeTarget(options: RuntimeUrlOptions): Promise<{ runtime?: RuntimeTarget }> {
+  const flags = [
+    options.runtimeProfile !== undefined ? "--runtime-profile" : undefined,
+    options.runtimeUrl !== undefined ? "--runtime-url" : undefined,
+    options.stateDir !== undefined ? "--state-dir" : undefined,
+  ].filter((flag): flag is string => flag !== undefined);
+  if (flags.length > 1) {
+    exitWithError(
+      usageError(
+        `${flags.join(" and ")} name different runtimes; give one of them.`,
+        "Use --runtime-profile or --runtime-url for a runtime reached over HTTP, or --state-dir for one on this machine.",
+      ),
+    );
+  }
+  if (options.runtimeProfile !== undefined) return profileTarget(options.runtimeProfile, "--runtime-profile", options);
   if (options.runtimeUrl !== undefined) {
     return { runtime: { url: options.runtimeUrl, ...(options.runtimeToken !== undefined ? { token: options.runtimeToken } : {}) } };
   }
-  const url = options.stateDir === undefined ? process.env.VIBEFRAME_RUNTIME_URL || undefined : undefined;
+  if (options.stateDir !== undefined) return {};
+
+  const profile = envValue(RUNTIME_PROFILE_ENV);
+  const url = envValue("VIBEFRAME_RUNTIME_URL");
+  if (profile !== undefined && url !== undefined) {
+    exitWithError(
+      usageError(
+        `$${RUNTIME_PROFILE_ENV} and $VIBEFRAME_RUNTIME_URL name different runtimes; set one of them.`,
+        "Unset one, or name the runtime for this command with --runtime-profile, --runtime-url or --state-dir.",
+      ),
+    );
+  }
+  if (profile !== undefined) return profileTarget(profile, `$${RUNTIME_PROFILE_ENV}`, options);
   if (url === undefined) return {};
   // The environment's token belongs to the environment's URL only.
-  const token = options.runtimeToken ?? (process.env.VIBEFRAME_RUNTIME_TOKEN || undefined);
+  const token = options.runtimeToken ?? envValue("VIBEFRAME_RUNTIME_TOKEN");
   return { runtime: { url, ...(token !== undefined ? { token } : {}) } };
 }
 
 /** The local state directory, or the runtime URL, for an executor call. */
-function targetOptions(options: RuntimeUrlOptions): { stateDir?: string; runtime?: RuntimeTarget } {
-  const target = runtimeTarget(options);
+async function targetOptions(options: RuntimeUrlOptions): Promise<{ stateDir?: string; runtime?: RuntimeTarget }> {
+  const target = await runtimeTarget(options);
   if (target.runtime) return target;
   return options.stateDir !== undefined ? { stateDir: options.stateDir } : {};
 }
 
 /** The flag that names the same runtime again, for a follow-up hint. */
 function targetHint(options: RuntimeUrlOptions, result: { stateDir: string; runtimeUrl?: string }): string {
-  if (result.runtimeUrl !== undefined) return options.runtimeUrl !== undefined ? ` --runtime-url ${result.runtimeUrl}` : "";
+  if (result.runtimeUrl !== undefined) {
+    if (options.runtimeProfile !== undefined) return ` --runtime-profile ${options.runtimeProfile}`;
+    return options.runtimeUrl !== undefined ? ` --runtime-url ${result.runtimeUrl}` : "";
+  }
   return options.stateDir ? ` --state-dir ${result.stateDir}` : "";
 }
 
@@ -120,6 +189,10 @@ function printJob(job: Job): void {
   const by = job.provider ? ` via ${job.provider}${job.model ? `/${job.model}` : ""}` : "";
   console.log(`${chalk.bold(job.id)}  ${job.operation}${by}  ${colorState(job.state)}  attempt ${job.attempts}`);
   if (job.external) console.log(`  external ${job.external.provider} ${job.external.id}`);
+  if (job.caller) {
+    const fields = Object.entries(job.caller).map(([name, value]) => `${name} ${JSON.stringify(value)}`);
+    if (fields.length > 0) console.log(`  caller ${fields.join(", ")}`);
+  }
   for (const artifact of job.artifacts) {
     console.log(`  artifact ${artifact.path}  ${artifact.mimeType}  ${artifact.bytes} bytes  sha256 ${artifact.hash.value}`);
   }
@@ -146,6 +219,15 @@ function printNote(note: string | undefined): void {
   if (note) console.log(chalk.yellow(`\n${note}`));
 }
 
+interface SubmitOptions extends RuntimeUrlOptions {
+  params?: unknown;
+  idempotencyKey?: string;
+  wait?: boolean;
+  callerApplication?: string;
+  callerCorrelationId?: string;
+  callerProjectRef?: string;
+}
+
 /** The JSON data of a cancel or retry: the job, the state directory, and the runtime URL when there was one. */
 function mutationData(result: { job: Job; stateDir: string; runtimeUrl?: string }): Record<string, unknown> {
   return { job: result.job, stateDir: result.stateDir, ...(result.runtimeUrl !== undefined ? { runtimeUrl: result.runtimeUrl } : {}) };
@@ -164,9 +246,16 @@ cost on the job and its take when it runs. Under an execution policy
 and a job over the approval threshold waits in waiting_approval until it
 is approved or rejected.
 
+A runtime on another machine is reached with --runtime-url, or by a named
+profile (--runtime-profile <name> or $VIBEFRAME_RUNTIME_PROFILE) defined in
+the user config as runtimes.<name>: url, and tokenEnv or tokenFile (an
+owner-only file). The profile's token goes only to its url.
+
 Examples:
   $ vibe job submit image.generate --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
   $ VIBEFRAME_RUNTIME_TOKEN=... vibe job submit image.generate --runtime-url http://127.0.0.1:4711 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --wait --json
+  $ vibe job submit image.generate --runtime-profile studio --caller-application my-app --caller-correlation-id req-42 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
+  $ vibe job list --runtime-profile studio --correlation-id req-42 --json
   $ vibe job inspect job_abc123 --json
   $ vibe job list --state waiting_external --json
   $ vibe job events job_abc123 --after 4 --json
@@ -184,13 +273,22 @@ jobCommand
   .option("--params <json>", "Operation parameters as a JSON object")
   .option("--idempotency-key <key>", "Same key and request returns the existing job; same key with a different request is refused")
   .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state")
+  .option("--caller-application <name>", "Caller context: the submitting application's name, stored on the job verbatim and copied to its events and receipt")
+  .option("--caller-correlation-id <id>", "Caller context: the caller's correlation id for the job; vibe job list --correlation-id finds it")
+  .option("--caller-project-ref <ref>", "Caller context: the caller's own reference to the project the job belongs to, stored verbatim and never interpreted")
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_SUBMIT_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
-  .action(async (operation: string, options: RuntimeUrlOptions & { params?: unknown; idempotencyKey?: string; wait?: boolean }) => {
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
+  .action(async (operation: string, options: SubmitOptions) => {
     const startedAt = Date.now();
     const params = parseParams(options.params);
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
+    const caller: CallerContext = {
+      ...(options.callerApplication !== undefined ? { application: options.callerApplication } : {}),
+      ...(options.callerCorrelationId !== undefined ? { correlationId: options.callerCorrelationId } : {}),
+      ...(options.callerProjectRef !== undefined ? { externalProjectRef: options.callerProjectRef } : {}),
+    };
     const result = await run("job submit", () =>
       executeJobSubmit({
         operation,
@@ -198,6 +296,7 @@ jobCommand
         cwd: process.cwd(),
         via: "cli",
         ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
+        ...(Object.keys(caller).length > 0 ? { caller } : {}),
         ...(options.wait ? { wait: true } : {}),
         ...target,
       }),
@@ -225,9 +324,10 @@ jobCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
   .action(async (id: string, options: RuntimeUrlOptions) => {
     const startedAt = Date.now();
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
     const result = await run("job inspect", () => executeJobInspect({ id, ...target }));
     if (isJsonMode()) {
       const { job, stateDir, runtimeRunning, note, runtimeUrl } = result;
@@ -248,17 +348,20 @@ jobCommand
 
 jobCommand
   .command("list")
-  .description("List durable jobs, optionally only those in one state")
+  .description("List durable jobs, optionally only those in one state or with one correlation id")
   .option("--state <state>", "Only jobs in this state, e.g. queued, waiting_external, completed")
+  .option("--correlation-id <id>", "Only jobs submitted with this correlation id (the top-level one, else the caller context's), compared exactly")
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
-  .action(async (options: RuntimeUrlOptions & { state?: string }) => {
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
+  .action(async (options: RuntimeUrlOptions & { state?: string; correlationId?: string }) => {
     const startedAt = Date.now();
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
     const result = await run("job list", () =>
       executeJobList({
         ...(options.state !== undefined ? { state: options.state } : {}),
+        ...(options.correlationId !== undefined ? { correlationId: options.correlationId } : {}),
         ...target,
       }),
     );
@@ -272,7 +375,10 @@ jobCommand
       });
       return;
     }
-    if (result.jobs.length === 0) console.log(chalk.dim(`No jobs${options.state ? ` in state ${options.state}` : ""} in ${result.stateDir}.`));
+    if (result.jobs.length === 0) {
+      const which = `${options.state ? ` in state ${options.state}` : ""}${options.correlationId !== undefined ? ` with correlation id ${options.correlationId}` : ""}`;
+      console.log(chalk.dim(`No jobs${which} in ${result.stateDir}.`));
+    }
     for (const job of result.jobs) {
       const external = job.external ? `  ${job.external.provider} ${job.external.id}` : "";
       const accounting = accountingLine(job);
@@ -289,9 +395,10 @@ jobCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
   .action(async (id: string, options: RuntimeUrlOptions) => {
     const startedAt = Date.now();
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
     const result = await run("job cancel", () => executeJobCancel({ id, ...target }));
     if (isJsonMode()) {
       outputSuccess({ command: "job cancel", startedAt, costUsd: 0, data: mutationData(result) });
@@ -308,9 +415,10 @@ jobCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
   .action(async (id: string, options: RuntimeUrlOptions & { acknowledgeUnknown?: boolean }) => {
     const startedAt = Date.now();
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
     const result = await run("job retry", () =>
       executeJobRetry({
         id,
@@ -375,9 +483,10 @@ jobCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--runtime-url <url>", RUNTIME_URL_HELP)
   .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .option("--runtime-profile <name>", RUNTIME_PROFILE_HELP)
   .action(async (id: string, options: RuntimeUrlOptions & { after?: string | number }) => {
     const startedAt = Date.now();
-    const target = targetOptions(options);
+    const target = await targetOptions(options);
     const result = await run("job events", () =>
       executeJobEvents({
         id,

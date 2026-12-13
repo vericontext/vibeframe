@@ -47,6 +47,25 @@ export interface VibeConfig {
       publicBaseUrl?: string;
     };
   };
+
+  /**
+   * Named remote runtimes for `vibe job --runtime-profile <name>`, read
+   * from the user config only. Each names a runtime's API URL and where
+   * its token is, never the token itself.
+   */
+  runtimes?: Record<string, RuntimeProfile>;
+}
+
+/**
+ * A runtime reached over HTTP: its API base URL (its `apiUrl`) and at most
+ * one token source, an environment variable (`tokenEnv`) or an owner-only
+ * file (`tokenFile`, `~/` and paths relative to the config directory
+ * allowed). The token is read when a command runs and sent only to `url`.
+ */
+export interface RuntimeProfile {
+  url: string;
+  tokenEnv?: string;
+  tokenFile?: string;
 }
 
 /**

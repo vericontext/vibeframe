@@ -40,14 +40,16 @@ Discovery and checks:
 - `client.providers.list()` and `client.models.list()` return the providers and catalog models the capabilities name.
 - `client.operations.validate(request)` runs every check a submission would run, without running anything.
 - `client.operations.estimate(request)` returns what a request would cost and what the policy would decide.
-- `client.health()` returns the runtime's version, pid, state directory and job counts.
+- `client.health()` returns the runtime's version, `runtimeId`, pid, state directory and job counts.
+  `runtimeId` is the runtime's stable id (the same after a restart on the same state directory), which receipts carry as `runtime.id`; it is an identifier, not a credential.
 
 Jobs:
 
-- `client.jobs.submit({ operation, params, idempotencyKey?, correlationId? })` returns `{ job, replay }`.
-  The same idempotency key with the same request returns the same job with `replay: true`.
+- `client.jobs.submit({ operation, params, idempotencyKey?, correlationId?, caller? })` returns `{ job, replay }`.
+  The same idempotency key with the same request returns the same job with `replay: true`, with the caller context it was first submitted with.
 - `client.jobs.get(id)` returns one job.
-- `client.jobs.list({ limit?, cursor?, state? })` returns `{ jobs, nextCursor }`; pass `nextCursor` back as `cursor` until it is `null`.
+- `client.jobs.list({ limit?, cursor?, state?, correlationId? })` returns `{ jobs, nextCursor }`; pass `nextCursor` back as `cursor` until it is `null`.
+  `correlationId` keeps only the jobs whose correlation id equals it exactly, and composes with `state` and the paging.
 - `client.jobs.wait(id, { timeoutMs?, signal? })` resolves with the job once it is completed, failed or cancelled.
   It follows the job's event stream and reads the job again when the stream cannot be kept open.
 - `client.jobs.subscribe(id, { lastEventId?, signal? })` is an async iterable of the job's events, which ends once the job is terminal.
@@ -69,6 +71,29 @@ const { job } = await client.jobs.submit({
 const done = await client.jobs.wait(job.id);
 const image = await client.artifacts.download(done.artifacts[0].hash.value);
 const receipt = await client.receipts.forJob(done.id);
+```
+
+## Caller context
+
+`caller` is your application's own context for a job: `{ application?, correlationId?, externalProjectRef? }`, each a non-empty string of at most 256 characters.
+The runtime checks only its shape and length, stores it as given, and returns it on the job, on every event of the job (`event.caller`) and on its receipt (`receipt.caller`).
+It never decides anything from it and never builds a path, a URL or a provider parameter from it.
+A `caller` with another field, a value that is not a string, or a value that is too long is refused with a 400 and no job is created.
+
+The top-level `correlationId` is an alias of `caller.correlationId`: send one of them, or the same value in both (different values are a 400).
+The job's `correlationId` is the effective one, and `jobs.list({ correlationId })` filters on it, so a process that knows only the runtime URL, the token and its correlation id can find its jobs again.
+
+A job's receipt also carries `runtime: { id }`, the `runtimeId` of the runtime that ran it.
+
+```ts
+const caller = { application: "my-app", correlationId: "shot-12", externalProjectRef: "project-7" };
+const { job } = await client.jobs.submit({ operation: "image.generate", params, caller });
+
+// Later, possibly from another process:
+const { jobs } = await client.jobs.list({ correlationId: "shot-12" });
+const done = await client.jobs.wait(jobs[0].id);
+const receipt = await client.receipts.forJob(done.id);
+// receipt.caller deep-equals caller; receipt.runtime.id equals (await client.health()).runtimeId
 ```
 
 ## Errors

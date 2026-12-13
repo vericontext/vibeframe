@@ -61,7 +61,7 @@ import { openWorkspaceVideoGenerator } from "../commands/_shared/video-jobs.js";
 import { failureFromError, jobError, notFoundError, policyError, providerFailure, type StructuredError } from "../commands/output.js";
 import { mimeForExtension } from "../execution/artifacts.js";
 import { executionModeOf, getCapability } from "../execution/capabilities.js";
-import type { ExecutionContext, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
+import type { CallerContext, ExecutionContext, Receipt, ReceiptAccounting, ReceiptCost } from "../execution/contract.js";
 import { buildReceipt, newExecutionId, prepareOperation, receiptAccounting, resolveFileParam, takeCommandFor, writeRootOf, type Outcome } from "../execution/execute.js";
 import { ARTIFACT_INTEGRITY_FAILED, ArtifactIntegrityError, putArtifact, sweepTemp, type ArtifactRef } from "../jobs/artifact-store.js";
 import { ACTIVE_STATES, type JobState } from "../jobs/states.js";
@@ -117,6 +117,12 @@ export interface JobSubmitInput {
   /** The caller's own reference, kept on the job. A replay returns the existing job as it is. */
   correlationId?: string;
   /**
+   * The caller context, stored on the job verbatim and copied to its
+   * receipt; never read otherwise. Its correlation id is the job's when
+   * `correlationId` is not given. A replay returns the first job's.
+   */
+  caller?: CallerContext;
+  /**
    * The workflow run and step submitting the job, and the run's budget
    * (decimal-string USD, or null for none). Set only by the in-process
    * workflow orchestrator; the runtime's wire `submit` does not accept it.
@@ -159,6 +165,8 @@ export interface JobEngineOptions {
    * workspace and (for inputs) the artifact store. None: only those two.
    */
   allowedRoots?: string[];
+  /** The runtime's id (see `jobs/paths.ts`), stamped on every receipt the engine builds. None: receipts carry no runtime. */
+  runtimeId?: string;
 }
 
 export interface RecoveryAction {
@@ -405,6 +413,7 @@ class Engine implements JobEngine {
   private readonly log: (message: string) => void;
   private readonly onJobChange: () => void;
   private readonly allowedRoots: string[];
+  private readonly runtimeId: string | undefined;
   /** Work in flight, one entry per job: a start, a poll, a collect, or a cancel. */
   private readonly tasks = new Map<string, Promise<void>>();
   /** The last non-retryable poll error recorded per job, so a repeat is not appended every tick. */
@@ -424,6 +433,16 @@ class Engine implements JobEngine {
     this.log = options.log ?? (() => undefined);
     this.onJobChange = options.onJobChange ?? (() => undefined);
     this.allowedRoots = (options.allowedRoots ?? []).map((root) => resolve(root));
+    this.runtimeId = options.runtimeId;
+  }
+
+  /** What a job's receipt records besides the run itself: the job, its caller context and this runtime. */
+  private receiptOptions(job: Job): { jobId: string; caller?: CallerContext; runtimeId?: string } {
+    return {
+      jobId: job.id,
+      ...(job.caller !== undefined ? { caller: job.caller } : {}),
+      ...(this.runtimeId !== undefined ? { runtimeId: this.runtimeId } : {}),
+    };
   }
 
   /** Tell the listener a job changed; its failure never fails the engine's work. */
@@ -475,6 +494,7 @@ class Engine implements JobEngine {
 
     const decision = prepared.decision;
     const run = input.workflow;
+    const correlationId = input.correlationId ?? input.caller?.correlationId;
     const reserve = reservationFor(prepared.estimate, prepared.policy, run);
     const state = decision.outcome === "approval_required" ? "waiting_approval" : "queued";
 
@@ -497,7 +517,8 @@ class Engine implements JobEngine {
         policy: decision,
         ...(reserve ? { reserve } : {}),
         ...(run ? { workflow: { runId: run.runId, stepId: run.stepId } } : {}),
-        ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
+        ...(correlationId !== undefined ? { correlationId } : {}),
+        ...(input.caller !== undefined ? { caller: input.caller } : {}),
       });
     } catch (error) {
       if (error instanceof JobStoreError && error.code === "BUDGET_EXCEEDED") return { ok: false, failure: budgetExceeded(error, request.operation) };
@@ -739,7 +760,7 @@ class Engine implements JobEngine {
       return;
     }
     this.check();
-    let receipt = await buildReceipt(prepared.descriptor, prepared.params, outcome, startedAt, newExecutionId(startedAt), { jobId: id });
+    let receipt = await buildReceipt(prepared.descriptor, prepared.params, outcome, startedAt, newExecutionId(startedAt), this.receiptOptions(job));
     this.check();
     const current = this.require(id);
     if (current.state !== "running") {
@@ -1033,7 +1054,7 @@ class Engine implements JobEngine {
       cost: await this.costOf(this.require(id)),
       ...(job.takeId ? { takeId: job.takeId } : {}),
     };
-    let receipt = await buildReceipt(descriptor, params, outcome, startedAt, newExecutionId(this.now()), { jobId: id });
+    let receipt = await buildReceipt(descriptor, params, outcome, startedAt, newExecutionId(this.now()), this.receiptOptions(job));
     this.check();
     const current = this.require(id);
     // The provider produced the result, so it billed it, whether or not the result passes validation.
