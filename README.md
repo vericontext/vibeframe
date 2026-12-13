@@ -140,13 +140,15 @@ The wider roadmap is in [ROADMAP.md](ROADMAP.md).
 
 ## Docs
 
-- [docs/projects.md](docs/projects.md): project files, cues, characters, tiers, the cost cap, and the agent loop.
-- [docs/recipes.md](docs/recipes.md): worked examples, end to end.
-- [docs/take-graph.md](docs/take-graph.md): the take record.
-- [docs/ai-video-prompting.md](docs/ai-video-prompting.md): prompt craft for image and video models.
-- [docs/execution-layer.md](docs/execution-layer.md), [docs/execution-api.md](docs/execution-api.md), and [docs/workflows.md](docs/workflows.md): the experimental execution layer.
-- [MODELS.md](MODELS.md): providers and models.
-- [VISION.md](VISION.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+[docs/README.md](docs/README.md) is the map: which page answers which question.
+The pages most people want first:
+
+- [Projects](docs/projects.md): project files, cues, characters, draft and final tiers, the cost cap, and the agent loop.
+- [Recipes](docs/recipes.md): worked examples, end to end.
+- [Models](MODELS.md): every provider's models, aliases, defaults, and prices.
+- [CLI reference](docs/cli-reference.md): every command and option.
+
+Also: [VISION.md](VISION.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
 Contributions are welcome: bug fixes, provider integrations, CLI UX, docs, and tests.
 

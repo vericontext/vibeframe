@@ -66,7 +66,7 @@ Only `image.generate`, `video.generate` and the local `media.resize`, `media.thu
 ## From a legacy pipeline to a workflow
 
 A legacy step moves to a workflow step only when an operation does its work, which today is true of `generate-image` and `generate-video`.
-The conversion table (step syntax, references, budget, resume) is in [the migration plan](../architecture/migration-plan.md#from-legacy-action-pipelines-to-operation-workflows), and the workflow format is in [docs/workflows.md](../workflows.md).
+The conversion table (step syntax, references, budget, resume) is in [the migration plan](../development/migration-plan.md#from-legacy-action-pipelines-to-operation-workflows), and the workflow format is in [docs/workflows.md](../workflows.md).
 A pipeline that uses any other action stays a legacy pipeline, and keeps working.
 
 ## From `--max-cost` to policies and outcome contracts

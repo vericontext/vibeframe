@@ -2,8 +2,8 @@
 
 VibeFrame is a frontier-video-generation layer for coding agents: CLI-first,
 MCP-ready.
-It generates video assets on the user's own provider keys (Seedance, Runway,
-Kling, Gemini Omni) behind dry runs and a hard `--max-cost` ceiling, delegates scene
+It generates video assets on the user's own provider keys (Seedance, Grok,
+Runway, Kling, Gemini Omni) behind dry runs and a hard `--max-cost` ceiling, delegates scene
 composition to upstream Hyperframes, and builds the generation, cost, and
 review layer around it.
 Underneath it, an experimental execution layer runs media operations through

@@ -1,56 +1,54 @@
 ---
 type: Reference
 title: "VibeFrame Docs"
-description: "Index of VibeFrame documentation - project flow, CLI reference, AI-video prompting, and agent hosts."
+description: "The map of VibeFrame's documentation: which page answers which question."
 tags: [docs, index]
 ---
 
 # VibeFrame Docs
 
-This directory is intentionally small. Exact CLI behavior should come from the
-live schema, not handwritten docs:
+Start with the [README](../README.md) for what VibeFrame is and the five commands from install to MP4.
+This page is the map of everything else.
 
-```bash
-vibe schema --list --surface public --json
-vibe schema --list --json
-vibe schema <command.path> --json
-```
+## Make videos
 
-For Codex, Claude, and Cursor app setup, use:
+| You want to | Read |
+| --- | --- |
+| Understand the project files, cues, characters, draft and final tiers, the cost cap, and the agent loop | [Projects](projects.md) |
+| Copy a worked example end to end | [Recipes](recipes.md), and the project behind the demo film in [examples/paper-boat](examples/paper-boat/README.md) |
+| See what every paid call cost, compare takes, and put a better one back | [Takes and the spend ledger](take-graph.md) |
+| Write prompts that keep a character the same across shots | [AI video prompting](ai-video-prompting.md) |
+| Render HTML scenes with no key, or know where Hyperframes takes over | [Composition engine boundary](hyperframes.md) |
 
-```bash
-vibe host setup all
-vibe host doctor all --json
-```
+## Look things up
 
-For long-running project builds, use your host's agent loop as the outer
-loop. The host agent (Claude Code, Codex, Cursor, or another coding-agent host)
-tracks the objective and stop conditions; VibeFrame provides `--json` commands, dry runs, budget caps,
-`build-report.json`, `review-report.json`, `retryWith`, `fixOwner`, repair
-commands, and render inspection.
+| You want to | Read |
+| --- | --- |
+| Every command, argument, and option (generated from the CLI) | [CLI reference](cli-reference.md), or `vibe schema --list` |
+| Which models each provider offers, their aliases, defaults, and prices (generated from the catalog) | [Models](../MODELS.md) |
+| Connect Claude Code, Codex, Cursor, or Claude Desktop, and the MCP tool list | [MCP server](../packages/mcp-server/README.md#quick-setup) |
 
-For Claude Desktop, provide the workspace directory when writing config so
-relative project names resolve under that directory. VibeFrame writes a shell
-wrapper because Claude Desktop may not preserve a raw `cwd` field:
+## The execution layer (experimental)
 
-```bash
-vibe host setup claude-desktop ~/dev/videos --write
-```
+Verified on mock providers and local integration only; see [the execution layer](execution-layer.md) for what that means.
 
-## Public Docs
+| You want to | Read |
+| --- | --- |
+| A keyless tour of jobs, policies, workflows, routing, and outcome contracts | [The execution layer](execution-layer.md) |
+| Write a YAML workflow | [Media workflows](workflows.md) |
+| Call the runtime over HTTP or from the SDK | [HTTP execution API and SDK](execution-api.md) |
+| Back a creative application with it | [Eikonexus integration contract](integrations/eikonexus.md) |
+| Know what changes for existing CLI users (nothing unless you opt in) | [Migration guide](migration/execution-engine.md) |
 
-- [CLI reference](cli-reference.md) - generated command catalog from the live
-  CLI surface.
-- [Recipes](recipes.md) - practical copy-paste workflows.
-- [Projects](projects.md) - project files, profiles, and backend metadata.
-- [Composition engine boundary](hyperframes.md) - how VibeFrame relates to
-  Remotion and Hyperframes.
-- [Migrating to the execution layer](migration/execution-engine.md) - what the
-  experimental execution layer means for existing CLI users.
-- [The execution layer](execution-layer.md) - a keyless tour of the experimental
-  execution layer.
-- [Media workflows](workflows.md) and [HTTP execution API and SDK](execution-api.md) -
-  the experimental workflow format, runtime API and SDK.
+## Contribute
 
-Historical plans, audit notes, and one-off launch drafts are not kept here
-because they age quickly and confuse new contributors.
+| You want to | Read |
+| --- | --- |
+| Set up, test, and use the generators | [CONTRIBUTING](../CONTRIBUTING.md) |
+| How the repository is laid out | [ARCHITECTURE](../ARCHITECTURE.md), and the decisions in [docs/adr](adr) |
+| How this repository keeps its own Claude Code, Codex, and Cursor config in sync | [Agent hosts and sync](agent-hosts.md) |
+| What was verified for each execution-layer milestone | [Development records](development/README.md) |
+| How these files map to the Open Knowledge Format, and the generated listing | [OKF](okf.md), [index.md](index.md) |
+| Submit the desktop extension to Claude's directory | [Extension directory submission](extension-directory-submission.md) |
+
+Exact CLI behavior comes from the live schema, not from these pages: `vibe schema <command> --json`.

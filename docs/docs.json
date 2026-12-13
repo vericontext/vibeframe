@@ -12,19 +12,44 @@
     "groups": [
       {
         "group": "Overview",
-        "pages": ["README"]
+        "pages": [
+          "README"
+        ]
       },
       {
-        "group": "Guides",
-        "pages": ["projects", "take-graph", "execution-layer", "workflows", "execution-api", "integrations/eikonexus", "migration/execution-engine", "recipes", "ai-video-prompting"]
+        "group": "Make videos",
+        "pages": [
+          "projects",
+          "recipes",
+          "take-graph",
+          "ai-video-prompting",
+          "hyperframes"
+        ]
       },
       {
         "group": "Reference",
-        "pages": ["cli-reference", "agent-hosts", "hyperframes"]
+        "pages": [
+          "cli-reference"
+        ]
       },
       {
-        "group": "Meta",
-        "pages": ["okf", "extension-directory-submission"]
+        "group": "Execution layer (experimental)",
+        "pages": [
+          "execution-layer",
+          "workflows",
+          "execution-api",
+          "integrations/eikonexus",
+          "migration/execution-engine"
+        ]
+      },
+      {
+        "group": "Contribute",
+        "pages": [
+          "agent-hosts",
+          "development/README",
+          "okf",
+          "extension-directory-submission"
+        ]
       }
     ]
   },

@@ -52,6 +52,8 @@
     "gen:models": "tsx scripts/gen-models.mts",
     "gen:models:check": "tsx scripts/gen-models.mts --check",
     "providers:check": "tsx scripts/check-provider-models.mts",
+    "gen:docs-index": "tsx scripts/gen-docs-index.mts",
+    "docs:check": "tsx scripts/check-doc-links.mts && tsx scripts/gen-docs-index.mts --check",
     "hooks:install": "git config core.hooksPath .githooks",
     "package:check": "tsx scripts/package-smoke.mts",
     "bench:ops": "tsx scripts/bench-ops.mts"

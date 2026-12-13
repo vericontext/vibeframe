@@ -10,7 +10,7 @@ tags: [execution-contract, jobs, runtime, policy, budget, workflows, api, sdk, i
 This ledger records what the M1 slice of the execution contract does and how each claim was verified, and, in [its M2 section](#m2-durable-jobs-and-the-local-runtime), the same for durable jobs and the local runtime, in [its M3 section](#m3-execution-policies-and-budget-accounting), the same for execution policies and budget accounting, in [its M4 section](#m4-declarative-media-workflows), the same for declarative media workflows, in [its M5 section](#m5-the-http-execution-api-and-sdk), the same for the HTTP execution API and the SDK, in [its M6 section](#m6-caller-context-runtime-identity-and-remote-operation), the same for caller context, runtime identity and remote operation, in [its M7 section](#m7-routing-placement-and-local-resources), the same for routing, placement and local resources, and in [its M8 section](#m8-outcome-contracts-and-bounded-improvement), the same for outcome contracts and the bounded improvement loop.
 [The continuation section](#continuation-the-specification-milestones-and-where-to-start-next) gives the state of every specification milestone and where the next run should begin.
 The M1 sections were written on 2026-12-12 against commit `f22563c` (`feat: capability list and operation execute commands and MCP tools`) on Node v22.23.3, pnpm 9.15.4 and FFmpeg 8.1 on macOS.
-The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](../architecture/migration-plan.md).
+The design and its reasons are in [ADR 0002](../adr/0002-execution-contract.md); the plan it belongs to is [the migration plan](migration-plan.md).
 
 ## Verification tags
 
@@ -231,7 +231,7 @@ These are out of scope for M1 and are not claimed anywhere above:
 
 This section maps every M2 done-when item (AC-1 to AC-18) to the tests that cover it.
 It was written on 2026-12-12 against commit `e397805` (`test: real-process runtime tests for client independence, single writer, and SIGKILL recovery`).
-The design and its reasons are in [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md); the M2 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed.
+The design and its reasons are in [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md); the M2 slice of [the migration plan](migration-plan.md) says what moved and what stayed.
 
 The tags are the ones defined above.
 A test that spawns real OS processes against the fake provider network is tagged MOCK-VERIFIED, because the provider side is faked.
@@ -490,7 +490,7 @@ These are out of scope for M2 and are not claimed anywhere above:
 
 This section maps every M3 done-when item (AC-1 to AC-13, and the project-level items after them) to the tests that cover it.
 It was written on 2026-12-12 against commit `9f68cbc` (`feat: expose validate, estimate, approval, policy and budget on the CLI and MCP`).
-The design and its reasons are in [ADR 0004](../adr/0004-policies-and-budget-accounting.md); the M3 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed.
+The design and its reasons are in [ADR 0004](../adr/0004-policies-and-budget-accounting.md); the M3 slice of [the migration plan](migration-plan.md) says what moved and what stayed.
 
 The tags are the ones defined above.
 Test names are quoted exactly as they appear in the test files, so each one can be found with `grep` in the file named beside it; a name with `%s` is a parameterized test.
@@ -731,7 +731,7 @@ These are out of scope for M3 and are not claimed anywhere above:
 
 This section maps every M4 done-when item (AC-1 to AC-18) to the tests that cover it, one tagged claim per item.
 It was written on 2026-12-13 against commit `e5c0944` (`feat: vibe workflow commands, workflow files in vibe run, and workflow MCP tools`).
-The design and its reasons are in [ADR 0005](../adr/0005-declarative-workflows.md); the M4 slice of [the migration plan](../architecture/migration-plan.md) says what moved, what stayed, and how legacy `action:` pipelines map to `operation:` workflows; the user guide is [the workflow page](../workflows.md).
+The design and its reasons are in [ADR 0005](../adr/0005-declarative-workflows.md); the M4 slice of [the migration plan](migration-plan.md) says what moved, what stayed, and how legacy `action:` pipelines map to `operation:` workflows; the user guide is [the workflow page](../workflows.md).
 
 The tags are the ones defined above.
 Test names are quoted exactly as they appear in the test files, so each one can be found with `grep` in the file named beside it.
@@ -859,7 +859,7 @@ These are out of scope for M4 and are not claimed anywhere above:
 
 This section maps every M5 done-when item (AC-1 to AC-19) to the tests that cover it.
 It was written on 2026-12-13 against commit `bd5b091` (`feat: target a runtime by URL from the vibe job commands`) and the describe snapshot commit after it.
-The design and its reasons are in [ADR 0006](../adr/0006-execution-api-and-sdk.md); the M5 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the user guide is [the execution API page](../execution-api.md), and the SDK's own page is `packages/sdk/README.md`.
+The design and its reasons are in [ADR 0006](../adr/0006-execution-api-and-sdk.md); the M5 slice of [the migration plan](migration-plan.md) says what moved and what stayed; the user guide is [the execution API page](../execution-api.md), and the SDK's own page is `packages/sdk/README.md`.
 
 The tags are the ones defined above.
 A test that serves the API on a loopback socket, in process or from a spawned runtime, and runs jobs on the mock provider or the fake provider network is tagged MOCK-VERIFIED, because no real provider and no remote host takes part; a test of pure logic with no socket is UNIT-VERIFIED.
@@ -1102,7 +1102,7 @@ These are out of scope for M5 and are not claimed anywhere above:
 
 This section maps every M6 done-when item (AC-1 to AC-22) to the tests that cover it.
 It was written on 2026-12-13 against commit `e2be790` (`feat: add the Eikonexus integration example client with process tests and receipt fixtures`).
-The design and its reasons are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md); the M6 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the integration guide is [the Eikonexus integration page](../integrations/eikonexus.md), and the API guide [the execution API page](../execution-api.md).
+The design and its reasons are in [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md); the M6 slice of [the migration plan](migration-plan.md) says what moved and what stayed; the integration guide is [the Eikonexus integration page](../integrations/eikonexus.md), and the API guide [the execution API page](../execution-api.md).
 
 The tags are the ones defined above, used as M5 used them:
 
@@ -1294,7 +1294,7 @@ Paths are relative to `packages/cli/src/` unless they start with `packages/`, `e
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
-| ADR 0007 records the caller context shape, bounds and alias rule, the runtime identity, the receipt schema evolution and version policy, and the profiles and token references, and the migration plan has an M6 slice. | UNVERIFIED | [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md) and [the migration plan](../architecture/migration-plan.md); no test covers documents |
+| ADR 0007 records the caller context shape, bounds and alias rule, the runtime identity, the receipt schema evolution and version policy, and the profiles and token references, and the migration plan has an M6 slice. | UNVERIFIED | [ADR 0007](../adr/0007-caller-context-runtime-identity-and-remote-profiles.md) and [the migration plan](migration-plan.md); no test covers documents |
 
 #### AC-22: CLI convenience for remote use
 
@@ -1327,7 +1327,7 @@ These are out of scope for M6 and are not claimed anywhere above:
 
 This section maps every M7 done-when item (AC-1 to AC-15) to the tests that cover it.
 It was written on 2026-12-13 against commit `7090475` (`feat: run image.generate on a configured local endpoint behind the image contract`).
-The design and its reasons are in [ADR 0008](../adr/0008-routing-and-placement.md); the M7 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the API guide is [the execution API page](../execution-api.md#route-by-constraints).
+The design and its reasons are in [ADR 0008](../adr/0008-routing-and-placement.md); the M7 slice of [the migration plan](migration-plan.md) says what moved and what stayed; the API guide is [the execution API page](../execution-api.md#route-by-constraints).
 
 The tags are the ones defined above, used as M5 and M6 used them:
 
@@ -1507,7 +1507,7 @@ The adapter is built: one `ImageGenerator` for an OpenAI-compatible images endpo
 
 | Claim | Tag | Evidence |
 | --- | --- | --- |
-| ADR 0008 records the routing member, the decision and its reason codes, the selection rules and tie-breaks, placement and the stricter-of rule, explicit choices, the fallback kinds and why possibly billed kinds do not fall back, the budget and approval gates, the local concurrency rule, the local adapter and its loopback-only rule, and what is not ranked; the migration plan has an M7 slice; this section maps each done-when item to test names; [the execution API page](../execution-api.md) covers the routing fields, `NO_ELIGIBLE_PROVIDER`, the capabilities route, `vibe runtime status --json`, `--local-concurrency` and the local endpoint configuration. | UNVERIFIED | [ADR 0008](../adr/0008-routing-and-placement.md), [the migration plan](../architecture/migration-plan.md), [the execution API page](../execution-api.md#route-by-constraints); no test covers documents; the planner's `ADR 0008 exists`, `M7 sections exist in the ledger and the migration plan` and `no em dash in ADR 0008` checks |
+| ADR 0008 records the routing member, the decision and its reason codes, the selection rules and tie-breaks, placement and the stricter-of rule, explicit choices, the fallback kinds and why possibly billed kinds do not fall back, the budget and approval gates, the local concurrency rule, the local adapter and its loopback-only rule, and what is not ranked; the migration plan has an M7 slice; this section maps each done-when item to test names; [the execution API page](../execution-api.md) covers the routing fields, `NO_ELIGIBLE_PROVIDER`, the capabilities route, `vibe runtime status --json`, `--local-concurrency` and the local endpoint configuration. | UNVERIFIED | [ADR 0008](../adr/0008-routing-and-placement.md), [the migration plan](migration-plan.md), [the execution API page](../execution-api.md#route-by-constraints); no test covers documents; the planner's `ADR 0008 exists`, `M7 sections exist in the ledger and the migration plan` and `no em dash in ADR 0008` checks |
 | Every test name quoted in this section is found with `grep -F` in the file named beside it. | UNVERIFIED | The judge checks it; no test covers documents |
 
 #### AC-15: project checks
@@ -1572,7 +1572,7 @@ Each changed row has a test that fails on the gated code and passes now.
 
 This section maps every M8 done-when item (AC-1 to AC-22) to the tests that cover it, and says what of the two optional items (AC-23 and AC-24) is not built.
 It was written on 2026-12-13 against commit `4851ff7` (`docs: separate available, experimental and planned in the public documents, add vision, architecture and a migration guide`).
-The design and its reasons are in [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md); the M8 slice of [the migration plan](../architecture/migration-plan.md) says what moved and what stayed; the guides are [the execution API page](../execution-api.md#outcome-contracts) and [the workflow page](../workflows.md#outcome-contracts).
+The design and its reasons are in [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md); the M8 slice of [the migration plan](migration-plan.md) says what moved and what stayed; the guides are [the execution API page](../execution-api.md#outcome-contracts) and [the workflow page](../workflows.md#outcome-contracts).
 
 The tags are the ones defined above, used as M7 used them:
 
@@ -1863,7 +1863,7 @@ Their state on this branch at the end of M8:
 
 | Milestone | State | Where it is recorded |
 | --- | --- | --- |
-| 0: Baseline and product evolution | Done: the repository audit, the baseline build and test status, the architectural weaknesses, the language and migration decisions. | [The current-state audit](../research/current-state.md), [ADR 0001](../adr/0001-typescript-core.md), [the migration plan](../architecture/migration-plan.md) |
+| 0: Baseline and product evolution | Done: the repository audit, the baseline build and test status, the architectural weaknesses, the language and migration decisions. | [The current-state audit](current-state-2026-12.md), [ADR 0001](../adr/0001-typescript-core.md), [the migration plan](migration-plan.md) |
 | 1: Unified execution contract | Done. | The M1 sections above, [ADR 0002](../adr/0002-execution-contract.md) |
 | 2: Durable jobs | Done. | [The M2 section](#m2-durable-jobs-and-the-local-runtime), [ADR 0003](../adr/0003-durable-jobs-and-local-runtime.md) |
 | 3: Policies and cost management | Done. | [The M3 section](#m3-execution-policies-and-budget-accounting), [ADR 0004](../adr/0004-policies-and-budget-accounting.md) |

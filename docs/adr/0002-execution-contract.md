@@ -17,7 +17,7 @@ Before M1, every media operation in VibeFrame had its own command, its own flags
 An agent could discover commands through `vibe schema --list`, but there was no single machine-readable description of what an operation takes, produces, costs and where it runs, and no single record of what one run read, wrote and cost.
 Paid generations already wrote a take and a ledger line through `withTake` (`packages/cli/src/takes/record.ts`), but free local work wrote nothing, and nothing tied inputs to outputs by content hash outside the take graph.
 
-[The migration plan](../architecture/migration-plan.md) sets the direction: wrap the existing executors behind one versioned contract, one operation at a time, without changing any existing command.
+[The migration plan](../development/migration-plan.md) sets the direction: wrap the existing executors behind one versioned contract, one operation at a time, without changing any existing command.
 [ADR 0001](./0001-typescript-core.md) decides that the core is TypeScript inside `packages/cli`.
 This ADR records the contract's shape and the decisions made while building the M1 slice.
 It describes the code at commit `f22563c` and later, not a plan.
