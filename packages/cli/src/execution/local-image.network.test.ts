@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { IMAGE_GENERATOR_PROVIDERS } from "@vibeframe/ai-providers";
 
+import { ffmpegToolsAvailable } from "../commands/_shared/ffmpeg-gate.js";
 import type { StructuredError } from "../commands/output.js";
 import { openJobStore, type JobStore } from "../jobs/store.js";
 import { writePolicy } from "../policy/policy.js";
@@ -224,7 +225,7 @@ describe("running on the local endpoint", () => {
     expect(cloudRequests()).toHaveLength(0);
   });
 
-  it("writes the format the output names when the endpoint returns another, so the file matches its declared type", async () => {
+  it.skipIf(!ffmpegToolsAvailable())("writes the format the output names when the endpoint returns another, so the file matches its declared type", async () => {
     const jpeg = join(root, "card.jpg");
     execFileSync("ffmpeg", ["-loglevel", "error", "-f", "png_pipe", "-i", "pipe:0", "-frames:v", "1", jpeg], { input: FAKE_PNG });
     const { host, origin } = await endpointUp();
