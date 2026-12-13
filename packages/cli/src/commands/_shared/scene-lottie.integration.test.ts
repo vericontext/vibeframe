@@ -90,5 +90,6 @@ describe.skipIf(!canRender)("scene add --lottie (Chrome + FFmpeg)", () => {
     // Scene-local 0.5s and 2s: x = 60 + 1800 * t / 3.
     expect(squareX(video, 2.5)).toBeCloseTo(360, -1);
     expect(squareX(video, 4)).toBeCloseTo(1260, -1);
-  }, 180_000);
+    // A full render: about 70 s on a laptop and up to 160 s on a shared CI runner, which uses its system Chrome.
+  }, 360_000);
 });
