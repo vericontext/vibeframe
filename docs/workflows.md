@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "Media Workflows"
-description: "Declarative media workflows run by vibe run: the version 1 file format, inputs, references, conditions, retry, approval steps, budgets, parallelism, statuses, error codes, resume, and the commands to validate, plan, estimate, run, inspect, approve and resume a workflow."
-tags: [workflows, run, jobs, budget]
+description: "Declarative media workflows run by vibe run: the version 1 file format, inputs, references, conditions, retry, outcome contracts on steps with their verdicts, loop bounds and stop reasons, approval steps, budgets, parallelism, statuses, error codes, resume, and the commands to validate, plan, estimate, run, inspect, approve and resume a workflow."
+tags: [workflows, run, jobs, budget, outcome]
 ---
 
 # Media Workflows
@@ -15,7 +15,7 @@ When it ends it returns a receipt listing each step's job, output files with the
 `vibe run` also runs the older pipeline format, whose steps name an `action:`.
 Those files keep working exactly as before; see [the pipeline recipe](./recipes.md#5-run-a-video-as-yaml-pipeline).
 A file whose steps name an `operation:` is a workflow, and this page describes it.
-The design and its reasons are in [ADR 0005](./adr/0005-declarative-workflows.md).
+The design and its reasons are in [ADR 0005](./adr/0005-declarative-workflows.md), and outcome contracts on steps in [ADR 0009](./adr/0009-outcome-contracts-and-bounded-improvement.md).
 
 ## Try the keyless example
 
@@ -51,6 +51,18 @@ Each step's job is a normal durable job, so `vibe job list` and `vibe job inspec
 
 Steps never overwrite a file.
 Running the example a second time in the same directory is refused before a run starts, naming the first step, because `workflow-output/still.png` already exists; move the outputs away or run it from another directory.
+
+A second keyless example, [`docs/examples/workflows/outcome-image-to-video.yaml`](./examples/workflows/outcome-image-to-video.yaml), runs the same three kinds of step under [outcome contracts](#outcome-contracts): the still must be a 640x360 PNG at 16:9, and the clip an MP4 of 1.5 to 2.5 seconds with no audio track.
+It writes under `outcome-output/`:
+
+```sh
+OUTCOME_EXAMPLE=<repo>/docs/examples/workflows/outcome-image-to-video.yaml
+vibe workflow validate "$OUTCOME_EXAMPLE"
+vibe workflow estimate "$OUTCOME_EXAMPLE"       # adds each contracted step's maxUsd and the run's maxTotalUsd
+vibe run "$OUTCOME_EXAMPLE" --json              # with the runtime running
+```
+
+The run completes, and the receipts of `still` and `clip` each carry an outcome section with the four verdicts passed and `stopReason` `outcome_met`.
 
 ## The file format
 
@@ -127,6 +139,7 @@ Step fields:
 | `needs` | no | Step ids this step waits for without reading their output. |
 | `when` | no | A condition; when it is false the step is skipped. |
 | `retry` | no | `{ maxAttempts: n }`, 1 to 10 attempts in all, the first included. |
+| `outcome` | no | An outcome contract: what the step's artifact must be, how many attempts its job may make and what they may cost together (see [Outcome contracts](#outcome-contracts)). Not on an `approval` step. |
 
 There are no shell, script or plugin steps: a step runs an operation or is an approval step, and anything else is refused at validation.
 Run `vibe capability list --json` to see every operation, its parameters, its providers and whether it is local and free.
@@ -185,6 +198,65 @@ A step whose params or `needs` read a skipped step is skipped too.
 A failure that will not change by retrying (a refused request, a missing key, a policy refusal) is not retried.
 The state directory's execution policy (`vibe policy show`) may set a lower maximum number of attempts, and that one wins.
 A step whose provider job is in an unknown state is never retried; see [Resume](#resume).
+
+## Outcome contracts
+
+A step may say what its artifact must be with `outcome`, the same member a single request takes (see [the execution API page](./execution-api.md#outcome-contracts) for every detail):
+
+```yaml
+  - id: clip
+    operation: video.generate
+    params:
+      provider: mock
+      prompt: ${{ inputs.prompt }}
+      image: ${{ steps.still.output }}
+      output: out/clip.mp4
+    outcome:
+      requirements:
+        format: video/mp4             # the MIME type of the bytes
+        durationSeconds: { min: 1.5, max: 2.5 }
+        audio: absent                 # or required
+        # resolution: { width: 640, height: 360 }
+        # aspectRatio: "16:9"
+        # artifactCount: 1
+      attempts: { max: 2 }            # 1 to 10, default 1
+      maxSpendUsd: "0.05"             # every attempt together, a quoted decimal string
+      # semantic: { evaluator: mock } # off by default
+```
+
+`vibe workflow validate` checks the contract against the step's operation as the execution contract does, and refuses a malformed one with `WORKFLOW_INVALID`, naming the step and the path (for example `steps[1].outcome`) with the contract's own message: an unknown member, a wrong type, a duration range whose `min` is above its `max`, or a requirement the operation's output cannot have, such as a duration on an image.
+An `approval` step writes no artifact, so it has no outcome.
+A first step whose first attempt is estimated above its `maxSpendUsd` is refused with `POLICY_DENIED`, the step named.
+
+After each attempt the runtime measures the step's artifact with ffprobe and records four separate verdicts, each check with what was expected and what was found:
+
+| Verdict | Passes when |
+| --- | --- |
+| `execution` | The operation ran without an error. |
+| `integrity` | Every output exists, is not empty, has a known media signature, is read by ffprobe and decodes from start to end. |
+| `technical` | The bytes are the promised type and the requested size (the check every step already had). |
+| `compliance` | Every requirement is met, measured on the file: format, resolution, aspect ratio within 1%, duration within the range plus 0.1 seconds on each side, audio, and the artifact count. |
+
+When a requirement is unmet on whole media, the step's receipt is `partial` with `OUTCOME_UNMET`; when an output is not whole media, it is `failed` with `INTEGRITY_FAILED`.
+Either way the step is `failed`, the steps that read its output do not run, and the run ends `failed` with `WORKFLOW_STEP_FAILED`, never `completed`.
+A semantic evaluator runs only when it is named and every deterministic verdict passed; its result is marked probabilistic and never changes the step's status.
+
+The step's job makes the attempts the contract allows, so `retry.maxAttempts` does not apply to a step with an outcome; the workflow does not retry it again on top.
+After each attempt the job stops, in this order, when:
+
+1. the outcome is met (`outcome_met`);
+2. `attempts.max`, or the policy's lower `maxAttempts`, is reached (`attempts_exhausted`);
+3. the failure would not change by trying again, or the provider may already have billed it (`not_retryable`), including a requirement the step's own params rule out, such as `duration: 2` against a range of 4 to 6 seconds;
+4. the attempt failed with the same checks and the same measurements as the one before (`stalled`);
+5. the next attempt does not fit what is left of `maxSpendUsd`, the run's `budget` or the shared spend limit (`budget_exhausted`).
+
+Otherwise the same request runs again, unchanged: the prompt and params are never rewritten, and an unmet requirement never moves the step to another provider.
+Each further attempt is priced and reserved against the run's budget before it is sent, like any step, so the loop cannot cross the budget.
+One whose estimate is above the policy's approval threshold waits for approval with nothing sent, and the step shows `waiting_approval` like any step held for approval (see [Approval](#approval)) until `vibe workflow approve <runId>` sends it; a rejection stops the job with `approval_rejected`.
+With `attempts.max` 2 and the same failure twice, the stop reason is `attempts_exhausted`; with 3 or more it is `stalled` after the second attempt.
+
+`vibe workflow estimate` prices a contracted step's first attempt like any step, and adds `maxUsd`, the most its job may spend over every allowed attempt (each at the estimate, capped by `maxSpendUsd`), and the run's `maxTotalUsd`.
+The total and the budget check stay on first attempts.
 
 ## Approval
 
@@ -251,7 +323,7 @@ A step is in one of these:
 | `running` | Its job is queued, running or waiting on the provider. |
 | `waiting_approval` | An approval step, or a job held for approval. |
 | `completed` | Done; its output and cost are in the receipt. |
-| `failed` | Its job failed; the error is on the step. |
+| `failed` | Its job failed, or its artifact missed the step's outcome contract; the error is on the step. |
 | `skipped` | Its condition was false, or it reads a skipped step. |
 | `not_run` | The run ended before it could start. |
 | `unknown` | Its job was sent, but whether the provider accepted it is unknown. |
@@ -290,6 +362,7 @@ It lists every step with its status, job id, execution receipt, output files (pa
 A step is reported by its last job, and the totals sum those jobs only.
 When a resume ran a step again as a new job, the job it replaced is listed in the step's `supersededJobIds` on `vibe workflow inspect`, not in the receipt, and its cost is not in the totals.
 The budget's `settled` amount covers every job of the run, replaced ones included, so it is the whole run's spend.
+A step with an outcome contract carries its job's receipt with the outcome section: the contract, the four verdicts, the semantic record, every attempt's evidence (provider, outputs, cost and verdicts), the number of submissions and the stop reason; that receipt is `completed`, `partial` or `failed`.
 Its JSON Schema is [`packages/cli/schemas/workflow/receipt.schema.json`](../packages/cli/schemas/workflow/receipt.schema.json), and the file format's is [`packages/cli/schemas/workflow/workflow.schema.json`](../packages/cli/schemas/workflow/workflow.schema.json).
 
 ## Paths and safety
@@ -308,7 +381,7 @@ A first step refused by its own operation's checks keeps the code its job would 
 
 | Code | Exit | Meaning |
 | --- | --- | --- |
-| `WORKFLOW_INVALID` | 2 | The file's shape is wrong (for example a missing `version`), or it is not a workflow. |
+| `WORKFLOW_INVALID` | 2 | The file's shape is wrong (for example a missing `version`), it is not a workflow, or a step's `outcome` is malformed (`data.step` and `data.path` name it). |
 | `WORKFLOW_VERSION_UNSUPPORTED` | 2 | `version` is not `1`. |
 | `WORKFLOW_MIXED_FORMAT` | 2 | The file mixes `action:` and `operation:` steps. |
 | `WORKFLOW_UNKNOWN_OPERATION` | 2 | A step names something that is not an operation or `approval`. |

@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "HTTP Execution API And SDK"
-description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, the machine's local resources and the local concurrency limit, curl examples for capabilities, routing by constraints and placement, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile."
-tags: [api, sdk, runtime, jobs, routing, security, remote]
+description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, the runtime id, the machine's local resources and the local concurrency limit, curl examples for capabilities, routing by constraints and placement, jobs with caller context and the correlation id filter, Server-Sent Events, artifacts and receipts, outcome contracts with their four verdicts, the partial status and the bounded improvement loop, an end-to-end keyless scenario through the CLI and curl, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url or a named --runtime-profile."
+tags: [api, sdk, runtime, jobs, routing, outcome, security, remote]
 ---
 
 # HTTP Execution API And SDK
@@ -12,7 +12,7 @@ An application can use it to discover operations, providers and models, validate
 It answers with the same structured error codes as the CLI and the MCP tools, because the same runtime, policy and budget answer all three.
 `@vibeframe/sdk` is a typed TypeScript client for it, and the `vibe job` commands can reach a runtime by its URL too.
 
-The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md), the caller context, the runtime id and runtime profiles in [ADR 0007](./adr/0007-caller-context-runtime-identity-and-remote-profiles.md), and routing, placement and local resources in [ADR 0008](./adr/0008-routing-and-placement.md).
+The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md), the caller context, the runtime id and runtime profiles in [ADR 0007](./adr/0007-caller-context-runtime-identity-and-remote-profiles.md), routing, placement and local resources in [ADR 0008](./adr/0008-routing-and-placement.md), and outcome contracts and the improvement loop in [ADR 0009](./adr/0009-outcome-contracts-and-bounded-improvement.md).
 An application that uses the runtime as its execution backend, possibly on another host, should also read [the integration guide](./integrations/eikonexus.md), which covers caller context, correlation, receipts, compatibility and remote operation end to end.
 
 ## Before you start
@@ -389,6 +389,176 @@ cp "$SCRATCH/work/boat.png" "$MEDIA/still.png"
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d '{"path":"still.png"}' "$URL/v1/artifacts/import" | jq .artifact.id
 ```
 
+### Outcome contracts
+
+A request may say what its artifact must be, on `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs` alike, with an `outcome` member beside `params`:
+
+| Member | Values |
+| --- | --- |
+| `requirements.format` | The MIME type the output's bytes must be, one of the operation's output types, such as `"video/mp4"` or `"image/png"` |
+| `requirements.resolution` | `{"width": <pixels>, "height": <pixels>}`, exact |
+| `requirements.aspectRatio` | `"W:H"` with positive integers, such as `"16:9"`, within 1% |
+| `requirements.durationSeconds` | `{"min"?: <seconds>, "max"?: <seconds>}`, at least one, inclusive, with a fixed 0.1 second tolerance on each side |
+| `requirements.audio` | `"required"` or `"absent"` |
+| `requirements.artifactCount` | 1 to 100: how many output artifacts the run must deliver |
+| `attempts.max` | 1 to 10 attempts in all, the first included; default 1, and more than 1 only in a durable job |
+| `maxSpendUsd` | The most every attempt together may cost, a decimal string such as `"0.50"` |
+| `semantic.evaluator` | A semantic evaluator to run after the deterministic checks pass; the only one built is `mock`, and none runs by default |
+
+Every member is optional, and a request without `outcome` runs and is receipted exactly as before.
+The member is checked before anything runs, the same way on every surface:
+
+- An unknown member, a wrong type, a duration range whose `min` is above its `max`, an unknown evaluator, or a requirement the operation's output cannot have (a duration or an audio track on an image, any requirement on an operation that writes no file) is a 400 `USAGE_ERROR`; the CLI exits 2 with the same error, and the MCP tools return it.
+- A first attempt whose estimate is above `maxSpendUsd`, or that has no price to hold against it, is a 403 `POLICY_DENIED` with `data.rule` `outcome_max_spend` or `outcome_unknown_cost`, and no job is created.
+- `attempts.max` above 1 on the synchronous `vibe operation execute` (and the `operation_execute` MCP tool) is a `USAGE_ERROR` that names `vibe job submit`: only a durable job makes another attempt.
+- Without FFmpeg and ffprobe on the runtime's machine, a contract is refused, because every verdict is measured with them.
+
+The CLI takes the member as `--outcome <json>` on `vibe operation validate`, `estimate` and `execute` and on `vibe job submit`, and the MCP tools `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` as `outcome`.
+
+#### The four verdicts
+
+After each attempt the runtime measures what it delivered and records four verdicts, each with the checks it ran and, for every check, the `expected` and the `actual` value as text:
+
+1. `execution`: the run (the provider call, the FFmpeg step) succeeded.
+2. `integrity`: every output exists, is not empty, starts with a known media signature, is read by ffprobe with at least one stream, and decodes from start to end.
+   A file that starts like an MP4 but does not decode fails here, even when the provider reported success.
+3. `technical`: the existing technical validation, the bytes are the promised type and the requested size.
+4. `compliance`: each requirement against what ffprobe measured, and the number of artifacts.
+
+A verdict that cannot be reached is `skipped` with its `reason`: nothing after a failed `execution` is checked, and `compliance` is not measured on an output that failed `integrity`.
+A contract with no `requirements` skips `compliance`.
+
+The receipt's `status` follows from them:
+
+| Status | When |
+| --- | --- |
+| `completed` | Every verdict passed (or was skipped because the contract has no requirements). |
+| `partial` | The artifacts are whole media, but a requirement is unmet, or fewer artifacts arrived than `artifactCount`. The error is `OUTCOME_UNMET`. |
+| `failed` | The run, the integrity of an output, or its technical validation failed (`INTEGRITY_FAILED`, `VALIDATION_FAILED`, or the run's own error). |
+
+`partial` appears only under an outcome contract.
+A partial receipt keeps its artifacts, which are whole and may still be useful, but it is not a success: `vibe operation execute` exits non-zero and prints it in its error envelope, and a durable job whose outcome is unmet ends in state `failed` with error code `OUTCOME_UNMET`, never `completed`.
+
+#### The receipt's outcome section
+
+A receipt of a request with a contract carries `outcome`:
+
+| Member | What it holds |
+| --- | --- |
+| `contract` | The contract as asked. |
+| `verdicts` | The four verdicts of the last attempt. |
+| `semantic` | The semantic record of the last attempt. |
+| `attempts` | One entry per attempt, oldest first: `attempt`, `provider`, `model`, `outputs`, `cost` (`status`, `usd` as a decimal string, `basis`), `verdicts`, `semantic`, and `error` when it failed. |
+| `submissions` | How many times the provider (or the local step) was asked to run. |
+| `stopReason` | Why no further attempt was made (below). |
+| `stopDetail` | Optional: a `message`, the failure `kind`, and for a budget stop `estimateUsd` and `remainingUsd` as decimal strings. |
+
+The section is an optional member of `receipt.schema.json`, which stays at version `"1"`.
+A job under a contract also has `outcome` on the job itself (the evidence so far, the stop reason, and the pending next attempt while there is one), on `GET /v1/jobs/{id}` and `vibe job inspect`.
+
+#### Semantic evaluation
+
+Semantic evaluation is off by default: without `semantic.evaluator`, the section's `semantic.status` is `not_performed` with the reason.
+With `"semantic": {"evaluator": "mock"}` the evaluator runs once every deterministic verdict passed, and its record is marked `probabilistic: true` and names the evaluator (`id` and `version`), its `score` from 0 to 1, its `issues`, its `limitations` and its `evidence`.
+The `mock` evaluator is deterministic and free, and it does not look at the pixels or the sound: it only checks that the artifact is the kind of media the operation makes, and its limitations say so.
+It is not called when a deterministic verdict failed (the record says which), and a failing semantic verdict changes neither the status nor the number of attempts.
+The receipt's `validation.semantic.status` reads `performed` only when the evaluator ran, so a receipt never says both.
+No model-backed evaluator is built.
+
+#### One attempt on the CLI
+
+With the runtime from above still running, in a second terminal, make a still and then a two-second mock clip against a contract that asks for four to six seconds:
+
+```sh
+cd "$SCRATCH/work"
+vibe operation execute image.generate --params '{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"frame.png"}' --json > /dev/null
+vibe operation execute video.generate \
+  --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","duration":2,"output":"short.mp4"}' \
+  --outcome '{"requirements":{"format":"video/mp4","durationSeconds":{"min":4,"max":6}}}' --json 2> partial.json; echo "exit $?"
+jq -c '.data.receipt | {status, error: .error.code, verdicts: (.outcome.verdicts | map_values(.status)), semantic: .outcome.semantic.status}' partial.json
+jq -c '.data.receipt.outcome.verdicts.compliance.checks' partial.json
+```
+
+```text
+exit 1
+{"status":"partial","error":"OUTCOME_UNMET","verdicts":{"execution":"passed","integrity":"passed","technical":"passed","compliance":"failed"},"semantic":"not_performed"}
+[{"name":"format","status":"passed","expected":"video/mp4","actual":"video/mp4 (ffprobe: mov,mp4,m4a,3gp,3g2,mj2)"},{"name":"duration","status":"failed","expected":"4 to 6 s, inclusive, with 0.1 s tolerance","actual":"2.000 s"}]
+```
+
+The provider call succeeded and the clip is whole, so `execution`, `integrity` and `technical` passed; only `compliance` failed, with the range and the measured duration.
+
+#### The improvement loop
+
+In a durable job, a contract with `attempts.max` above 1 may make further attempts of the same request.
+After every attempt the runtime checks, in this order, and the first that applies stops the attempts:
+
+1. The outcome is met: the job completes (`outcome_met`).
+2. The attempt limit is reached: `attempts.max`, or the policy's `maxAttempts` when it is lower (`attempts_exhausted`).
+3. A routed request whose attempt failed with a retryable provider error falls back to the next provider as described in [Route by constraints](#route-by-constraints), under the same budget and approval rules.
+4. The failure is not retryable (`not_retryable`, with the error `kind` in `stopDetail`): a provider error kind such as `auth` or `invalid-request`, a timeout, network or provider error after the request may have reached a remote provider (it may have billed it), a policy refusal or a local failure, or an unmet requirement the request itself rules out, such as a clip that measures exactly the `duration` the request asked for.
+5. The attempt failed exactly as the one before it, the same checks with the same measured values (`stalled`).
+6. The next attempt's estimate does not fit what is left of `maxSpendUsd` after the settled costs of the attempts so far (`budget_exhausted`, with `estimateUsd` and `remainingUsd`).
+7. The shared spend limit or the workflow run's budget cannot reserve the next attempt (`budget_exhausted`; the job's error is `BUDGET_EXCEEDED`).
+
+Otherwise the runtime prices the same request again, reserves its estimate in the budget ledger and queues it, in one store commit and before anything is sent.
+A next attempt whose estimate is above the policy's approval threshold waits in `waiting_approval` with nothing sent: `vibe job approve <id>`, or `POST /v1/jobs/{id}/approve` with the approval token, sends exactly one more attempt, and `vibe job reject <id>` ends the job with the evidence so far and `approval_rejected`.
+An agent over MCP cannot approve it.
+
+The bounds, together:
+
+- At most `attempts.max` attempts, never more than 10; with `attempts.max` 2 and the same failure twice, the stop reason is `attempts_exhausted`, and with 3 or more it is `stalled` after the second attempt.
+- Every attempt is priced, reserved before it is sent and settled when it ends, so the shared limit and a workflow run's budget hold across attempts, and after the job ends nothing stays reserved.
+- Every attempt sends the prompt and parameters you gave; nothing is rewritten, and an unmet requirement never moves the job to another provider.
+- A submit whose acceptance is unknown ends in `unknown_external_state` as before, and is never sent again by the loop.
+- A later attempt may replace the output file an earlier attempt of the same job wrote, only while that file still holds the recorded bytes; the earlier output stays in the artifact store under its sha256.
+- A runtime restart between attempts keeps the evidence and sends the queued attempt once.
+
+The stop reasons:
+
+| `stopReason` | Meaning |
+| --- | --- |
+| `outcome_met` | The last attempt met the contract. |
+| `attempts_exhausted` | The attempt limit was reached (on `vibe operation execute`, its one attempt missed the contract). |
+| `budget_exhausted` | The next attempt does not fit `maxSpendUsd`, the shared spend limit or the workflow run's budget, or has no price to hold against `maxSpendUsd`. |
+| `not_retryable` | The failure would not change by trying again, or the provider may already have billed it. |
+| `stalled` | The attempt failed with the same checks and measurements as the one before it. |
+| `approval_rejected` | The next attempt waited for approval and was rejected. |
+
+#### Two attempts in a job
+
+The mock clip lasts two seconds unless `duration` says otherwise.
+This request leaves `duration` out, so another attempt is not ruled out by the request itself, and the contract allows two:
+
+```sh
+RETRY=$(vibe job submit video.generate --state-dir "$STATE" \
+  --params '{"provider":"mock","prompt":"a paper boat drifts","image":"frame.png","output":"retry.mp4"}' \
+  --outcome '{"requirements":{"durationSeconds":{"min":4,"max":6}},"attempts":{"max":2}}' --wait --json | jq -r .data.job.id)
+vibe job inspect "$RETRY" --state-dir "$STATE" --json \
+  | jq -c '.data.job | {state, attempts, error: .error.code, stopReason: .outcome.stopReason, evidence: [.outcome.attempts[] | {attempt, compliance: .verdicts.compliance.status, duration: .verdicts.compliance.checks[0].actual, usd: .cost.usd}]}'
+```
+
+```json
+{"state":"failed","attempts":2,"error":"OUTCOME_UNMET","stopReason":"attempts_exhausted","evidence":[{"attempt":1,"compliance":"failed","duration":"2.000 s","usd":"0.00"},{"attempt":2,"compliance":"failed","duration":"2.000 s","usd":"0.00"}]}
+```
+
+`vibe job events "$RETRY" --state-dir "$STATE" --json` shows `outcome_evaluated` after each attempt, `improvement_attempt` when the second was queued, and `improvement_stopped` at the end.
+With `"attempts":{"max":3}` the same job stops after two attempts with `stalled`, and with `"duration":2` in its params it stops after one with `not_retryable`.
+
+Over HTTP, the image the clip animates must be in the runtime's reach, so upload it first and name the path the upload returns:
+
+```sh
+FRAME=$(curl -s -X POST -H "$AUTH" -H "Content-Type: image/png" --data-binary @frame.png "$URL/v1/artifacts" | jq -r .artifact.path)
+VREQ=$(jq -nc --arg image "$FRAME" '{operation: "video.generate", params: {provider: "mock", prompt: "a paper boat drifts", image: $image, output: "retry.mp4"}, outcome: {requirements: {durationSeconds: {min: 4, max: 6}}, attempts: {max: 2}}}')
+VJOB=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$VREQ" "$URL/v1/jobs" | jq -r .job.id)
+curl -s -N -H "$AUTH" "$URL/v1/jobs/$VJOB/events" > /dev/null      # returns once the job has ended
+curl -s -H "$AUTH" "$URL/v1/jobs/$VJOB/receipt" \
+  | jq -c '.receipt | {status, submissions: .outcome.submissions, stopReason: .outcome.stopReason, attempts: [.outcome.attempts[] | {attempt, compliance: .verdicts.compliance.status}]}'
+```
+
+```json
+{"status":"partial","submissions":2,"stopReason":"attempts_exhausted","attempts":[{"attempt":1,"compliance":"failed"},{"attempt":2,"compliance":"failed"}]}
+```
+
 ### Workflows
 
 `POST /v1/workflows/validate`, `/estimate` and `/execute` take a workflow definition (the format of [the workflow page](./workflows.md)) as JSON, with optional `inputs`, and the run executes in the runtime's orchestrator:
@@ -403,6 +573,95 @@ curl -s -H "$AUTH" "$URL/v1/workflows/runs/$RUN" | jq .run.status
 ```
 
 A workflow's approval steps are approved at the CLI with `vibe workflow approve <runId> --state-dir "$STATE"`; there is no HTTP route for that.
+
+## End to end without a key: an image and a video under outcome contracts
+
+This is the specification's long-term acceptance scenario (its section 43), run on the mock providers and local FFmpeg: no key, no network request, nothing billed.
+The same steps run once through the CLI and once through the HTTP API, and `packages/cli/src/commands/outcome-scenario.ffmpeg.test.ts` runs both and checks that their receipts are equal once run-specific fields (ids, timestamps, durations, absolute paths, the runtime id and the submitting surface) are normalized.
+It uses the runtime and the variables from [Before you start](#before-you-start).
+
+### Through the CLI
+
+```sh
+cd "$SCRATCH/work"
+
+# 1. Discover the operations.
+vibe capability list --json | jq -c '[.data.capabilities[].operation]'
+
+# 2. An image with explicit requirements and a maximum budget, routed to a provider by preference, then validated.
+PARAMS='{"prompt":"a paper boat on a calm lake at dawn","width":640,"height":360,"output":"scenario/still.png"}'
+ROUTING='{"policy":"preference","prefer":["mock"],"maxCostUsd":"0.05"}'
+OUTCOME='{"requirements":{"format":"image/png","resolution":{"width":640,"height":360},"aspectRatio":"16:9","artifactCount":1},"attempts":{"max":2},"maxSpendUsd":"0.05"}'
+vibe operation validate image.generate --params "$PARAMS" --routing "$ROUTING" --outcome "$OUTCOME" --json \
+  | jq -c '{winner: .data.routing.winner.provider, estimate: .data.estimate.usd}'
+
+# 3. Submit it as a durable job; the submitting process exits at once.
+IMAGE_JOB=$(vibe job submit image.generate --state-dir "$STATE" --params "$PARAMS" --routing "$ROUTING" --outcome "$OUTCOME" --json | jq -r .data.job.id)
+
+# 4. Any later process reads the result: provider, operation, attempts, cost, artifacts and validation evidence.
+until vibe job inspect "$IMAGE_JOB" --state-dir "$STATE" --json | jq -e '.data.job.receipt != null' > /dev/null; do sleep 1; done
+vibe job inspect "$IMAGE_JOB" --state-dir "$STATE" --json | jq -c '.data.job.receipt | {status, provider, operation, cost: .accounting.cost,
+  outputs: [.outputs[] | {mimeType, width, height, sha256: .hash.value}], verdicts: (.outcome.verdicts | map_values(.status)),
+  semantic: .outcome.semantic.status, stopReason: .outcome.stopReason, submissions: .outcome.submissions}'
+
+# 5. The workflow: a still, a video from it checked against duration and format, and a final FFmpeg transcode.
+vibe workflow validate "$REPO/docs/examples/workflows/outcome-image-to-video.yaml" --state-dir "$STATE" --json | jq -c .data.plan.groups
+vibe run "$REPO/docs/examples/workflows/outcome-image-to-video.yaml" --state-dir "$STATE" --json \
+  | jq -c '.data.receipt | {status, steps: [.steps[] | {id, status, receipt: .receipt.status, stopReason: .receipt.outcome.stopReason, sha256: [.artifacts[].sha256]}]}'
+```
+
+The image job's receipt is `completed` on provider `mock` with every verdict passed, `stopReason` `outcome_met` after one submission, and a cost of `"0.00"`:
+
+```json
+{"status":"completed","provider":"mock","operation":"image.generate","cost":{"status":"confirmed","usd":"0.00","basis":"none"},"outputs":[{"mimeType":"image/png","width":640,"height":360,"sha256":"..."}],"verdicts":{"execution":"passed","integrity":"passed","technical":"passed","compliance":"passed"},"semantic":"not_performed","stopReason":"outcome_met","submissions":1}
+```
+
+The workflow run is `completed`: `still` and `clip` each carry a completed receipt with `stopReason` `outcome_met`, and `final` is the transcoded clip.
+Its outputs are under `outcome-output/` in the directory you ran it from; run it again from another directory, because steps never overwrite a file.
+
+### Through the HTTP API
+
+```sh
+# 1. Discover the operations.
+curl -s -H "$AUTH" "$URL/v1/capabilities" | jq -c '[.capabilities[].operation]'
+
+# 2. The same image request, validated and routed.
+IREQ='{"operation":"image.generate","params":{"prompt":"a paper boat on a calm lake at dawn","width":640,"height":360,"output":"scenario/still.png"},"routing":{"policy":"preference","prefer":["mock"],"maxCostUsd":"0.05"},"outcome":{"requirements":{"format":"image/png","resolution":{"width":640,"height":360},"aspectRatio":"16:9","artifactCount":1},"attempts":{"max":2},"maxSpendUsd":"0.05"}}'
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$IREQ" "$URL/v1/operations/validate" | jq -c '{winner: .validated.routing.winner.provider}'
+
+# 3. Submitted as a durable job; the curl that submitted it has ended.
+IJOB=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$IREQ" "$URL/v1/jobs" | jq -r .job.id)
+
+# 4. A later request reads the result and its evidence.
+curl -s -N -H "$AUTH" "$URL/v1/jobs/$IJOB/events" > /dev/null
+curl -s -H "$AUTH" "$URL/v1/jobs/$IJOB/receipt" \
+  | jq -c '.receipt | {status, provider, verdicts: (.outcome.verdicts | map_values(.status)), stopReason: .outcome.stopReason, sha256: .outputs[0].hash.value}'
+
+# 5. The workflow, as JSON.
+cat > "$SCRATCH/work/outcome-wf.json" <<'JSON'
+{"definition":{"version":1,"name":"outcome-image-to-video","budget":{"usd":"0.10"},"steps":[
+  {"id":"still","operation":"image.generate",
+   "params":{"provider":"mock","prompt":"a paper boat drifting on a calm lake at dawn","width":640,"height":360,"output":"outcome-output/still.png"},
+   "outcome":{"requirements":{"format":"image/png","resolution":{"width":640,"height":360},"aspectRatio":"16:9"},"maxSpendUsd":"0.05"}},
+  {"id":"clip","operation":"video.generate",
+   "params":{"provider":"mock","prompt":"a paper boat drifting on a calm lake at dawn","image":"${{ steps.still.output }}","duration":2,"output":"outcome-output/clip.mp4"},
+   "outcome":{"requirements":{"format":"video/mp4","durationSeconds":{"min":1.5,"max":2.5},"audio":"absent"},"attempts":{"max":2},"maxSpendUsd":"0.05"}},
+  {"id":"final","operation":"media.transcode","params":{"input":"${{ steps.clip.output }}","output":"outcome-output/final.mp4"}}]}}
+JSON
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @"$SCRATCH/work/outcome-wf.json" "$URL/v1/workflows/validate" | jq -c '.plan'
+RUN=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @"$SCRATCH/work/outcome-wf.json" "$URL/v1/workflows/execute" | jq -r .run.id)
+until [ "$(curl -s -H "$AUTH" "$URL/v1/workflows/runs/$RUN" | jq -r .run.status)" != running ]; do sleep 1; done
+curl -s -H "$AUTH" "$URL/v1/workflows/runs/$RUN" \
+  | jq -c '.run.receipt | {status, steps: [.steps[] | {id, status, receipt: .receipt.status, stopReason: .receipt.outcome.stopReason, sha256: [.artifacts[].sha256]}]}'
+
+# 6. Download the final output by its sha256.
+FINAL=$(curl -s -H "$AUTH" "$URL/v1/workflows/runs/$RUN" | jq -r '.run.receipt.steps[] | select(.id == "final") | .artifacts[0].sha256')
+curl -s -H "$AUTH" -o "$SCRATCH/work/final.mp4" "$URL/v1/artifacts/$FINAL"
+shasum -a 256 "$SCRATCH/work/final.mp4"     # the same hash
+```
+
+The JSON definition is the committed YAML example as the API takes it.
+The image receipt and the workflow receipt have the same statuses, verdicts and stop reasons as the CLI run, and the HTTP run writes into the runtime's own workspace, not your directory.
 
 ## Security
 
@@ -453,7 +712,7 @@ The HTTP status follows the code:
 | 400 | `USAGE_ERROR`, `SCHEMA_VERSION_UNSUPPORTED`, workflow validation errors |
 | 401 | `RUNTIME_UNAUTHORIZED`, also for the approval token on a route other than approve |
 | 402 | `BUDGET_EXCEEDED`, `WORKFLOW_BUDGET_EXCEEDED` |
-| 403 | `POLICY_DENIED` (with `data.rule`), `APPROVAL_NOT_ALLOWED`, `PATH_NOT_ALLOWED`, `URL_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED` |
+| 403 | `POLICY_DENIED` (with `data.rule`, including `outcome_max_spend` and `outcome_unknown_cost`), `APPROVAL_NOT_ALLOWED`, `PATH_NOT_ALLOWED`, `URL_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED` |
 | 404 | `JOB_NOT_FOUND`, `ARTIFACT_NOT_FOUND`, `RECEIPT_NOT_FOUND`, `ROUTE_NOT_FOUND`, and other `*_NOT_FOUND` codes |
 | 405 | `ROUTE_NOT_FOUND` for a known path with another method, with an `Allow` header |
 | 409 | `IDEMPOTENCY_CONFLICT`, and a job in a state that does not allow the action |
@@ -464,6 +723,7 @@ The HTTP status follows the code:
 | 500 | anything else |
 
 ADR 0006 lists every code, and ADR 0008 the routing codes, including `ROUTING_CHANGED`, which ends a routed job whose provider changed between submit and dispatch.
+`OUTCOME_UNMET` and `INTEGRITY_FAILED` are not HTTP answers: they are the error of a job and its receipt whose artifact missed its outcome contract or is not whole media (see [Outcome contracts](#outcome-contracts)), read with `GET /v1/jobs/{id}` and its receipt.
 
 ## The TypeScript SDK
 
@@ -485,6 +745,7 @@ const receipt = await client.receipts.forJob(done.id);
 ```
 
 `jobs.submit` takes `routing` beside `params`, `operations.validate` and `operations.estimate` return the routing decision as `routing`, jobs and receipts carry it as `routing`, and `runtimeCapabilities()` reads `GET /v1/runtime/capabilities`.
+`jobs.submit`, `operations.validate` and `operations.estimate` take `outcome` too; a receipt's `status` may be `partial`, its `outcome` section and a job's `outcome` are typed, and `receiptSucceeded(receipt)` is true only for `completed`.
 `jobs.approve(id)` sends the approval token, so a client that approves is created with `approvalToken` as well; without it, the runtime refuses the approval with `APPROVAL_NOT_ALLOWED`.
 `jobs.subscribe(id, { lastEventId })` yields a job's events and reconnects a dropped stream from the last seq it yielded, never yielding one twice.
 Every refusal is thrown as a `VibeFrameApiError` with `code`, `status`, `message`, `retryable`, `suggestion` and `data`.
@@ -567,4 +828,5 @@ Running jobs reach a safe point first, and open event streams end without cancel
 Everything on this page was exercised against the mock provider, the fake provider network used by the tests, and loopback sockets on one machine.
 Nothing here was verified against a live provider or a runtime on a real remote host.
 Routing was exercised with the real image and video adapters on that fake network with placeholder keys, and the local image endpoint against a simulated server on loopback; no real local model server was used.
-The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk), for the caller context, the runtime id and runtime profiles in [its M6 section](./development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation), and for routing, placement and local resources in [its M7 section](./development/implementation-status.md#m7-routing-placement-and-local-resources).
+Outcome contracts were exercised on real files with local FFmpeg and ffprobe, against the mock providers and the fake provider network serving real encoded clips and corrupt bytes; no live provider and no model-backed evaluator were used.
+The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk), for the caller context, the runtime id and runtime profiles in [its M6 section](./development/implementation-status.md#m6-caller-context-runtime-identity-and-remote-operation), for routing, placement and local resources in [its M7 section](./development/implementation-status.md#m7-routing-placement-and-local-resources), and for outcome contracts and the improvement loop in [its M8 section](./development/implementation-status.md#m8-outcome-contracts-and-bounded-improvement).

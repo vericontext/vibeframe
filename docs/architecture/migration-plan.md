@@ -8,7 +8,7 @@ tags: [architecture, execution-contract, migration]
 # Migration Plan: Executors Behind The Execution Contract
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
-It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5, M6 and M7 sections, which record what those milestones built.
+It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5, M6, M7 and M8 sections, which record what those milestones built.
 The repository it starts from is described in [the current-state audit](../research/current-state.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
@@ -337,6 +337,50 @@ This section was added at commit `7090475` and describes what was built; the dec
 M7 makes the provider choice a stated, checkable part of the contract instead of a caller's guess, and gives the runtime the local-resource facts and limits it needs to run local work next to remote work.
 It is a deterministic baseline: it ranks by catalog price, a stated order and placement, never by quality, latency or history.
 Outcome contracts and evaluation loops, secure remote runtime work, and adaptive routing that learns from execution history remain for later milestones, and they can build on the same decision, its reason codes and the fallback steps recorded on jobs and receipts.
+
+## The M8 slice
+
+M8 adds outcome contracts to the execution contract and to workflow steps, four separate deterministic verdicts on every attempt, an optional semantic evaluator that is off by default, a `partial` receipt status, and a bounded improvement loop inside durable jobs.
+This section was added at commit `4851ff7` and describes what was built; the decisions and their reasons are in [ADR 0009](../adr/0009-outcome-contracts-and-bounded-improvement.md), and the guides are [the execution API page](../execution-api.md#outcome-contracts) and [the workflow page](../workflows.md#outcome-contracts).
+
+### What moved in M8
+
+- **Requests take an optional outcome member.**
+  `outcome: {requirements?, attempts?, maxSpendUsd?, semantic?}` states what the artifact must be (format, resolution, aspect ratio, a duration range, audio required or absent, an artifact count), how many attempts a durable job may make, the most they may cost together, and an optional semantic evaluator.
+  `parseOutcome()` in `execution/outcome.ts` checks it from `checkRequest()`, so every surface refuses a malformed one alike; `request.schema.json` declares it, and the contract version stays `"1"`.
+  `vibe operation validate|estimate|execute` and `vibe job submit` take `--outcome <json>`; the `operation_validate`, `operation_estimate`, `operation_execute` and `job_submit` MCP tools, `POST /v1/operations/validate`, `/estimate` and `POST /v1/jobs` take `outcome`.
+- **Receipts judge the artifact.**
+  Under a contract, `buildReceipt` calls `validateOutcome()` in `execution/outcome-validate.ts`, which measures each output with the existing `ffprobe()` (extended in place with a decode pass, `decodeError()`), `detectFileMime()` and `validateOutput()`, and reports the execution, integrity, technical and compliance verdicts separately, each check with its expected and actual values.
+  The receipt gains an optional `outcome` section (the contract, the verdicts, the semantic record, every attempt's evidence, the submissions and the stop reason) and the status `partial`; `receipt.schema.json` stays at `"1"`, and a new fixture, `m8-outcome.json`, is committed beside the earlier ones.
+- **Semantic evaluation has an interface and a mock.**
+  `execution/semantic.ts` defines the evaluator interface, records every result as probabilistic with its evaluator, limitations and evidence, and registers one deterministic `mock` evaluator; no model-backed evaluator is built.
+- **Durable jobs run a bounded improvement loop.**
+  `afterAttempt()` in `runtime/engine.ts` decides after every attempt whether to stop (`outcome_met`, `attempts_exhausted`, `budget_exhausted`, `not_retryable`, `stalled`, `approval_rejected`) or to queue the same request again along the new gated `improve` edge in `jobs/states.ts`, reserving the next attempt's estimate in the same commit with the new `closeAndReserve` budget step in `jobs/store.ts`.
+  The loop's evidence is the job's optional `outcome` field; the store stays at schema version 6.
+  A job whose outcome is unmet ends `failed` with `OUTCOME_UNMET` and a `partial` receipt.
+- **Synchronous execute evaluates and reports.**
+  `vibe operation execute` judges its one attempt, exits non-zero on a partial receipt, and refuses `attempts.max` above 1, pointing at `vibe job submit`.
+- **Workflow steps take the same member.**
+  `workflow.schema.json` describes a step's `outcome`, `vibe workflow validate` checks it against the step's operation, the step's job runs with it, `vibe workflow estimate` reports each contracted step's `maxUsd` and the run's `maxTotalUsd`, and a step whose outcome is unmet fails and stops its dependents.
+  A keyless example is committed as `docs/examples/workflows/outcome-image-to-video.yaml`.
+- **The SDK and the example client** type the member, the outcome section and `partial`; the example client's receipt reader prints the stop reason and the four verdicts and treats `partial` as not successful.
+- **The OpenAPI document** is regenerated with the member and the receipt section.
+- **An operational benchmark** of the built CLI runs with `pnpm bench:ops` (`scripts/bench-ops.mts`), outside `pnpm test`.
+
+### What stays in M8
+
+- A request without an outcome member gets the receipt, the job, the request hash and the events it got before M8.
+- Every command path, flag, MCP tool, HTTP route, job state and receipt member of M1 to M7 keeps its behavior; M8 adds an option, a tool argument and a body member, and no command path, MCP tool or route.
+- The legacy `vibe generate`, `vibe build`, `vibe remix` and `vibe run` pipeline paths keep their own checks and take no outcome contract.
+- The take graph stays the only spend record, the job store ledger the only budget ledger, `ProviderError.kind` the only failure taxonomy and `retryableKind()` the only retryability source.
+- M7's fallback on provider errors is unchanged, and an unmet outcome never moves a job to another provider.
+- The receipt, workflow, API and take versions stay `"1"`.
+
+### Relation to the later direction
+
+M8 makes a receipt describe the artifact, not only the provider call, and bounds what may be spent trying to get it right.
+It is deterministic: the requirements are technical measurements, and the only semantic evaluator is a mock.
+A model-backed evaluator, quality-aware or history-based routing, and operational intelligence built from the evidence receipts now record remain for later milestones (Milestone 10 of the specification), and they can build on the verdicts, the per-attempt evidence and the stop reasons recorded on jobs and receipts.
 
 ## What stays
 
