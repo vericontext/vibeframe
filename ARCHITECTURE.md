@@ -1,7 +1,7 @@
 # VibeFrame Architecture
 
 This page maps the repository: which package and directory owns what, how a request flows through the execution layer, and which files are generated.
-Why the pieces are shaped this way is in the decision records under [docs/adr](docs/adr), and how the existing executors move behind the execution contract is in [the migration plan](docs/architecture/migration-plan.md).
+Why the pieces are shaped this way is in the decision records under [docs/adr](docs/adr), and how the existing executors move behind the execution contract is in [the migration plan](docs/development/migration-plan.md).
 What is built and how each part was verified is in [the implementation status](docs/development/implementation-status.md).
 
 The execution layer described here (the contract, jobs, policies, workflows, the HTTP API, routing and outcome contracts) is experimental: it is verified on mock providers, a fake provider network and local integration only.
@@ -27,7 +27,7 @@ Outside the workspace:
 
 | Directory | What it holds |
 | --- | --- |
-| `docs/` | User and design documentation; `docs/docs.json` is the navigation of the docs site. `docs/adr/` holds the decision records, `docs/examples/` runnable examples (including keyless workflows), `docs/migration/` guidance for existing users. |
+| `docs/` | User and design documentation; `docs/docs.json` is the navigation of the docs site. `docs/README.md` is the map of the docs and `docs/index.md` their generated OKF listing; `docs/adr/` holds the decision records, `docs/development/` the records of building the execution layer, `docs/examples/` runnable examples (including keyless workflows), `docs/migration/` guidance for existing users. |
 | `examples/eikonexus-integration/` | A stand-alone example client of the HTTP API, written the way a creative application would use it. It is not the Eikonexus application. |
 | `scripts/` | Repository tooling: generators, consistency checks, the pre-push gate, the release status, scaffolds and `bench-ops.mts` (`pnpm bench:ops`). |
 | `tests/` | Smoke scripts outside the vitest suites. |

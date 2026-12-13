@@ -3,7 +3,7 @@
 **Let your coding agent generate real video, on your own provider keys, under a spend ceiling it cannot cross.**
 
 This is the `vibe` CLI of [VibeFrame](https://github.com/vericontext/vibeframe), for Claude Code, Codex, Cursor, or any bash-capable agent.
-It turns a written brief into a plan, generates the assets from frontier models (Seedance, Runway, Kling, Gemini Omni), and renders a finished MP4.
+It turns a written brief into a plan, generates the assets from frontier models (Seedance, Grok, Runway, Kling, Gemini Omni), and renders a finished MP4.
 Every paid step sits behind a dry run and a hard `--max-cost` ceiling, and every failure comes back as machine-readable recovery actions instead of a stack trace.
 
 ## Install
@@ -20,7 +20,7 @@ Needs **Node.js 20+, FFmpeg, and Chrome** (or Chromium).
 
 Generation is the only thing that needs a key.
 FFmpeg edits, Kokoro narration, scene composition, and rendering run locally.
-Add `OPENAI_API_KEY`, `FAL_API_KEY`, `GOOGLE_API_KEY`, `RUNWAY_API_SECRET`, or `KLING_API_KEY` for the providers you use, with `vibe setup` or the environment.
+Add `OPENAI_API_KEY`, `FAL_API_KEY`, `XAI_API_KEY`, `GOOGLE_API_KEY`, `RUNWAY_API_SECRET`, or `KLING_API_KEY` for the providers you use, with `vibe setup` or the environment.
 
 ## Build a video from a brief
 
@@ -52,6 +52,7 @@ The same operations are available as MCP tools in [`@vibeframe/mcp-server`](http
 - [Project README](https://github.com/vericontext/vibeframe#readme)
 - [CLI reference](https://github.com/vericontext/vibeframe/blob/main/docs/cli-reference.md)
 - [Models and providers](https://github.com/vericontext/vibeframe/blob/main/MODELS.md)
+- [All docs](https://github.com/vericontext/vibeframe/blob/main/docs/README.md)
 - [Changelog](https://github.com/vericontext/vibeframe/blob/main/CHANGELOG.md)
 
 MIT licensed.

@@ -9,7 +9,7 @@ tags: [architecture, audit, baseline]
 
 This audit describes the repository as it is at commit `bf7ec34` on `main` (`chore: trim duplicated and stale agent rules (#457)`), version `0.117.2`.
 Every fact below comes from the repository itself or from a command run against it on 2026-12-12.
-Nothing here describes the execution contract as built: that contract is the M1 slice planned in [the migration plan](../architecture/migration-plan.md).
+Nothing here describes the execution contract as built: that contract is the M1 slice planned in [the migration plan](migration-plan.md).
 
 ## Stack
 

@@ -9,7 +9,7 @@ tags: [architecture, execution-contract, migration]
 
 This plan describes how the existing executors move behind a versioned execution contract over several milestones without breaking any command.
 It is written at commit `bf7ec34`, before any of the contract exists, except for the M2, M3, M4, M5, M6, M7 and M8 sections, which record what those milestones built.
-The repository it starts from is described in [the current-state audit](../research/current-state.md).
+The repository it starts from is described in [the current-state audit](current-state-2026-12.md).
 The language decision behind it is [ADR 0001](../adr/0001-typescript-core.md).
 
 ## What the contract is

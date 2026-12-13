@@ -14,7 +14,7 @@ tags: [adr, architecture, language]
 ## Context
 
 VibeFrame is adding a versioned execution contract: capability descriptors, validated execution requests, one execute path and versioned receipts.
-The M1 slice of that contract is described in [the migration plan](../architecture/migration-plan.md).
+The M1 slice of that contract is described in [the migration plan](../development/migration-plan.md).
 Before building it, the core's language has to be chosen, because it decides where the contract lives, how it is shipped and how it is tested.
 The question is whether that core should be written in Rust, as a new layer under the existing code, or in TypeScript, next to the code it calls.
 

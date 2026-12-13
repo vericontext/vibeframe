@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Agent Hosts & Sync"
-description: "How VibeFrame configures Claude Code, Codex, and Cursor from one canonical source."
+description: "How this repository keeps the Claude Code, Codex, and Cursor config it ships in sync from one canonical source (for contributors)."
 tags: [agents, hosts, sync]
 ---
 

@@ -132,7 +132,12 @@ gated_check "MODELS.md catalog section is stale" \
   "pnpm gen:models" \
   pnpm gen:models:check
 
-# 13. Package export/package smoke.
+# 13. Doc links, anchors, and the generated docs/index.md.
+gated_check "Doc links or docs/index.md" \
+  "fix the reported link, or pnpm gen:docs-index" \
+  pnpm docs:check
+
+# 14. Package export/package smoke.
 gated_check "Package smoke" "pnpm build && pnpm package:check" pnpm package:check
 
 if [ ${#WARNINGS[@]} -gt 0 ]; then

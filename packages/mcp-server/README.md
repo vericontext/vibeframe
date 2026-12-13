@@ -1,6 +1,6 @@
 # @vibeframe/mcp-server
 
-The MCP (Model Context Protocol) **server** for [VibeFrame](https://github.com/vericontext/vibeframe), the frontier-video-generation layer for coding agents: generate video assets on your own provider keys (Seedance, Runway, Kling, Gemini Omni), behind dry runs and a hard `--max-cost` ceiling. This package is _only_ the MCP adapter - it exposes VibeFrame's operations as typed MCP tools so an MCP-capable host can call them by natural language.
+The MCP (Model Context Protocol) **server** for [VibeFrame](https://github.com/vericontext/vibeframe), the frontier-video-generation layer for coding agents: generate video assets on your own provider keys (Seedance, Grok, Runway, Kling, Gemini Omni), behind dry runs and a hard `--max-cost` ceiling. This package is _only_ the MCP adapter - it exposes VibeFrame's operations as typed MCP tools so an MCP-capable host can call them by natural language.
 
 VibeFrame is CLI-first, not terminal-only. The CLI is the stable runtime; MCP is the app-host surface for clients that prefer typed tools over shell commands.
 
@@ -298,11 +298,11 @@ API keys are read from the host's environment (`~/.zshrc`, MCP config `env` bloc
 
 | Variable                                                     | Used by                                                        |
 | ------------------------------------------------------------ | -------------------------------------------------------------- |
-| `OPENAI_API_KEY`                                             | gpt-image-2, Whisper, GPT                                      |
+| `OPENAI_API_KEY`                                             | GPT Image, Whisper, GPT                                        |
 | `ANTHROPIC_API_KEY`                                          | Claude (translate-srt, highlights, build compose pipeline)     |
 | `GOOGLE_API_KEY`                                             | Gemini (analyze, review, silence-cut, narrate, TTS narration)  |
 | `ELEVENLABS_API_KEY`                                         | TTS, voice-clone, dubbing, SFX                                 |
-| `XAI_API_KEY`                                                | Grok                                                           |
+| `XAI_API_KEY`                                                | Grok video and image                                           |
 | `FAL_API_KEY`                                                | Seedance image-to-video                                        |
 | `RUNWAY_API_SECRET`                                          | Runway video                                                   |
 | `KLING_API_KEY`                                              | Kling video                                                    |
