@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "AI Provider Models"
+description: "Every provider model VibeFrame calls, generated from the model catalog, with the provider behavior the catalog cannot hold."
+tags: [models, providers, generated]
+---
+
 # AI Provider Models
 
 Which models VibeFrame calls, how to pick one, and the provider behavior worth knowing.

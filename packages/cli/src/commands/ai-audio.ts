@@ -10,7 +10,7 @@
  * removed alongside the dead `commands/ai.ts` orchestrator (the `vibe ai *`
  * namespace was never `addCommand`'d to `program`).
  *
- * @see MODELS.md for AI model configuration
+ * @see docs/models.md for AI model configuration
  */
 
 import { resolve, dirname, basename, extname, join } from "node:path";

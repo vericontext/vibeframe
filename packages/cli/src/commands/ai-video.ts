@@ -6,7 +6,7 @@
  * `vibe status`; every provider goes through `VideoGenerator`, so nothing
  * here branches on provider names.
  *
- * @see MODELS.md for AI model configuration
+ * @see docs/models.md for AI model configuration
  */
 
 import { mkdir, writeFile } from "node:fs/promises";

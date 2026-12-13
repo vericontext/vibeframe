@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "name": "VibeFrame",
-  "description": "Frontier AI video generation for coding agents - your keys, behind a hard cost cap.",
+  "description": "The media execution engine for humans and agents: any media, any model, any agent, one execution layer.",
   "colors": {
     "primary": "#2563eb",
     "light": "#60a5fa",
@@ -13,7 +13,9 @@
       {
         "group": "Overview",
         "pages": [
-          "README"
+          "README",
+          "vision",
+          "roadmap"
         ]
       },
       {
@@ -29,7 +31,8 @@
       {
         "group": "Reference",
         "pages": [
-          "cli-reference"
+          "cli-reference",
+          "models"
         ]
       },
       {
@@ -45,10 +48,13 @@
       {
         "group": "Contribute",
         "pages": [
+          "architecture",
           "agent-hosts",
           "development/README",
           "okf",
-          "extension-directory-submission"
+          "extension-directory-submission",
+          "credits",
+          "privacy"
         ]
       }
     ]

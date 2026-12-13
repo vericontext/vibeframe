@@ -167,7 +167,8 @@ const manifest = {
   version: pkg.version,
   description: pkg.description,
   long_description:
-    "AI video generation for Claude Desktop, on your own provider keys and behind dry runs and cost caps. " +
+    "VibeFrame, the media execution engine for humans and agents, in Claude Desktop: AI video generation " +
+    "on your own provider keys, behind dry runs and cost caps. " +
     "Draft a storyboard, generate narration, backdrops, and video clips, author HTML/GSAP scenes " +
     "(scene_submit lets Claude write them in-chat), and render the result to MP4 - " +
     "all inside the workspace folder you pick below. Free local narration (Kokoro) is bundled and needs no " +

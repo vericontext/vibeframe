@@ -1,3 +1,10 @@
+---
+type: Policy
+title: "VibeFrame Privacy Policy"
+description: "What the VibeFrame CLI, MCP server, and desktop extension store and send."
+tags: [privacy]
+---
+
 # VibeFrame Privacy Policy
 
 _Last updated: November 29, 2026_
@@ -5,7 +12,7 @@ _Last updated: November 29, 2026_
 This policy covers the VibeFrame CLI (`@vibeframe/cli`), the VibeFrame MCP
 server (`@vibeframe/mcp-server`), and the VibeFrame Claude Desktop extension.
 It is published at <https://vibeframe.ai/privacy> and in the repository as
-`PRIVACY.md`.
+`docs/privacy.md`.
 
 ## Summary
 

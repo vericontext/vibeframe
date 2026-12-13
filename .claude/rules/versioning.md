@@ -27,7 +27,7 @@ for f in package.json packages/*/package.json apps/*/package.json; do jq -r '.ve
 
 After completing any feature or fix, update:
 
-1. **`ROADMAP.md`** - Keep public roadmap categories current; avoid internal implementation logs
-2. **`MODELS.md`** - Update when adding/changing AI providers or models (SSOT - never duplicate model tables elsewhere)
+1. **`docs/roadmap.md`** - Keep public roadmap categories current; avoid internal implementation logs
+2. **`docs/models.md`** - Update when adding/changing AI providers or models (SSOT - never duplicate model tables elsewhere)
 3. **`README.md`** - Keep tool counts, test counts, feature highlights in sync
 4. **`apps/web/app/page.tsx`** - Keep version badge and feature counts in sync

@@ -13,6 +13,14 @@ const DOCS_PROJECTS_URL = `${REPO_URL}/blob/main/docs/projects.md`;
 const DOCS_TAKES_URL = `${REPO_URL}/blob/main/docs/take-graph.md`;
 const INSTALL_COMMAND = "curl -fsSL https://vibeframe.ai/install.sh | bash";
 
+/** Who reaches the engine, through what, and a command that shows it. */
+const WAYS_IN = [
+  ["People", "The CLI, with a dry run before every paid step", "vibe build launch --dry-run", false],
+  ["Coding agents", "Claude Code, Codex, or Cursor through the CLI or MCP tools", "vibe host setup all", false],
+  ["Applications", "A versioned HTTP API and a TypeScript SDK", "vibe runtime start --api-port 8787", true],
+  ["Automation", "YAML workflows of operations, with a budget and resume", "vibe run workflow.yaml", true],
+] as const;
+
 const STEPS = [
   ["vibe init launch --from brief.md", "a storyboard you can edit"],
   ["vibe build launch --dry-run --max-cost 5", "the price, with no key and no spend"],
@@ -66,22 +74,27 @@ export default function LandingPage() {
         <div className="mx-auto max-w-5xl text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/5 px-4 py-1.5 text-sm text-primary mb-8 animate-fade-in">
             <Terminal className="w-4 h-4" />
-            <span>CLI and MCP server for coding agents</span>
+            <span>Open source: CLI, MCP server, HTTP API</span>
             <span className="px-2 py-0.5 rounded-full bg-primary/20 text-xs font-medium">
               v{process.env.NEXT_PUBLIC_VERSION}
             </span>
           </div>
 
           <h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight mb-6 animate-fade-in-up">
-            Let your agent generate video
+            The media execution engine
             <br />
-            <span className="text-primary">under a ceiling it cannot cross.</span>
+            <span className="text-primary">for humans and agents.</span>
           </h1>
 
+          <p className="text-2xl font-semibold text-foreground/90 mb-4 animate-fade-in-up delay-75">
+            Any media. Any model. Any agent. One execution layer.
+          </p>
+
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto mb-10 animate-fade-in-up delay-100">
+            VibeFrame runs generation on your own provider keys with a price before you pay, a
+            ceiling a run cannot cross, and a record of every result. Video is the first workload:
             Claude Code, Codex, or Cursor turns a brief into a finished MP4 with Seedance, Grok,
-            Runway, Kling, or Gemini Omni. It runs on your own provider keys and stops at your
-            budget.
+            Runway, Kling, or Gemini Omni.
           </p>
 
           <div className="bg-secondary rounded-xl p-1 max-w-xl mx-auto mb-4 animate-fade-in-up delay-200 shadow-xl border border-border/50">
@@ -127,7 +140,7 @@ export default function LandingPage() {
       <section className="py-20 px-4 border-t border-border/50 relative">
         <div className="mx-auto max-w-6xl">
           <h2 className="text-3xl sm:text-4xl font-bold mb-12 text-center">
-            What a provider API does not give you
+            What the provider call does not give you
           </h2>
           <div className="grid lg:grid-cols-3 gap-4">
             <ValueCard
@@ -140,8 +153,8 @@ export default function LandingPage() {
               <code className="text-red-400">{'"error": "Estimated cost $2.80 exceeds ..."'}</code>
             </ValueCard>
             <ValueCard
-              title="A record of every paid call"
-              description="Each generation is saved as a take: the prompt, the files, and what it cost. Compare takes side by side and put a better one back."
+              title="A record of every run"
+              description="Each generation is saved as a take: the prompt, the files by hash, and what it cost, with where that figure came from. Compare takes and put a better one back."
               href={DOCS_TAKES_URL}
             >
               <code className="text-foreground">vibe take log --since 2026-11-01{"\n"}</code>
@@ -149,14 +162,45 @@ export default function LandingPage() {
               <code className="text-foreground">vibe take promote &lt;take id&gt;</code>
             </ValueCard>
             <ValueCard
-              title="Next steps as JSON"
-              description="A failed step or a flawed render returns the commands to run next, marked safe to run or needing your yes, so the agent can recover."
+              title="Results that are checked"
+              description="The file that came back is measured against what was asked. A failure or a flawed render returns the next commands as JSON, marked safe to run or needing your yes."
               href={`${DOCS_PROJECTS_URL}#host-agent-loop`}
             >
               <code className="text-foreground">vibe inspect render launch --cheap --json{"\n"}</code>
               <code className="text-foreground">vibe scene repair launch --json{"\n"}</code>
               <code className="text-foreground">vibe render launch --json</code>
             </ValueCard>
+          </div>
+        </div>
+      </section>
+
+      {/* Ways in */}
+      <section className="py-20 px-4 border-t border-border/50 relative">
+        <div className="mx-auto max-w-6xl">
+          <h2 className="text-3xl sm:text-4xl font-bold mb-4 text-center">
+            One execution layer, four ways in
+          </h2>
+          <p className="text-muted-foreground text-lg text-center max-w-2xl mx-auto mb-12">
+            The same executors, and the same refusals, whichever way a run arrives. The API and
+            workflows are experimental: built and tested, verified on mock providers so far.
+          </p>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {WAYS_IN.map(([who, how, command, experimental]) => (
+              <div key={who} className="rounded-xl border border-border/60 bg-secondary/35 p-5">
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="font-semibold">{who}</h3>
+                  {experimental ? (
+                    <span className="text-[10px] uppercase tracking-wide rounded-full border border-amber-500/40 text-amber-500 px-2 py-0.5">
+                      experimental
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-sm text-muted-foreground mb-3">{how}</p>
+                <code className="block text-xs text-foreground bg-background/60 border border-border/50 rounded-lg p-2 whitespace-pre-wrap break-words">
+                  {command}
+                </code>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -206,11 +250,11 @@ export default function LandingPage() {
       <section className="py-20 px-4">
         <div className="mx-auto max-w-2xl text-center">
           <h2 className="text-3xl sm:text-4xl font-bold mb-4">
-            Open source frontier video generation for coding agents.
+            An open source media execution engine.
           </h2>
           <p className="text-muted-foreground text-lg mb-8">
-            MIT licensed, v{process.env.NEXT_PUBLIC_VERSION}. A CLI and MCP server that runs on your
-            keys under your spend ceiling.
+            MIT licensed, v{process.env.NEXT_PUBLIC_VERSION}. Runs on your keys, under your ceiling,
+            from a terminal, an agent, or your own application.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -258,7 +302,7 @@ export default function LandingPage() {
               Changelog
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/ROADMAP.md"
+              href="https://github.com/vericontext/vibeframe/blob/main/docs/roadmap.md"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >

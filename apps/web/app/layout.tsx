@@ -12,13 +12,13 @@ const inter = Inter({ subsets: ["latin"] });
 // source. Falls back to conservative static numbers if env var lookup fails.
 const AI_PROVIDERS = process.env.NEXT_PUBLIC_AI_PROVIDERS ?? "13";
 const MCP_TOOLS = process.env.NEXT_PUBLIC_MCP_TOOLS ?? "86";
-const SHARE_TITLE = "VibeFrame - frontier video generation for coding agents";
-const SHARE_DESCRIPTION = `Let your coding agent generate video on Seedance, Grok, Runway, Kling, or Gemini Omni with your own keys, behind a dry run and a hard --max-cost ceiling, with every generation and its cost on record. ${AI_PROVIDERS} AI providers, ${MCP_TOOLS} MCP tools, MIT.`;
+const SHARE_TITLE = "VibeFrame - the media execution engine for humans and agents";
+const SHARE_DESCRIPTION = `Any media. Any model. Any agent. One execution layer. Run generation on your own provider keys with a price before you pay, a ceiling a run cannot cross, and a record of every result. Video is the first workload. ${AI_PROVIDERS} AI providers, ${MCP_TOOLS} MCP tools, MIT.`;
 
 export const metadata: Metadata = {
   title: SHARE_TITLE,
   description: SHARE_DESCRIPTION,
-  keywords: ["AI video generation", "Seedance", "Grok", "Runway", "Kling", "Gemini Omni", "BYO key", "cost cap", "video CLI", "storyboard to video", "STORYBOARD.md", "DESIGN.md", "AI agent", "agentic CLI", "build-report.json", "review-report.json", "MCP", "YAML pipelines", "Claude Code", "OpenAI Codex", "Cursor", "Aider", "Gemini CLI", "OpenCode", "agents.md", "open source"],
+  keywords: ["media execution engine", "AI video generation", "Seedance", "Grok", "Runway", "Kling", "Gemini Omni", "BYO key", "cost cap", "video CLI", "storyboard to video", "STORYBOARD.md", "DESIGN.md", "AI agent", "agentic CLI", "build-report.json", "review-report.json", "MCP", "YAML pipelines", "Claude Code", "OpenAI Codex", "Cursor", "Aider", "Gemini CLI", "OpenCode", "agents.md", "open source"],
   metadataBase: new URL("https://vibeframe.ai"),
   openGraph: {
     title: SHARE_TITLE,

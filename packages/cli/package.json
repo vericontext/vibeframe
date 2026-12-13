@@ -1,7 +1,7 @@
 {
   "name": "@vibeframe/cli",
   "version": "0.118.1",
-  "description": "Frontier AI video generation for coding agents - Seedance, Runway, Kling, and Gemini Omni on your own keys, behind a hard cost cap",
+  "description": "The media execution engine for humans and agents: run generation on your own provider keys with a price before you pay, a hard cost ceiling, and a record of every run. Video first: Seedance, Grok, Runway, Kling, Gemini Omni.",
   "private": false,
   "license": "MIT",
   "repository": {
