@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vibeframe.ai/schemas/workflow/receipt.schema.json",
   "title": "VibeFrame workflow receipt",
-  "description": "What one workflow run did, built when the run ends: each step with its status, the durable job it became, that job's execution receipt, the artifacts it wrote (by sha256) and its cost; the totals; and where the run's own budget stands. Amounts are decimal strings of USD. A step's receipt is a VibeFrame execution receipt (execution/receipt.schema.json).",
+  "description": "What one workflow run did, built when the run ends: each step with its status, the durable job it became, that job's execution receipt, the artifacts it wrote (by sha256) and its cost; the totals; and where the run's own budget stands. Amounts are decimal strings of USD. A step's receipt is a VibeFrame execution receipt (execution/receipt.schema.json); for a step with an outcome contract it carries the outcome section (the contract, the four verdicts, every attempt's evidence and the stop reason) and may be partial, in which case the step is failed and the run is not completed.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "workflow", "runId", "status", "inputs", "timing", "steps", "totals", "budget"],
@@ -92,7 +92,10 @@
         "status": { "enum": ["pending", "running", "completed", "failed", "skipped", "waiting_approval", "not_run", "unknown", "rejected"] },
         "jobId": { "type": "string", "minLength": 1 },
         "executionId": { "type": "string", "pattern": "^exec_[0-9a-z]+_[0-9a-f]{8}$" },
-        "receipt": { "$ref": "https://vibeframe.ai/schemas/execution/receipt.schema.json" },
+        "receipt": {
+          "description": "The execution receipt of the step's job: status completed, partial or failed, with the outcome section when the step has an outcome contract.",
+          "$ref": "https://vibeframe.ai/schemas/execution/receipt.schema.json"
+        },
         "artifacts": {
           "type": "array",
           "items": {

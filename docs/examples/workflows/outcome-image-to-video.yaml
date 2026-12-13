@@ -1,0 +1,63 @@
+# A keyless workflow with outcome contracts: a mock still that must be a
+# 640x360 PNG, a mock image-to-video clip made from it that must be an MP4
+# of 1.5 to 2.5 seconds with no audio track, and a local FFmpeg transcode
+# of the clip.
+# Each contracted step's receipt carries its outcome section: the four
+# verdicts (execution, integrity, technical, compliance) measured with
+# ffprobe, every attempt's evidence and the stop reason.
+# A step whose output misses its contract fails, and the steps after it
+# do not run.
+# No provider key is needed and nothing is billed: every step costs $0.00.
+#
+# Outputs are relative to the directory you run it from.
+#
+#   vibe workflow validate docs/examples/workflows/outcome-image-to-video.yaml
+#   vibe run docs/examples/workflows/outcome-image-to-video.yaml --dry-run
+#   vibe runtime start            # in another terminal
+#   vibe run docs/examples/workflows/outcome-image-to-video.yaml --json
+version: 1
+name: outcome-image-to-video
+description: Mock image generate and mock image-to-video under outcome contracts, then a local transcode. No keys, no spend.
+inputs:
+  prompt:
+    type: string
+    default: a paper boat drifting on a calm lake at dawn
+budget:
+  usd: "0.10"
+steps:
+  - id: still
+    operation: image.generate
+    params:
+      provider: mock
+      prompt: ${{ inputs.prompt }}
+      width: 640
+      height: 360
+      output: outcome-output/still.png
+    outcome:
+      requirements:
+        format: image/png
+        resolution: { width: 640, height: 360 }
+        aspectRatio: "16:9"
+      maxSpendUsd: "0.05"
+
+  - id: clip
+    operation: video.generate
+    params:
+      provider: mock
+      prompt: ${{ inputs.prompt }}
+      image: ${{ steps.still.output }}
+      duration: 2
+      output: outcome-output/clip.mp4
+    outcome:
+      requirements:
+        format: video/mp4
+        durationSeconds: { min: 1.5, max: 2.5 }
+        audio: absent
+      attempts: { max: 2 }
+      maxSpendUsd: "0.05"
+
+  - id: final
+    operation: media.transcode
+    params:
+      input: ${{ steps.clip.output }}
+      output: outcome-output/final.mp4
