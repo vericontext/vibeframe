@@ -207,7 +207,9 @@ export async function executeVideoGenerate(options: VideoGenerateOptions): Promi
         mode: options.mode,
         negative: options.negative,
         generateAudio: options.generateAudio,
-        model: options.runwayModel ?? options.seedanceModel ?? options.grokModel ?? options.klingModel,
+        // The provider that runs picks its own flag: the CLI passes every
+        // provider's flag default (--runway-model gen4.5) whichever one runs.
+        model: videoModelSpec(provider, options)?.id ?? videoModelFlag(provider, options),
       },
       inputs,
     },

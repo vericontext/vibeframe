@@ -207,6 +207,8 @@ describe("surfaces", () => {
     const takeId = (envelope.data as { takeId?: string }).takeId;
     expect(takeId).toBeDefined();
     expect(readTakeFile(project, takeId!).origin).toMatchObject({ via: "cli", command: "generate video" });
+    // The model of the provider that ran, not another provider's flag default (--runway-model gen4.5).
+    expect(readTakeFile(project, takeId!).params).toMatchObject({ model: "grok-imagine-video-1.5" });
 
     vi.restoreAllMocks();
     const shown = await runCli(takeCommand, ["show", takeId!]);
