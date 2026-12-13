@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.118.0] - 2026-12-13
+
+### Added
+
+- outcome contracts, a bounded improvement loop and honest positioning docs (engine M8) (#466)
+- explainable capability-aware routing and local/cloud placement (engine M7) (#465)
+- caller context, runtime identity, remote profiles and an integration example client (engine M6) (#464)
+- HTTP execution API with SSE events and a TypeScript SDK (engine M5) (#463)
+- versioned media workflows on the job engine (engine M4) (#462)
+- runtime-enforced execution policies and decimal budget accounting (engine M3) (#461)
+- durable jobs and a local runtime (engine M2) (#459)
+- execution contract with capability descriptors and receipts (engine M1) (#458)
+
+### Fixed
+
+- correct stale facts in the docs, the help text, and the cost tiers (#452)
+
+### Maintenance
+
+- include the SDK in /release bumps, and bring AGENTS.md and the README up to the execution layer (#467)
+- trim duplicated and stale agent rules (#457)
+- a user-only /publish skill that dispatches the npm publish workflow (#454)
+
 ## [0.117.2] - 2026-11-29
 
 ### Added
