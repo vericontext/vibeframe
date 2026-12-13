@@ -177,6 +177,24 @@ importers:
         specifier: ^1.2.2
         version: 1.6.1(@types/node@20.19.30)
 
+  packages/sdk:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.11.0
+        version: 20.19.30
+      '@vibeframe/cli':
+        specifier: workspace:*
+        version: link:../cli
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
+      vitest:
+        specifier: ^1.2.2
+        version: 1.6.1(@types/node@20.19.30)
+
 packages:
 
   '@alloc/quick-lru@5.2.0':

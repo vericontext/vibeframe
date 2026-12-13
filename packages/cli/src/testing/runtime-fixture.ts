@@ -20,11 +20,15 @@
  *   policy into the state directory (through `writePolicy`, so an invalid
  *   one stops the fixture) before the runtime starts. A `policy.json`
  *   already in the state directory is used as it is.
+ * - `--api-allow-root <dir>` (repeatable): a directory the HTTP execution
+ *   API lets callers name files in.
+ * - `--api-port <port>` (default 0, an ephemeral port): the API's port.
  *
  * It installs the fake provider network with `simulateAsyncVideoProvider`
  * in this process (only this process's `fetch` is faked), sets fake Runway
  * and xAI keys in its own environment, starts the runtime, and prints one
- * JSON ready line on stdout. SIGINT or SIGTERM stops it gracefully.
+ * JSON ready line on stdout, with the API's URL and token (`apiUrl`,
+ * `apiToken`) so a test can call it. SIGINT or SIGTERM stops it gracefully.
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -41,6 +45,8 @@ const { values } = parseArgs({
     "gate-file": { type: "string" },
     "poll-interval": { type: "string" },
     "policy-file": { type: "string" },
+    "api-allow-root": { type: "string", multiple: true },
+    "api-port": { type: "string" },
   },
 });
 
@@ -81,10 +87,21 @@ const runtime = await startRuntime({
   stateDir,
   pollIntervalMs,
   log: (message) => process.stderr.write(`[runtime-fixture] ${message}\n`),
+  api: {
+    allowedRoots: values["api-allow-root"] ?? [],
+    ...(values["api-port"] !== undefined ? { port: Number(values["api-port"]) } : {}),
+  },
 });
 
 process.stdout.write(
-  `${JSON.stringify({ pid: runtime.pid, port: runtime.port, stateDir: runtime.stateDir, recovery: runtime.recovery })}\n`,
+  `${JSON.stringify({
+    pid: runtime.pid,
+    port: runtime.port,
+    stateDir: runtime.stateDir,
+    recovery: runtime.recovery,
+    apiUrl: runtime.api.url,
+    apiToken: runtime.api.token,
+  })}\n`,
 );
 
 const stop = () => {

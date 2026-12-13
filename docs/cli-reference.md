@@ -1833,6 +1833,8 @@ Cost tier: `free`
 
 - `id` _(string)_ **required** - Job id
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 #### `vibe job events`
 
@@ -1848,6 +1850,8 @@ Cost tier: `free`
 - `id` _(string)_ **required** - Job id
 - `after` _(string)_ - Only events with a sequence number greater than this
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 #### `vibe job inspect`
 
@@ -1862,6 +1866,8 @@ Cost tier: `free`
 
 - `id` _(string)_ **required** - Job id
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 #### `vibe job list`
 
@@ -1876,6 +1882,8 @@ Cost tier: `free`
 
 - `state` _(string)_ - Only jobs in this state, e.g. queued, waiting_external, completed
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 #### `vibe job reject`
 
@@ -1906,6 +1914,8 @@ Cost tier: `high`
 - `id` _(string)_ **required** - Job id
 - `acknowledgeUnknown` _(boolean)_ - Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 #### `vibe job submit`
 
@@ -1923,6 +1933,8 @@ Cost tier: `high`
 - `idempotencyKey` _(string)_ - Same key and request returns the existing job; same key with a different request is refused
 - `wait` _(boolean)_ - Wait until the job is finished (or its outcome is unknown) and print its final state
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
+- `runtimeUrl` _(string)_ - Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir. A relative output in --params then resolves in the runtime's job workspace, not this directory
+- `runtimeToken` _(string)_ - The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url
 
 ### `runtime`
 
@@ -1940,6 +1952,13 @@ Cost tier: `free`
 - `stateDir` _(string)_ - Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)
 - `concurrency` _(number)_ - How many jobs run at once (default 4)
 - `pollInterval` _(number)_ - How often queued jobs start and waiting jobs are polled, in ms (default 5000)
+- `apiHost` _(string)_ - Address the HTTP execution API binds (default 127.0.0.1)
+- `apiPort` _(string)_ - Port of the HTTP execution API (default 0: an ephemeral port)
+- `apiTokenFile` _(string)_ - File holding the API bearer token, created owner-only when missing (default <state-dir>/api-token; VIBEFRAME_API_TOKEN wins)
+- `apiApprovalTokenFile` _(string)_ - File holding the approval token, the only credential that approves over HTTP, created owner-only when missing (default <state-dir>/api-approval-token; VIBEFRAME_API_APPROVAL_TOKEN wins)
+- `apiAllowRoot` _(string)_ - Directory an API caller's files may be read from and written to (repeatable)
+- `apiNoAuth` _(boolean)_ - Serve the API without a token; refused unless --api-host is a loopback address
+- `showApiToken` _(boolean)_ - Print the API token in the ready line (never the approval token)
 
 #### `vibe runtime status`
 

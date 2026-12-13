@@ -209,6 +209,48 @@ export function jobError(code: JobErrorCode, msg: string, suggestion?: string, d
   };
 }
 
+// ── The execution API ────────────────────────────────────────────────────
+
+/**
+ * The refusals of the runtime's HTTP API and of the paths an HTTP caller
+ * names, each with the exit code it leaves with. `PATH_NOT_ALLOWED` refuses
+ * a file outside the job workspace, the artifact store and the runtime's
+ * allowed roots; `URL_NOT_ALLOWED` a remote URL the SSRF rules refuse.
+ * `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED` and `UNSUPPORTED_MEDIA_TYPE`
+ * refuse the shapes a web page's request through the user's browser takes.
+ * Only `REMOTE_FETCH_FAILED` is retryable: the remote host may answer next
+ * time.
+ */
+const API_ERROR_EXIT = {
+  SCHEMA_VERSION_UNSUPPORTED: ExitCode.USAGE,
+  PATH_NOT_ALLOWED: ExitCode.USAGE,
+  URL_NOT_ALLOWED: ExitCode.USAGE,
+  REMOTE_FETCH_FAILED: ExitCode.GENERAL,
+  ARTIFACT_NOT_FOUND: ExitCode.NOT_FOUND,
+  RECEIPT_NOT_FOUND: ExitCode.NOT_FOUND,
+  ROUTE_NOT_FOUND: ExitCode.NOT_FOUND,
+  PAYLOAD_TOO_LARGE: ExitCode.USAGE,
+  UNSUPPORTED_MEDIA_TYPE: ExitCode.USAGE,
+  ORIGIN_NOT_ALLOWED: ExitCode.USAGE,
+  HOST_NOT_ALLOWED: ExitCode.USAGE,
+  API_BIND_UNSAFE: ExitCode.USAGE,
+} as const;
+
+export type ApiErrorCode = keyof typeof API_ERROR_EXIT;
+
+/** A structured refusal of the execution API. */
+export function httpApiError(code: ApiErrorCode, msg: string, suggestion?: string, data?: Record<string, unknown>): StructuredError {
+  return {
+    success: false,
+    error: msg,
+    code,
+    exitCode: API_ERROR_EXIT[code],
+    suggestion,
+    retryable: code === "REMOTE_FETCH_FAILED",
+    ...(data ? { data } : {}),
+  };
+}
+
 // ── Execution policy and shared budget ───────────────────────────────────
 
 /**

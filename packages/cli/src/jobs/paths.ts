@@ -101,3 +101,21 @@ export const POLICY_FILE = "policy.json";
 export function policyPath(stateDir: string): string {
   return join(stateDir, POLICY_FILE);
 }
+
+/** The execution API's bearer token, generated owner-only on first start and reused after (see `api/config.ts`). */
+export const API_TOKEN_FILE = "api-token";
+/** The approval token of the execution API: the only credential its approve route takes, owner-only like the API token. */
+export const API_APPROVAL_TOKEN_FILE = "api-approval-token";
+
+export function apiTokenPath(stateDir: string): string {
+  return join(stateDir, API_TOKEN_FILE);
+}
+
+export function apiApprovalTokenPath(stateDir: string): string {
+  return join(stateDir, API_APPROVAL_TOKEN_FILE);
+}
+
+/** The runtime-owned working directories of jobs and workflow runs submitted over the execution API. */
+export function workspacesDir(stateDir: string): string {
+  return join(stateDir, "workspaces");
+}

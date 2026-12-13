@@ -1,0 +1,237 @@
+/**
+ * The SDK against a real runtime: `vibe runtime start` from the built CLI
+ * (and, for a job held open, the CLI's runtime fixture on the fake provider
+ * network), each its own OS process on a fresh state directory. Nothing
+ * here stubs the server.
+ */
+
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { createClient, VibeFrameApiError, type Job } from "./index.js";
+import { runCli, sandbox, SDK_ROOT, startFixture, startRuntime, stopAll } from "./testing/runtime.js";
+
+afterEach(stopAll);
+
+const IMAGE = { provider: "mock", prompt: "a paper boat at dawn", width: 64, height: 36, output: "boat.png" };
+
+async function sha256Of(body: ReadableStream<Uint8Array>): Promise<string> {
+  const hash = createHash("sha256");
+  const reader = body.getReader();
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    hash.update(chunk.value);
+  }
+  return hash.digest("hex");
+}
+
+/** The error a promise rejects with, which must be a `VibeFrameApiError`. */
+async function apiError(promise: Promise<unknown>): Promise<VibeFrameApiError> {
+  const error = await promise.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(VibeFrameApiError);
+  return error as VibeFrameApiError;
+}
+
+describe("the SDK against a runtime from the built CLI", () => {
+  it("submits an image job on the mock provider, waits for it, downloads its artifact and reads its receipt both ways", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+
+    const capabilities = await client.capabilities.list();
+    expect(capabilities.map((capability) => capability.operation)).toContain("image.generate");
+    expect((await client.providers.list()).find((provider) => provider.id === "mock")?.operations).toContain("image.generate");
+    expect(Array.isArray(await client.models.list())).toBe(true);
+    expect(await client.operations.validate({ operation: "image.generate", params: IMAGE })).toMatchObject({ operation: "image.generate", provider: "mock" });
+    expect(await client.operations.estimate({ operation: "image.generate", params: IMAGE })).toMatchObject({ estimate: { usd: "0.00" }, refusal: null });
+
+    const submitted = await client.jobs.submit({ operation: "image.generate", params: IMAGE, idempotencyKey: "boat-1", correlationId: "order-7" });
+    expect(submitted.replay).toBe(false);
+    expect(submitted.job).toMatchObject({ operation: "image.generate", correlationId: "order-7", request: { via: "http" } });
+    const replayed = await client.jobs.submit({ operation: "image.generate", params: IMAGE, idempotencyKey: "boat-1" });
+    expect(replayed).toMatchObject({ replay: true, job: { id: submitted.job.id } });
+
+    const job = await client.jobs.wait(submitted.job.id, { timeoutMs: 30_000 });
+    expect(job.state).toBe("completed");
+    expect(job.artifacts).toHaveLength(1);
+    const [artifact] = job.artifacts;
+
+    const download = await client.artifacts.download(artifact.hash.value);
+    expect(download.mimeType).toBe("image/png");
+    expect(download.bytes).toBe(artifact.bytes);
+    expect(await sha256Of(download.body)).toBe(artifact.hash.value);
+
+    const forJob = await client.receipts.forJob(job.id);
+    expect(forJob).toMatchObject({ operation: "image.generate", status: "completed", jobId: job.id });
+    expect(forJob.outputs[0].hash.value).toBe(artifact.hash.value);
+    const byId = await client.receipts.get(forJob.executionId);
+    expect(byId).toEqual(forJob);
+    expect((await client.jobs.get(job.id)).receipt).toEqual(forJob);
+  });
+
+  it("uploads bytes as a stream and downloads the same bytes by their hash", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const bytes = new TextEncoder().encode("vibeframe sdk upload\n".repeat(4096));
+    const expected = createHash("sha256").update(bytes).digest("hex");
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < bytes.length; at += 8192) controller.enqueue(bytes.subarray(at, at + 8192));
+        controller.close();
+      },
+    });
+
+    const uploaded = await client.artifacts.upload(stream, { mimeType: "text/plain" });
+    expect(uploaded).toMatchObject({ id: expected, sha256: expected, bytes: bytes.length });
+    expect(await client.artifacts.upload(bytes)).toMatchObject({ id: expected });
+    expect(await client.artifacts.upload(new Blob([bytes]))).toMatchObject({ id: expected });
+
+    const download = await client.artifacts.download(uploaded.id);
+    expect(await sha256Of(download.body)).toBe(expected);
+    const missing = await apiError(client.artifacts.download("0".repeat(64)));
+    expect(missing).toMatchObject({ status: 404, code: "ARTIFACT_NOT_FOUND" });
+  });
+
+  it("walks every job with jobs.list pages smaller than the job count, each job once", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i += 1) ids.push((await client.jobs.submit({ operation: "image.generate", params: { ...IMAGE, prompt: `card ${i}` } })).job.id);
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await client.jobs.list({ limit: 2, ...(cursor !== undefined ? { cursor } : {}) });
+      expect(page.jobs.length).toBeLessThanOrEqual(2);
+      seen.push(...page.jobs.map((job: Job) => job.id));
+      cursor = page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor !== undefined);
+    expect(pages).toBe(3);
+    expect(seen).toEqual(ids);
+
+    for (const id of ids) await client.jobs.wait(id, { timeoutMs: 30_000 });
+    const completed = await client.jobs.list({ state: "completed" });
+    expect(completed.jobs.map((job) => job.id).sort()).toEqual([...ids].sort());
+    expect(completed.nextCursor).toBeNull();
+  });
+
+  it("throws a VibeFrameApiError with status 401 and a code for a wrong or missing token", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const wrong = await apiError(createClient({ baseUrl: runtime.apiUrl, token: "not-the-token-0123456789abcdef" }).jobs.submit({ operation: "image.generate", params: IMAGE }));
+    expect(wrong).toMatchObject({ status: 401, code: "RUNTIME_UNAUTHORIZED", retryable: false });
+    expect(wrong.message).not.toContain(runtime.apiToken);
+    const none = await apiError(createClient({ baseUrl: runtime.apiUrl }).capabilities.list());
+    expect(none).toMatchObject({ status: 401, code: "RUNTIME_UNAUTHORIZED" });
+    // Neither request reached the job store.
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    expect((await client.jobs.list()).jobs).toEqual([]);
+  });
+
+  it("throws POLICY_DENIED with status 403 and data.rule for a policy refusal, and creates no job", async () => {
+    const box = sandbox();
+    const set = await runCli(box, ["policy", "set", "--allow-operations", "media.inspect", "--state-dir", box.stateDir, "--json"]);
+    expect(set.code, set.stderr).toBe(0);
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+
+    const denied = await apiError(client.jobs.submit({ operation: "image.generate", params: IMAGE }));
+    expect(denied).toMatchObject({ status: 403, code: "POLICY_DENIED", data: { rule: "allowed_operations" } });
+    expect(denied.message.length).toBeGreaterThan(0);
+    expect((await client.jobs.list()).jobs).toEqual([]);
+  });
+
+  it("sends the approval token with jobs.approve only, and the API token with everything else", async () => {
+    const seen: Array<{ path: string; authorization: string | null }> = [];
+    const job = { id: "job-1", state: "queued" };
+    const client = createClient({
+      baseUrl: "http://127.0.0.1:9",
+      token: "api-token-0123456789abcdef",
+      approvalToken: "approval-token-0123456789abcdef",
+      fetch: async (input, init) => {
+        seen.push({ path: new URL(String(input)).pathname, authorization: new Headers(init?.headers).get("authorization") });
+        return new Response(JSON.stringify({ schemaVersion: "1", job }), { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    });
+    await client.jobs.approve("job-1");
+    await client.jobs.get("job-1");
+    await client.jobs.cancel("job-1");
+    expect(seen).toEqual([
+      { path: "/v1/jobs/job-1/approve", authorization: "Bearer approval-token-0123456789abcdef" },
+      { path: "/v1/jobs/job-1", authorization: "Bearer api-token-0123456789abcdef" },
+      { path: "/v1/jobs/job-1/cancel", authorization: "Bearer api-token-0123456789abcdef" },
+    ]);
+  });
+
+  it("is refused with APPROVAL_NOT_ALLOWED when jobs.approve sends the API token", async () => {
+    const box = sandbox();
+    const runtime = await startRuntime(box);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const { job } = await client.jobs.submit({ operation: "image.generate", params: IMAGE });
+    const refused = await apiError(client.jobs.approve(job.id));
+    expect(refused).toMatchObject({ status: 403, code: "APPROVAL_NOT_ALLOWED" });
+  });
+
+  it("throws a typed error with the status for an error body that is not JSON", async () => {
+    const error = await apiError(
+      createClient({ baseUrl: "http://127.0.0.1:9", fetch: async () => new Response("<html>bad gateway</html>", { status: 502, statusText: "Bad Gateway" }) }).jobs.get("job-1"),
+    );
+    expect(error).toMatchObject({ status: 502, code: "HTTP_ERROR", retryable: true });
+  });
+});
+
+describe("the SDK on a job held open by the runtime fixture", () => {
+  it("cancels a running job with jobs.cancel and waits for it to end cancelled", async () => {
+    const box = sandbox();
+    const gate = join(box.root, "gate");
+    const runtime = await startFixture(box, gate);
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+
+    const { job } = await client.jobs.submit({ operation: "video.generate", params: { provider: "runway", prompt: "a paper boat drifts", duration: 5, output: "clip.mp4" } });
+    // Wait until the provider holds it.
+    for await (const event of client.jobs.subscribe(job.id)) if (event.state === "waiting_external") break;
+
+    const cancelled = await client.jobs.cancel(job.id);
+    expect(["cancel_requested", "cancelled"]).toContain(cancelled.state);
+    const ended = await client.jobs.wait(job.id, { timeoutMs: 30_000 });
+    expect(ended.state).toBe("cancelled");
+    const again = await apiError(client.jobs.cancel(job.id));
+    expect(again).toMatchObject({ status: 409 });
+    writeFileSync(gate, "");
+  });
+
+  it("rejects jobs.wait with TIMEOUT when the job does not end in time, and the job keeps running", async () => {
+    const box = sandbox();
+    const runtime = await startFixture(box, join(box.root, "gate"));
+    const client = createClient({ baseUrl: runtime.apiUrl, token: runtime.apiToken });
+    const { job } = await client.jobs.submit({ operation: "video.generate", params: { provider: "runway", prompt: "a paper boat drifts", duration: 5, output: "clip.mp4" } });
+
+    const timeout = await apiError(client.jobs.wait(job.id, { timeoutMs: 500 }));
+    expect(timeout).toMatchObject({ code: "TIMEOUT", status: 0, data: { jobId: job.id } });
+    expect((await client.jobs.get(job.id)).state).not.toBe("cancelled");
+  });
+});
+
+describe("the SDK package boundary", () => {
+  it("has no dependencies, and no source file outside the tests imports the CLI or the providers", () => {
+    const pkg = JSON.parse(readFileSync(join(SDK_ROOT, "package.json"), "utf-8")) as { dependencies?: Record<string, string> };
+    expect(pkg.dependencies ?? {}).toEqual({});
+
+    const sources = (readdirSync(join(SDK_ROOT, "src"), { recursive: true }) as string[])
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+      .map((file) => join(SDK_ROOT, "src", file));
+    expect(sources.map((file) => relative(SDK_ROOT, file))).toContain(join("src", "client.ts"));
+    const forbidden = /["']@vibeframe\/(cli|ai-providers)(\/[^"']*)?["']/;
+    for (const file of sources) expect(forbidden.test(readFileSync(file, "utf-8")), relative(SDK_ROOT, file)).toBe(false);
+  });
+});

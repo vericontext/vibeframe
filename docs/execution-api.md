@@ -1,0 +1,388 @@
+---
+type: Reference
+title: "HTTP Execution API And SDK"
+description: "How to reach the VibeFrame runtime over its versioned HTTP API: starting it with the API options, the URL and the token, curl examples for capabilities, jobs, Server-Sent Events, artifacts and receipts, the security rules and their refusals, the TypeScript SDK and its example, and vibe job with --runtime-url."
+tags: [api, sdk, runtime, jobs, security]
+---
+
+# HTTP Execution API And SDK
+
+The VibeFrame runtime (`vibe runtime start`) serves a versioned HTTP API under `/v1`.
+An application can use it to discover operations, providers and models, validate and price a request, submit durable jobs, follow their events as Server-Sent Events, upload and download artifacts, and read receipts, without running the CLI.
+It answers with the same structured error codes as the CLI and the MCP tools, because the same runtime, policy and budget answer all three.
+`@vibeframe/sdk` is a typed TypeScript client for it, and the `vibe job` commands can reach a runtime by its URL too.
+
+The design and its reasons are in [ADR 0006](./adr/0006-execution-api-and-sdk.md).
+
+## Before you start
+
+The commands below run from a checkout of the repository after `pnpm install` and `pnpm build`.
+They use the built CLI through a small shell function, and keep everything in one scratch directory, so nothing is written to `~/.vibeframe`:
+
+```sh
+REPO=$PWD                       # the repository root
+SCRATCH=$(mktemp -d)            # any empty directory
+STATE=$SCRATCH/state            # the runtime's state directory
+MEDIA=$SCRATCH/media            # a directory API callers may read and write
+mkdir -p "$MEDIA" "$SCRATCH/work"
+vibe() { node "$REPO/packages/cli/dist/index.js" "$@"; }
+```
+
+An installed `vibe` that includes the execution API works the same way.
+The examples use `curl`, and `jq` to pick fields out of JSON answers.
+Every job below runs on the `mock` image provider, which is free, needs no key and makes no network request.
+
+## Start the runtime
+
+```sh
+vibe runtime start --state-dir "$STATE" --api-port 8787 --api-allow-root "$MEDIA" --json
+```
+
+Leave it running, and use a second terminal (with the same variables) for the rest.
+It prints one JSON line once it accepts requests:
+
+```text
+{"command":"runtime start","data":{"pid":89399,"host":"127.0.0.1","port":59525,"stateDir":"<scratch>/state","concurrency":4,"apiUrl":"http://127.0.0.1:8787","apiTokenFile":"<scratch>/state/api-token", ...}}
+```
+
+The API options of `vibe runtime start`:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--api-host <host>` | `127.0.0.1` | The address the API binds. |
+| `--api-port <port>` | `0` | The port; `0` picks a free one, which the ready line reports as `apiUrl`. |
+| `--api-token-file <file>` | `<state-dir>/api-token` | Where the bearer token is read from, or written to (owner-only) when missing. |
+| `--api-approval-token-file <file>` | `<state-dir>/api-approval-token` | Where the approval token, the only credential that approves a job over HTTP, is read from, or written to (owner-only) when missing. |
+| `--api-allow-root <dir>` | none | A directory an API caller's files may be read from and written to; repeat it for more. It may not hold the state directory or a token file, nor lie inside the state directory. |
+| `--api-no-auth` | off | Serve the API without a token; refused unless `--api-host` is a loopback address. |
+| `--show-api-token` | off | Print the API token in the ready line (`apiToken`); the approval token is never printed. |
+
+### The URL and the token
+
+The URL is `apiUrl` in the ready line, and `vibe runtime status --state-dir "$STATE" --json` reports it too.
+
+Every request needs `Authorization: Bearer <token>`.
+The token is `VIBEFRAME_API_TOKEN` when it is set in the runtime's environment, else the content of `--api-token-file`, else of `<state-dir>/api-token`.
+That file is created owner-only (mode 0600) on the first start and reused after, so a client configured once keeps working across restarts.
+The ready line shows the token only with `--show-api-token`.
+
+```sh
+URL=http://127.0.0.1:8787
+TOKEN=$(cat "$STATE/api-token")
+AUTH="Authorization: Bearer $TOKEN"
+```
+
+## Call the API with curl
+
+### Discovery and health
+
+Without the token, every route is refused with 401 and a structured error:
+
+```sh
+curl -i "$URL/v1/capabilities"
+```
+
+```text
+HTTP/1.1 401 Unauthorized
+VibeFrame-Schema-Version: 1
+WWW-Authenticate: Bearer realm="vibeframe"
+...
+{"schemaVersion":"1","error":{"code":"RUNTIME_UNAUTHORIZED","message":"The runtime refused the request: missing or wrong bearer token.", ...}}
+```
+
+With the token:
+
+```sh
+curl -s -H "$AUTH" "$URL/v1/capabilities" | jq '[.capabilities[].operation]'
+curl -s -H "$AUTH" "$URL/v1/providers" | jq '[.providers[].id]'
+curl -s -H "$AUTH" "$URL/v1/models" | jq '.models[0]'
+curl -s -H "$AUTH" "$URL/v1/health" | jq '{status, version, stateDir}'
+```
+
+### Validate and estimate
+
+```sh
+REQ='{"operation":"image.generate","params":{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"boat.png"}}'
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$REQ" "$URL/v1/operations/validate" | jq .validated.decision
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$REQ" "$URL/v1/operations/estimate" | jq .estimate.estimate
+```
+
+Neither creates a job or writes a file; the mock estimate is exactly `"0.00"`.
+
+### Submit a job and read it back
+
+```sh
+JOB=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: guide-boat-1" \
+  -d '{"operation":"image.generate","params":{"provider":"mock","prompt":"a paper boat","width":640,"height":360,"output":"boat.png"},"correlationId":"order-42"}' \
+  "$URL/v1/jobs" | jq -r .job.id)
+curl -s -H "$AUTH" "$URL/v1/jobs/$JOB" | jq '{state: .job.state, correlationId: .job.correlationId, sha256: .job.artifacts[0].hash.value}'
+```
+
+A new job is answered with 201 and `replay: false`.
+Sending the same request with the same `Idempotency-Key` again returns the same job with 200 and `replay: true`, and the same key with a different request is refused with 409 `IDEMPOTENCY_CONFLICT`.
+The key can also go in the body as `idempotencyKey`.
+`correlationId` is your own reference; it is kept on the job and returned by job get and job list.
+
+The job runs in a runtime-owned workspace, `<state-dir>/workspaces/<id>`, so a relative `output` such as `boat.png` lands there, not in your directory.
+To write into an allowed root instead, send an absolute `cwd` inside it:
+
+```sh
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"operation\":\"image.generate\",\"params\":{\"provider\":\"mock\",\"prompt\":\"into the root\",\"width\":64,\"height\":64,\"output\":\"root.png\"},\"cwd\":\"$MEDIA\"}" \
+  "$URL/v1/jobs" | jq .job.state
+ls "$MEDIA"
+```
+
+List jobs a page at a time; pass `nextCursor` back as `cursor` until it is `null`:
+
+```sh
+curl -s -H "$AUTH" "$URL/v1/jobs?limit=1" | jq '{ids: [.jobs[].id], nextCursor}'
+curl -s -H "$AUTH" "$URL/v1/jobs?state=completed" | jq '[.jobs[].id]'
+```
+
+`limit` is 1 to 200 (default 50), and `state` takes one state or several separated by commas.
+
+Cancel and retry are `POST /v1/jobs/{id}/cancel` and `/retry`.
+On a job that is already completed, they are refused with 409 and the reason:
+
+```sh
+curl -s -X POST -H "$AUTH" "$URL/v1/jobs/$JOB/cancel" | jq .error.code    # "JOB_ALREADY_TERMINAL"
+```
+
+### Approve a job
+
+`POST /v1/jobs/{id}/approve` approves a job that waits for approval, and takes only the approval token, a second token the runtime keeps beside the API token.
+It is `VIBEFRAME_API_APPROVAL_TOKEN` when set, else the content of `--api-approval-token-file`, else of `<state-dir>/api-approval-token`, created owner-only on the first start like the API token.
+The approval token opens no other route, and the API token cannot approve, so you can hand an agent or a script the API token without letting it clear its own spend:
+
+```sh
+APPROVE="Authorization: Bearer $(cat "$STATE/api-approval-token")"
+curl -s -X POST -H "$AUTH" "$URL/v1/jobs/$JOB/approve" | jq .error.code      # "APPROVAL_NOT_ALLOWED"
+curl -s -X POST -H "$APPROVE" "$URL/v1/jobs/$JOB/approve" | jq .job.policy.approvedBy.via   # "http"
+```
+
+The job records `approvedBy.via: "http"`.
+Keep the approval token with the person or the interface that approves.
+On a runtime started with `--api-no-auth` there is no approval token, and nothing approves over HTTP: approve with `vibe job approve <id>`.
+An agent over MCP cannot approve at all.
+
+### Follow a job's events
+
+`GET /v1/jobs/{id}/events` is a Server-Sent Events stream.
+Each frame's `id` is the event's `seq`, and the stream ends once the job is completed, failed or cancelled:
+
+```sh
+curl -s -N -H "$AUTH" "$URL/v1/jobs/$JOB/events"
+```
+
+```text
+id: 1
+event: created
+data: {"seq":1,"jobId":"job_...","type":"created","state":"queued",...}
+
+id: 2
+event: transition
+data: {"seq":2,"jobId":"job_...","type":"transition","state":"running",...}
+
+id: 3
+event: transition
+data: {"seq":3,"jobId":"job_...","type":"transition","state":"completed",...}
+```
+
+To resume after a dropped connection, send the last id you received; the stream starts with the event after it:
+
+```sh
+curl -s -N -H "$AUTH" -H "Last-Event-ID: 2" "$URL/v1/jobs/$JOB/events"
+```
+
+`?lastEventId=2` does the same for clients that cannot set the header.
+Ids are store-wide sequence numbers, so one job's ids increase but can skip numbers; compare them, never count them.
+Closing the stream never cancels the job.
+With `Accept: application/json` the same route returns the events once as a list:
+
+```sh
+curl -s -H "$AUTH" -H "Accept: application/json" "$URL/v1/jobs/$JOB/events?lastEventId=1" | jq '[.events[].seq]'
+```
+
+### Download the output and read the receipt
+
+An artifact's id is the sha256 of its bytes:
+
+```sh
+SHA=$(curl -s -H "$AUTH" "$URL/v1/jobs/$JOB" | jq -r '.job.artifacts[0].hash.value')
+curl -s -H "$AUTH" -o "$SCRATCH/work/boat.png" "$URL/v1/artifacts/$SHA"
+shasum -a 256 "$SCRATCH/work/boat.png"     # the same hash (sha256sum on Linux)
+curl -s -H "$AUTH" "$URL/v1/jobs/$JOB/receipt" | jq '{operation: .receipt.operation, status: .receipt.status}'
+EXEC=$(curl -s -H "$AUTH" "$URL/v1/jobs/$JOB/receipt" | jq -r .receipt.executionId)
+curl -s -H "$AUTH" "$URL/v1/receipts/$EXEC" | jq .receipt.status
+```
+
+An unknown artifact or receipt id is a 404 with `ARTIFACT_NOT_FOUND` or `RECEIPT_NOT_FOUND`.
+
+### Upload and import artifacts
+
+Upload streams the request body into the runtime's artifact store and answers with its reference:
+
+```sh
+curl -s -X POST -H "$AUTH" -H "Content-Type: image/png" --data-binary @"$SCRATCH/work/boat.png" "$URL/v1/artifacts" | jq .artifact
+```
+
+A job's input parameter may name the `path` the answer gives.
+An upload larger than the runtime's limit is refused with 413 `PAYLOAD_TOO_LARGE`, and nothing is stored.
+
+Import puts a file into the store from a path inside an allowed root (absolute, or relative to a root), or from a public `http` or `https` URL:
+
+```sh
+cp "$SCRATCH/work/boat.png" "$MEDIA/still.png"
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d '{"path":"still.png"}' "$URL/v1/artifacts/import" | jq .artifact.id
+```
+
+### Workflows
+
+`POST /v1/workflows/validate`, `/estimate` and `/execute` take a workflow definition (the format of [the workflow page](./workflows.md)) as JSON, with optional `inputs`, and the run executes in the runtime's orchestrator:
+
+```sh
+cat > "$SCRATCH/work/wf.json" <<'EOF'
+{"definition":{"version":1,"name":"one-still","steps":[{"id":"still","operation":"image.generate","params":{"provider":"mock","prompt":"a lighthouse","width":640,"height":360,"output":"still.png"}}]}}
+EOF
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @"$SCRATCH/work/wf.json" "$URL/v1/workflows/estimate" | jq .estimate.totalUsd
+RUN=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" --data-binary @"$SCRATCH/work/wf.json" "$URL/v1/workflows/execute" | jq -r .run.id)
+curl -s -H "$AUTH" "$URL/v1/workflows/runs/$RUN" | jq .run.status
+```
+
+A workflow's approval steps are approved at the CLI with `vibe workflow approve <runId> --state-dir "$STATE"`; there is no HTTP route for that.
+
+## Security
+
+- The API binds `127.0.0.1` by default and needs the token on every route, and the approve route needs the approval token instead.
+  `--api-no-auth` is accepted only on a loopback host; anything else is refused before the runtime binds or takes its lock:
+
+  ```sh
+  vibe runtime start --state-dir "$SCRATCH/other" --api-host 0.0.0.0 --api-no-auth --json; echo "exit $?"
+  ```
+
+  It prints `API_BIND_UNSAFE` and exits 2, and nothing listens.
+- The API is plain HTTP.
+  If you bind a non-loopback address, put it behind TLS (a reverse proxy) or on a private network you trust: otherwise the token crosses the network in clear text.
+- Files an API caller names (a job's file parameters, a `cwd`, an import `path`) must stay inside the job's workspace, the artifact store (inputs only), or a directory given with `--api-allow-root`, after `..` and symlinks are resolved.
+- Remote URLs must be `http` or `https` and reach only public addresses, at every redirect.
+- The API serves programs, not web pages: a request with an `Origin` header is refused with 403 `ORIGIN_NOT_ALLOWED`, a JSON body must be sent as `application/json` (415 `UNSUPPORTED_MEDIA_TYPE` otherwise), and on a runtime without a token a `Host` that is not `localhost`, `127.x.x.x` or `[::1]` is refused with 403 `HOST_NOT_ALLOWED`.
+  So a page open in your browser cannot submit jobs to the runtime or read its answers, even through DNS rebinding.
+- Provider keys and the tokens are replaced with `[REDACTED]` in every response, event stream frame and runtime log line.
+
+These three requests are refused, and nothing is read, fetched, run or stored:
+
+```sh
+# A path outside the allowed roots: 403 PATH_NOT_ALLOWED
+curl -s -w '\n%{http_code}\n' -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"path":"/etc/hosts"}' "$URL/v1/artifacts/import"
+curl -s -w '\n%{http_code}\n' -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"operation":"image.generate","params":{"provider":"mock","prompt":"x","width":64,"height":64,"output":"../../escape.png"}}' "$URL/v1/jobs"
+
+# A private URL (the cloud metadata address): 403 URL_NOT_ALLOWED, no request sent
+curl -s -w '\n%{http_code}\n' -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"url":"http://169.254.169.254/latest/meta-data/"}' "$URL/v1/artifacts/import"
+
+# An unsupported schema version: 400 SCHEMA_VERSION_UNSUPPORTED
+curl -s -w '\n%{http_code}\n' -H "$AUTH" -H "VibeFrame-Schema-Version: 2" "$URL/v1/capabilities"
+```
+
+The version refusal names both versions in its data: `{"requested":"2","supported":["1"]}`.
+A body's `schemaVersion` is checked the same way, and a request that states no version is served at version `1`.
+
+## Errors
+
+Every error body is `{"schemaVersion":"1","error":{"code","message","suggestion","retryable","exitCode","data"}}`, with the same `code` and `data` the CLI prints and the MCP tools return.
+The HTTP status follows the code:
+
+| Status | Codes |
+| --- | --- |
+| 400 | `USAGE_ERROR`, `SCHEMA_VERSION_UNSUPPORTED`, workflow validation errors |
+| 401 | `RUNTIME_UNAUTHORIZED`, also for the approval token on a route other than approve |
+| 402 | `BUDGET_EXCEEDED`, `WORKFLOW_BUDGET_EXCEEDED` |
+| 403 | `POLICY_DENIED` (with `data.rule`), `APPROVAL_NOT_ALLOWED`, `PATH_NOT_ALLOWED`, `URL_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED` |
+| 404 | `JOB_NOT_FOUND`, `ARTIFACT_NOT_FOUND`, `RECEIPT_NOT_FOUND`, `ROUTE_NOT_FOUND`, and other `*_NOT_FOUND` codes |
+| 405 | `ROUTE_NOT_FOUND` for a known path with another method, with an `Allow` header |
+| 409 | `IDEMPOTENCY_CONFLICT`, and a job in a state that does not allow the action |
+| 413 | `PAYLOAD_TOO_LARGE` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` |
+| 502 | `REMOTE_FETCH_FAILED` (retryable) |
+| 500 | anything else |
+
+ADR 0006 lists every code.
+
+## The TypeScript SDK
+
+`packages/sdk` is `@vibeframe/sdk`: a client with no dependencies that uses the platform's `fetch`, for Node 20 or later.
+It is not published to npm; use it from this workspace.
+Its README (`packages/sdk/README.md`) lists every call.
+
+```ts
+import { createClient, VibeFrameApiError } from "@vibeframe/sdk";
+
+const client = createClient({ baseUrl: process.env.VIBEFRAME_RUNTIME_URL!, token: process.env.VIBEFRAME_RUNTIME_TOKEN });
+const { job } = await client.jobs.submit({
+  operation: "image.generate",
+  params: { provider: "mock", prompt: "a paper boat", width: 640, height: 360, output: "boat.png" },
+});
+const done = await client.jobs.wait(job.id);
+const image = await client.artifacts.download(done.artifacts[0].hash.value);
+const receipt = await client.receipts.forJob(done.id);
+```
+
+`jobs.approve(id)` sends the approval token, so a client that approves is created with `approvalToken` as well; without it, the runtime refuses the approval with `APPROVAL_NOT_ALLOWED`.
+`jobs.subscribe(id, { lastEventId })` yields a job's events and reconnects a dropped stream from the last seq it yielded, never yielding one twice.
+Every refusal is thrown as a `VibeFrameApiError` with `code`, `status`, `message`, `retryable`, `suggestion` and `data`.
+
+### Run the example
+
+`packages/sdk/examples/generate-image.mjs` submits `image.generate` on the mock provider, waits for the job, downloads the image to the file you name, and prints the receipt as JSON.
+With the runtime from above still running, from the repository root:
+
+```sh
+VIBEFRAME_RUNTIME_URL=$URL VIBEFRAME_RUNTIME_TOKEN=$TOKEN \
+  node packages/sdk/examples/generate-image.mjs "$SCRATCH/work/example.png" > "$SCRATCH/work/receipt.json"
+jq '{operation, status, sha256: .outputs[0].hash.value}' "$SCRATCH/work/receipt.json"
+shasum -a 256 "$SCRATCH/work/example.png"
+```
+
+It exits 0, the receipt says `"operation": "image.generate"` and `"status": "completed"`, and the file's sha256 equals the receipt's output hash.
+With a wrong token it prints `RUNTIME_UNAUTHORIZED: ...` on stderr and exits 1.
+
+## The CLI against a runtime URL
+
+`vibe job submit`, `inspect`, `list`, `events`, `cancel` and `retry` take `--runtime-url <url>` and `--runtime-token <token>`, or the environment variables `VIBEFRAME_RUNTIME_URL` and `VIBEFRAME_RUNTIME_TOKEN`.
+`VIBEFRAME_RUNTIME_TOKEN` is sent only to `VIBEFRAME_RUNTIME_URL`: a URL given with `--runtime-url` gets a token only from `--runtime-token`, so a token set for one runtime never reaches a host a flag names.
+They then talk to that runtime over HTTP and read no local state directory or lock file, and their JSON output has the same shape as the local commands, plus `runtimeUrl`:
+
+```sh
+export VIBEFRAME_RUNTIME_URL=$URL
+export VIBEFRAME_RUNTIME_TOKEN=$TOKEN      # keeps the token out of the process list
+vibe job submit image.generate \
+  --params '{"provider":"mock","prompt":"from the cli","width":640,"height":360,"output":"cli.png"}' --wait --json | jq '.data.job.state'
+vibe job list --json | jq '.data.jobs | length'
+vibe job events "$JOB" --json | jq '[.data.events[].seq]'
+```
+
+A relative `output` resolves in the runtime's job workspace, not in your directory.
+A wrong or missing token exits 1 with `RUNTIME_UNAUTHORIZED`, and a URL where nothing listens is `RUNTIME_NOT_RUNNING`.
+`--runtime-url` and `--state-dir` together are a usage error.
+Without a URL the commands behave as before.
+`vibe job approve` and `vibe job reject` stay local.
+
+## The OpenAPI document
+
+`packages/cli/schemas/api/openapi.json` is the OpenAPI 3.1 document of every route.
+It is generated from the runtime's route table with `pnpm gen:openapi`, and a test fails when it differs from the routes the runtime serves.
+
+## Stop the runtime
+
+Press Ctrl-C in its terminal.
+Running jobs reach a safe point first, and open event streams end without cancelling anything.
+
+## What was verified
+
+Everything on this page was exercised against the mock provider, the fake provider network used by the tests, and loopback sockets on one machine.
+Nothing here was verified against a live provider or a runtime on a real remote host.
+The tests behind each claim are listed in [the M5 section of the implementation status](./development/implementation-status.md#m5-the-http-execution-api-and-sdk).

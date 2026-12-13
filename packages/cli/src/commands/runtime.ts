@@ -7,11 +7,21 @@
  * one ready line (one JSON line with --json) once it accepts requests. A
  * second runtime on the same state directory is refused with
  * `RUNTIME_ALREADY_RUNNING`. `status` answers without a runtime.
+ *
+ * `start` also serves the HTTP execution API (`/v1`), by default on
+ * 127.0.0.1 and an ephemeral port behind a bearer token; the ready line
+ * carries its URL (`apiUrl`), and the token itself only with
+ * `--show-api-token`. Approving over HTTP takes the separate approval
+ * token, which the ready line names only by its file. A non-loopback
+ * `--api-host` with `--api-no-auth` is refused with `API_BIND_UNSAFE`
+ * before anything binds.
  */
 
 import { Command } from "commander";
 import chalk from "chalk";
 
+import { API_APPROVAL_TOKEN_ENV, API_TOKEN_ENV, ApiConfigError, DEFAULT_API_HOST } from "../api/config.js";
+import { API_APPROVAL_TOKEN_FILE, API_TOKEN_FILE } from "../jobs/paths.js";
 import { applyTiers } from "./_shared/cost-tier.js";
 import { exitWithError, failureFromError, isJsonMode, jobError, outputSuccess, usageError } from "./output.js";
 import { RuntimeAlreadyRunningError } from "../jobs/lock.js";
@@ -28,6 +38,10 @@ function positiveInteger(flag: string, raw: string | number | undefined, fallbac
   return value;
 }
 
+function collectRoot(value: string, previous: string[] | undefined): string[] {
+  return [...(previous ?? []), value];
+}
+
 function statusHint(stateDir: string, explicit: boolean): string {
   return `Check it with: vibe runtime status${explicit ? ` --state-dir ${stateDir}` : ""}`;
 }
@@ -42,9 +56,26 @@ and on start resumes or reconciles what a stopped runtime left in flight.
 Clients reach it over 127.0.0.1 with a per-runtime token kept in the
 owner-only state directory.
 
+The runtime also serves the HTTP execution API under /v1 (default
+${DEFAULT_API_HOST} on an ephemeral port; the ready line prints apiUrl).
+Every request needs "Authorization: Bearer <token>". The token is
+${API_TOKEN_ENV} when set, else the content of --api-token-file, else of
+<state-dir>/${API_TOKEN_FILE}, which is generated owner-only (0600) on the
+first start and reused after. --api-no-auth turns the token off and is
+refused (API_BIND_UNSAFE) unless --api-host is a loopback address.
+Approving a job over HTTP takes a second token, the approval token:
+${API_APPROVAL_TOKEN_ENV} when set, else --api-approval-token-file, else
+<state-dir>/${API_APPROVAL_TOKEN_FILE}, made the same way. It opens no other
+route, so hand an agent the API token and it cannot approve its own spend;
+--show-api-token never prints it, and without auth nothing approves over
+HTTP. A request from a web page (one with an Origin header) is refused. An API
+job's files stay in its runtime workspace, the artifact store, and the
+directories given with --api-allow-root.
+
 Examples:
   $ vibe runtime start
   $ vibe runtime start --state-dir ./.vibe-runtime --concurrency 2 --json
+  $ vibe runtime start --api-port 8787 --api-allow-root ./media
   $ vibe runtime status --json
 `);
 
@@ -54,7 +85,28 @@ runtimeCommand
   .option("--state-dir <dir>", STATE_DIR_HELP)
   .option("--concurrency <n>", `How many jobs run at once (default ${DEFAULT_CONCURRENCY})`)
   .option("--poll-interval <ms>", `How often queued jobs start and waiting jobs are polled, in ms (default ${DEFAULT_POLL_INTERVAL_MS})`)
-  .action(async (options: { stateDir?: string; concurrency?: string | number; pollInterval?: string | number }) => {
+  .option("--api-host <host>", `Address the HTTP execution API binds (default ${DEFAULT_API_HOST})`)
+  .option("--api-port <port>", "Port of the HTTP execution API (default 0: an ephemeral port)")
+  .option("--api-token-file <file>", `File holding the API bearer token, created owner-only when missing (default <state-dir>/${API_TOKEN_FILE}; ${API_TOKEN_ENV} wins)`)
+  .option(
+    "--api-approval-token-file <file>",
+    `File holding the approval token, the only credential that approves over HTTP, created owner-only when missing (default <state-dir>/${API_APPROVAL_TOKEN_FILE}; ${API_APPROVAL_TOKEN_ENV} wins)`,
+  )
+  .option("--api-allow-root <dir>", "Directory an API caller's files may be read from and written to (repeatable)", collectRoot)
+  .option("--api-no-auth", "Serve the API without a token; refused unless --api-host is a loopback address")
+  .option("--show-api-token", "Print the API token in the ready line (never the approval token)")
+  .action(async (options: {
+    stateDir?: string;
+    concurrency?: string | number;
+    pollInterval?: string | number;
+    apiHost?: string;
+    apiPort?: string;
+    apiTokenFile?: string;
+    apiApprovalTokenFile?: string;
+    apiAllowRoot?: string[];
+    apiNoAuth?: boolean;
+    showApiToken?: boolean;
+  }) => {
     const startedAt = Date.now();
     const concurrency = positiveInteger("--concurrency", options.concurrency, DEFAULT_CONCURRENCY);
     const pollIntervalMs = positiveInteger("--poll-interval", options.pollInterval, DEFAULT_POLL_INTERVAL_MS);
@@ -67,8 +119,17 @@ runtimeCommand
         concurrency,
         pollIntervalMs,
         log: (message) => process.stderr.write(`[runtime] ${message}\n`),
+        api: {
+          ...(options.apiHost !== undefined ? { host: options.apiHost } : {}),
+          ...(options.apiPort !== undefined ? { port: /^\d+$/.test(options.apiPort) ? Number(options.apiPort) : NaN } : {}),
+          ...(options.apiTokenFile !== undefined ? { tokenFile: options.apiTokenFile } : {}),
+          ...(options.apiApprovalTokenFile !== undefined ? { approvalTokenFile: options.apiApprovalTokenFile } : {}),
+          ...(options.apiAllowRoot !== undefined ? { allowedRoots: options.apiAllowRoot } : {}),
+          auth: options.apiNoAuth !== true,
+        },
       });
     } catch (error) {
+      if (error instanceof ApiConfigError) exitWithError(error.failure);
       if (error instanceof RuntimeAlreadyRunningError) {
         exitWithError(
           jobError(
@@ -90,6 +151,10 @@ runtimeCommand
       concurrency,
       pollIntervalMs,
       recovery: runtime.recovery,
+      apiUrl: runtime.api.url,
+      ...(runtime.api.tokenFile !== null ? { apiTokenFile: runtime.api.tokenFile } : {}),
+      ...(runtime.api.approvalTokenFile !== null ? { apiApprovalTokenFile: runtime.api.approvalTokenFile } : {}),
+      ...(options.showApiToken && runtime.api.token !== null ? { apiToken: runtime.api.token } : {}),
     };
     if (isJsonMode()) {
       // One line, so a supervisor reading the first line of stdout gets the whole envelope.
@@ -101,6 +166,19 @@ runtimeCommand
       console.log(
         `${chalk.green("Runtime ready")}  pid ${runtime.pid}  ${runtime.host}:${runtime.port}  ${runtime.stateDir}  concurrency ${concurrency}${recovered > 0 ? `  recovered ${recovered} job(s)` : ""}`,
       );
+      const auth =
+        runtime.api.token === null
+          ? "no token"
+          : runtime.api.tokenFile !== null
+            ? `token in ${runtime.api.tokenFile}`
+            : `token from ${API_TOKEN_ENV}`;
+      const approval =
+        runtime.api.approvalToken === null
+          ? "nothing approves over HTTP"
+          : runtime.api.approvalTokenFile !== null
+            ? `approval token in ${runtime.api.approvalTokenFile}`
+            : `approval token from ${API_APPROVAL_TOKEN_ENV}`;
+      console.log(`  API ${runtime.api.url}  ${auth}  ${approval}${options.showApiToken && runtime.api.token !== null ? `  token ${runtime.api.token}` : ""}`);
     }
 
     const signal = await new Promise<NodeJS.Signals>((resolve) => {
@@ -136,7 +214,9 @@ runtimeCommand
       return;
     }
     if (status.running) {
-      console.log(`${chalk.green("Runtime running")}  pid ${status.pid}${status.port !== undefined ? `  port ${status.port}` : ""}  ${status.stateDir}`);
+      console.log(
+        `${chalk.green("Runtime running")}  pid ${status.pid}${status.port !== undefined ? `  port ${status.port}` : ""}${status.apiUrl !== undefined ? `  API ${status.apiUrl}` : ""}  ${status.stateDir}`,
+      );
     } else {
       console.log(`${chalk.yellow("No runtime running")} on ${status.stateDir}.`);
       if (status.startHint) console.log(chalk.dim(`  Start one with: ${status.startHint}`));

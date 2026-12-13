@@ -2511,6 +2511,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job cancel --describe 1
         "description": "Job id",
         "type": "string",
       },
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "type": "string",
+      },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
         "type": "string",
@@ -2541,6 +2549,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job events --describe 1
         "description": "Job id",
         "type": "string",
       },
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "type": "string",
+      },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
         "type": "string",
@@ -2567,6 +2583,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job inspect --describe 
         "description": "Job id",
         "type": "string",
       },
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "type": "string",
+      },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
         "type": "string",
@@ -2589,6 +2613,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job list --describe 1`]
   "note": "Durable job listing; no runtime needed.",
   "parameters": {
     "properties": {
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "type": "string",
+      },
       "state": {
         "description": "Only jobs in this state, e.g. queued, waiting_external, completed",
         "type": "string",
@@ -2650,6 +2682,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job retry --describe 1`
         "description": "Job id",
         "type": "string",
       },
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir",
+        "type": "string",
+      },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",
         "type": "string",
@@ -2682,6 +2722,14 @@ exports[`CLI --describe schemas (drift detection) > vibe job submit --describe 1
       },
       "params": {
         "description": "Operation parameters as a JSON object",
+        "type": "string",
+      },
+      "runtimeToken": {
+        "description": "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url",
+        "type": "string",
+      },
+      "runtimeUrl": {
+        "description": "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir. A relative output in --params then resolves in the runtime's job workspace, not this directory",
         "type": "string",
       },
       "stateDir": {
@@ -3463,6 +3511,30 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
   "note": "Foreground local runtime that runs durable jobs.",
   "parameters": {
     "properties": {
+      "apiAllowRoot": {
+        "description": "Directory an API caller's files may be read from and written to (repeatable)",
+        "type": "string",
+      },
+      "apiApprovalTokenFile": {
+        "description": "File holding the approval token, the only credential that approves over HTTP, created owner-only when missing (default <state-dir>/api-approval-token; VIBEFRAME_API_APPROVAL_TOKEN wins)",
+        "type": "string",
+      },
+      "apiHost": {
+        "description": "Address the HTTP execution API binds (default 127.0.0.1)",
+        "type": "string",
+      },
+      "apiNoAuth": {
+        "description": "Serve the API without a token; refused unless --api-host is a loopback address",
+        "type": "boolean",
+      },
+      "apiPort": {
+        "description": "Port of the HTTP execution API (default 0: an ephemeral port)",
+        "type": "string",
+      },
+      "apiTokenFile": {
+        "description": "File holding the API bearer token, created owner-only when missing (default <state-dir>/api-token; VIBEFRAME_API_TOKEN wins)",
+        "type": "string",
+      },
       "concurrency": {
         "description": "How many jobs run at once (default 4)",
         "type": "number",
@@ -3470,6 +3542,10 @@ exports[`CLI --describe schemas (drift detection) > vibe runtime start --describ
       "pollInterval": {
         "description": "How often queued jobs start and waiting jobs are polled, in ms (default 5000)",
         "type": "number",
+      },
+      "showApiToken": {
+        "description": "Print the API token in the ready line (never the approval token)",
+        "type": "boolean",
       },
       "stateDir": {
         "description": "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)",

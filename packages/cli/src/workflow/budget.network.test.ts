@@ -133,10 +133,14 @@ describe("a workflow budget", () => {
     if (!started.success) throw new Error(`${started.failure.code}: ${started.failure.error}`);
     const runId = started.run.id;
     // One step holds its reservation at the provider; the other was refused before any request.
+    // The refusal can be recorded before the held step's request is sent (it reserves at submit,
+    // and sends once dispatched), so wait for both: the refusal, and the held step's job at the provider.
     const stopping = await until(() => {
       const run = h!.record(runId);
-      return run.error?.code === "WORKFLOW_BUDGET_EXCEEDED" ? run : undefined;
-    }, "the budget to refuse one step");
+      if (run.error?.code !== "WORKFLOW_BUDGET_EXCEEDED") return undefined;
+      const held = Object.values(run.steps).some((step) => step.jobId !== undefined && h!.runtime.store.getJob(step.jobId)?.state === "waiting_external");
+      return held ? run : undefined;
+    }, "the budget to refuse one step while the other waits at the provider");
     expect(stopping.status).toBe("running");
     expect(h.sim.counts.grok.submits).toBe(1);
     expect(ledger(h, runId, budget)).toEqual({ limit: budget, reserved: formatUsd(per), settled: "0.00", remaining: formatUsd(per / 2n) });

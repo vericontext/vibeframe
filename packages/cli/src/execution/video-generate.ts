@@ -29,7 +29,7 @@ import { resolveProvider } from "../utils/provider-resolver.js";
 import { detectFileMime, mimeForExtension } from "./artifacts.js";
 import { IMAGE_OUTPUT_TYPES } from "./capabilities.js";
 import type { ExecutionContext, ParameterSchema, ProviderDescriptor } from "./contract.js";
-import { existingOutput, resolveFileParam } from "./execute.js";
+import { existingOutput, resolveFileParam, takeCommandFor } from "./execute.js";
 
 /** The video types video.generate writes. */
 export const VIDEO_OUTPUT_TYPES = ["video/mp4", "video/quicktime"];
@@ -285,7 +285,7 @@ export async function planVideoGenerate(
         negative: request.negativePrompt,
         ...(image ? { image } : {}),
         wait: false,
-        take: { via: ctx.via, command: ctx.via === "mcp" ? "job_submit" : "job submit", cwd: ctx.cwd },
+        take: { via: ctx.via, command: takeCommandFor(ctx.via, "job submit", "job_submit"), cwd: ctx.cwd },
         ...(apiKey ? { apiKey } : {}),
       },
       ...(output ? { output, outputMimeType } : {}),

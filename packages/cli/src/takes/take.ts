@@ -31,7 +31,7 @@ export const TAKE_SCHEMA_VERSION = "1";
 export type TakeKind = "video" | "image" | "audio";
 export type TakeOperation = "generate" | "edit" | "extend";
 export type TakeStatus = "completed" | "failed" | "submitted";
-export type TakeVia = "cli" | "mcp" | "pipeline" | "build";
+export type TakeVia = "cli" | "mcp" | "http" | "pipeline" | "build";
 
 /**
  * The per-beat slots a project build fills. A take made for a slot names it

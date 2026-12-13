@@ -102,9 +102,15 @@ export interface ExecutionRequest {
 export interface ExecutionContext {
   /** Relative paths in the request resolve against this directory. */
   cwd: string;
-  via: "cli" | "mcp";
+  via: "cli" | "mcp" | "http";
   /** The runtime state directory whose `policy.json` governs the request. Default: `resolveStateDir()`. */
   stateDir?: string;
+  /**
+   * For an `http` caller: the directories, besides `cwd` (the job
+   * workspace) and, for inputs, the artifact store, that its file
+   * parameters may name. Ignored for other callers.
+   */
+  allowedRoots?: string[];
   /** The number of the attempt about to start (the first is 1), for the policy's maximum attempts. Omitted outside a job. */
   attempts?: number;
 }

@@ -95,7 +95,7 @@
               "additionalProperties": false,
               "required": ["via", "at"],
               "properties": {
-                "via": { "enum": ["cli", "mcp"] },
+                "via": { "enum": ["cli", "mcp", "http"] },
                 "at": { "type": "string", "minLength": 1 }
               }
             }

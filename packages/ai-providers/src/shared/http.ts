@@ -1,8 +1,9 @@
 /**
  * The one way providers talk HTTP: retries on rate limits and transient
  * server errors, honours `Retry-After`, and turns every failure into a
- * classified `ProviderError` that never carries the API key.
- * `withSingleAttempt` turns the retries off for one call tree, and
+ * classified `ProviderError` that never carries the API key: the request's
+ * own credential values are stripped from its message and code, even when
+ * the provider echoes them back. `withSingleAttempt` turns the retries off for one call tree, and
  * `fetchDeclaredBytes` downloads with the size and digest the server declared.
  */
 
@@ -74,6 +75,63 @@ export function parseErrorBody(body: string): { message: string; code?: string }
   }
 }
 
+/** What a stripped credential value is replaced with. */
+export const REDACTED_CREDENTIAL = "[REDACTED]";
+/** Shorter values are not treated as credentials: stripping them would mangle ordinary text. */
+const MIN_CREDENTIAL_LENGTH = 8;
+/** Header and query parameter names that carry a credential. */
+const CREDENTIAL_NAME = /key|token|secret|signature|password/i;
+
+/**
+ * The credential values a request carries: the `Authorization` header's
+ * value without its scheme (and the whole value), every header whose name
+ * says it holds a key, token or secret, and the query parameters of the
+ * URL named that way (`key`, `api_key`, `access_token`, ...). Each in its
+ * raw and URL-encoded form, longest first.
+ */
+export function credentialValues(url: string, init: RequestInit = {}): string[] {
+  const values = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    const trimmed = value?.trim();
+    if (!trimmed || trimmed.length < MIN_CREDENTIAL_LENGTH) return;
+    values.add(trimmed);
+    const encoded = encodeURIComponent(trimmed);
+    if (encoded !== trimmed) values.add(encoded);
+  };
+  let headers: Headers;
+  try {
+    headers = new Headers(init.headers);
+  } catch {
+    headers = new Headers();
+  }
+  headers.forEach((value, name) => {
+    if (name === "authorization" || name === "proxy-authorization") {
+      add(value);
+      const at = value.trim().indexOf(" ");
+      if (at > 0) add(value.trim().slice(at + 1));
+    } else if (CREDENTIAL_NAME.test(name)) {
+      add(value);
+    }
+  });
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.forEach((value, name) => {
+      if (CREDENTIAL_NAME.test(name)) add(value);
+    });
+    add(decodeURIComponent(parsed.password));
+  } catch {
+    // Not a URL: `fetch` refuses it before anything is sent, and there is no query to read.
+  }
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+/** `text` with every value in `secrets` replaced by `REDACTED_CREDENTIAL`. */
+function scrub(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) out = out.split(secret).join(REDACTED_CREDENTIAL);
+  return out;
+}
+
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
@@ -98,6 +156,8 @@ export async function providerRequest(
   const parse = options.parseError ?? parseErrorBody;
   const method = (init.method ?? "GET").toUpperCase();
   const where = `${method} ${new URL(url).pathname}`;
+  // A provider may echo the key it was sent (an "invalid key: sk-..." body); it never reaches an error.
+  const secrets = credentialValues(url, init);
 
   for (let attempt = 1; ; attempt++) {
     let response: Response;
@@ -112,13 +172,15 @@ export async function providerRequest(
       throw new ProviderError({
         kind: timedOut ? "timeout" : "network",
         provider,
-        message: `${where} failed: ${error instanceof Error ? error.message : String(error)}`,
+        message: scrub(`${where} failed: ${error instanceof Error ? error.message : String(error)}`, secrets),
       });
     }
 
     if (response.ok) return response;
 
-    const { message, code } = parse(await response.text());
+    const parsed = parse(await response.text());
+    const message = scrub(parsed.message, secrets);
+    const code = parsed.code === undefined ? undefined : scrub(parsed.code, secrets);
     const full = `${where} -> ${response.status}: ${message}`;
     const kind = options.classify?.({ status: response.status, message, code });
     const error = kind

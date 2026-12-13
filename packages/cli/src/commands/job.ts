@@ -7,6 +7,14 @@
  * only writer. `inspect`, `list`, and `events` read the job store directly,
  * so they answer with or without a runtime and say so when a job is not
  * finished and nothing will advance it.
+ *
+ * With `--runtime-url` (or `$VIBEFRAME_RUNTIME_URL`), `submit`, `inspect`,
+ * `list`, `events`, `cancel`, and `retry` talk to a runtime over its HTTP
+ * API instead, with `--runtime-token`, and touch no local state directory.
+ * `$VIBEFRAME_RUNTIME_TOKEN` is sent only to `$VIBEFRAME_RUNTIME_URL`: a URL
+ * from `--runtime-url` gets a token only from `--runtime-token`, so a token
+ * set for one runtime never reaches a host a flag names. `approve` and
+ * `reject` stay local.
  */
 
 import { Command } from "commander";
@@ -14,7 +22,8 @@ import chalk from "chalk";
 
 import { applyTiers } from "./_shared/cost-tier.js";
 import { parseParams } from "./_shared/parse-params.js";
-import { exitWithError, failureFromError, isJsonMode, outputSuccess, type ExecutorFailure } from "./output.js";
+import { exitWithError, failureFromError, isJsonMode, outputSuccess, usageError, type ExecutorFailure } from "./output.js";
+import type { RuntimeTarget } from "../api/client.js";
 import type { Job, JobEvent } from "../jobs/store.js";
 import {
   executeJobApprove,
@@ -28,6 +37,51 @@ import {
 } from "../runtime/executors.js";
 
 const STATE_DIR_HELP = "Runtime state directory (default: $VIBEFRAME_RUNTIME_DIR or ~/.vibeframe/runtime)";
+const RUNTIME_URL_HELP =
+  "Talk to a runtime by its HTTP API URL (its apiUrl) instead of a state directory (default: $VIBEFRAME_RUNTIME_URL); cannot be combined with --state-dir";
+const RUNTIME_URL_SUBMIT_HELP = `${RUNTIME_URL_HELP}. A relative output in --params then resolves in the runtime's job workspace, not this directory`;
+const RUNTIME_TOKEN_HELP =
+  "The runtime API's bearer token for --runtime-url. $VIBEFRAME_RUNTIME_TOKEN, which keeps it out of the process list, is sent only to $VIBEFRAME_RUNTIME_URL, never to a --runtime-url";
+
+interface RuntimeUrlOptions {
+  runtimeUrl?: string;
+  runtimeToken?: string;
+  stateDir?: string;
+}
+
+/**
+ * The runtime to reach by URL, or undefined for the state directory. A flag
+ * wins over its environment variable; an explicit --state-dir also wins
+ * over $VIBEFRAME_RUNTIME_URL, but --runtime-url with --state-dir is a
+ * usage error, since they name two runtimes. $VIBEFRAME_RUNTIME_TOKEN is
+ * used only with $VIBEFRAME_RUNTIME_URL.
+ */
+function runtimeTarget(options: RuntimeUrlOptions): { runtime?: RuntimeTarget } {
+  if (options.runtimeUrl !== undefined && options.stateDir !== undefined) {
+    exitWithError(usageError("--runtime-url and --state-dir name two different runtimes; give one of them.", "Use --runtime-url for a runtime reached over HTTP, or --state-dir for one on this machine."));
+  }
+  if (options.runtimeUrl !== undefined) {
+    return { runtime: { url: options.runtimeUrl, ...(options.runtimeToken !== undefined ? { token: options.runtimeToken } : {}) } };
+  }
+  const url = options.stateDir === undefined ? process.env.VIBEFRAME_RUNTIME_URL || undefined : undefined;
+  if (url === undefined) return {};
+  // The environment's token belongs to the environment's URL only.
+  const token = options.runtimeToken ?? (process.env.VIBEFRAME_RUNTIME_TOKEN || undefined);
+  return { runtime: { url, ...(token !== undefined ? { token } : {}) } };
+}
+
+/** The local state directory, or the runtime URL, for an executor call. */
+function targetOptions(options: RuntimeUrlOptions): { stateDir?: string; runtime?: RuntimeTarget } {
+  const target = runtimeTarget(options);
+  if (target.runtime) return target;
+  return options.stateDir !== undefined ? { stateDir: options.stateDir } : {};
+}
+
+/** The flag that names the same runtime again, for a follow-up hint. */
+function targetHint(options: RuntimeUrlOptions, result: { stateDir: string; runtimeUrl?: string }): string {
+  if (result.runtimeUrl !== undefined) return options.runtimeUrl !== undefined ? ` --runtime-url ${result.runtimeUrl}` : "";
+  return options.stateDir ? ` --state-dir ${result.stateDir}` : "";
+}
 
 /** Run an executor; a thrown error (an unreadable store) exits with the structured error too. */
 async function run<T extends { success: true }>(label: string, fn: () => Promise<T | ExecutorFailure>): Promise<T> {
@@ -92,6 +146,11 @@ function printNote(note: string | undefined): void {
   if (note) console.log(chalk.yellow(`\n${note}`));
 }
 
+/** The JSON data of a cancel or retry: the job, the state directory, and the runtime URL when there was one. */
+function mutationData(result: { job: Job; stateDir: string; runtimeUrl?: string }): Record<string, unknown> {
+  return { job: result.job, stateDir: result.stateDir, ...(result.runtimeUrl !== undefined ? { runtimeUrl: result.runtimeUrl } : {}) };
+}
+
 export const jobCommand = new Command("job")
   .description("Submit, follow, cancel, and retry durable jobs on the local runtime")
   .addHelpText("after", `
@@ -107,6 +166,7 @@ is approved or rejected.
 
 Examples:
   $ vibe job submit image.generate --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --json
+  $ VIBEFRAME_RUNTIME_TOKEN=... vibe job submit image.generate --runtime-url http://127.0.0.1:4711 --params '{"provider":"mock","prompt":"test","width":640,"height":360,"output":"gen.png"}' --wait --json
   $ vibe job inspect job_abc123 --json
   $ vibe job list --state waiting_external --json
   $ vibe job events job_abc123 --after 4 --json
@@ -125,9 +185,12 @@ jobCommand
   .option("--idempotency-key <key>", "Same key and request returns the existing job; same key with a different request is refused")
   .option("--wait", "Wait until the job is finished (or its outcome is unknown) and print its final state")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (operation: string, options: { params?: unknown; idempotencyKey?: string; wait?: boolean; stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_SUBMIT_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (operation: string, options: RuntimeUrlOptions & { params?: unknown; idempotencyKey?: string; wait?: boolean }) => {
     const startedAt = Date.now();
     const params = parseParams(options.params);
+    const target = targetOptions(options);
     const result = await run("job submit", () =>
       executeJobSubmit({
         operation,
@@ -136,23 +199,23 @@ jobCommand
         via: "cli",
         ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
         ...(options.wait ? { wait: true } : {}),
-        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+        ...target,
       }),
     );
-    const { job, replay, stateDir, waitTimedOut } = result;
+    const { job, replay, stateDir, waitTimedOut, runtimeUrl } = result;
     if (isJsonMode()) {
       // Submitting charges nothing: the runtime runs the job and records its cost on the job.
       outputSuccess({
         command: "job submit",
         startedAt,
         costUsd: 0,
-        data: { job, replay, stateDir, ...(waitTimedOut ? { waitTimedOut } : {}) },
+        data: { job, replay, stateDir, ...(waitTimedOut ? { waitTimedOut } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
       });
       return;
     }
     if (replay) console.log(chalk.dim("The idempotency key already names this job; nothing new was submitted."));
     printJob(job);
-    if (!options.wait) console.log(chalk.dim(`  Follow it with: vibe job inspect ${job.id}${options.stateDir ? ` --state-dir ${stateDir}` : ""}`));
+    if (!options.wait) console.log(chalk.dim(`  Follow it with: vibe job inspect ${job.id}${targetHint(options, result)}`));
   });
 
 jobCommand
@@ -160,12 +223,20 @@ jobCommand
   .description("Show one job: state, history, external id, artifacts, error, cost, and receipt")
   .argument("<id>", "Job id")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (id: string, options: { stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (id: string, options: RuntimeUrlOptions) => {
     const startedAt = Date.now();
-    const result = await run("job inspect", () => executeJobInspect({ id, ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}) }));
+    const target = targetOptions(options);
+    const result = await run("job inspect", () => executeJobInspect({ id, ...target }));
     if (isJsonMode()) {
-      const { job, stateDir, runtimeRunning, note } = result;
-      outputSuccess({ command: "job inspect", startedAt, costUsd: 0, data: { job, stateDir, runtimeRunning, ...(note ? { note } : {}) } });
+      const { job, stateDir, runtimeRunning, note, runtimeUrl } = result;
+      outputSuccess({
+        command: "job inspect",
+        startedAt,
+        costUsd: 0,
+        data: { job, stateDir, runtimeRunning, ...(note ? { note } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+      });
       return;
     }
     printJob(result.job);
@@ -180,17 +251,25 @@ jobCommand
   .description("List durable jobs, optionally only those in one state")
   .option("--state <state>", "Only jobs in this state, e.g. queued, waiting_external, completed")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (options: { state?: string; stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (options: RuntimeUrlOptions & { state?: string }) => {
     const startedAt = Date.now();
+    const target = targetOptions(options);
     const result = await run("job list", () =>
       executeJobList({
         ...(options.state !== undefined ? { state: options.state } : {}),
-        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+        ...target,
       }),
     );
     if (isJsonMode()) {
-      const { jobs, counts, stateDir, runtimeRunning, note } = result;
-      outputSuccess({ command: "job list", startedAt, costUsd: 0, data: { jobs, counts, stateDir, runtimeRunning, ...(note ? { note } : {}) } });
+      const { jobs, counts, stateDir, runtimeRunning, note, runtimeUrl } = result;
+      outputSuccess({
+        command: "job list",
+        startedAt,
+        costUsd: 0,
+        data: { jobs, counts, stateDir, runtimeRunning, ...(note ? { note } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+      });
       return;
     }
     if (result.jobs.length === 0) console.log(chalk.dim(`No jobs${options.state ? ` in state ${options.state}` : ""} in ${result.stateDir}.`));
@@ -208,11 +287,14 @@ jobCommand
   .description("Cancel a job; with a provider that cannot cancel, the job keeps its state and records why")
   .argument("<id>", "Job id")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (id: string, options: { stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (id: string, options: RuntimeUrlOptions) => {
     const startedAt = Date.now();
-    const result = await run("job cancel", () => executeJobCancel({ id, ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}) }));
+    const target = targetOptions(options);
+    const result = await run("job cancel", () => executeJobCancel({ id, ...target }));
     if (isJsonMode()) {
-      outputSuccess({ command: "job cancel", startedAt, costUsd: 0, data: { job: result.job, stateDir: result.stateDir } });
+      outputSuccess({ command: "job cancel", startedAt, costUsd: 0, data: mutationData(result) });
       return;
     }
     printJob(result.job);
@@ -224,18 +306,21 @@ jobCommand
   .argument("<id>", "Job id")
   .option("--acknowledge-unknown", "Retry a job whose submit outcome is unknown, accepting that the provider may already have accepted and billed it")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (id: string, options: { acknowledgeUnknown?: boolean; stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (id: string, options: RuntimeUrlOptions & { acknowledgeUnknown?: boolean }) => {
     const startedAt = Date.now();
+    const target = targetOptions(options);
     const result = await run("job retry", () =>
       executeJobRetry({
         id,
         acknowledgeUnknown: options.acknowledgeUnknown === true,
-        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+        ...target,
       }),
     );
     if (isJsonMode()) {
       // Retrying only queues the job; the runtime records what the new attempt costs.
-      outputSuccess({ command: "job retry", startedAt, costUsd: 0, data: { job: result.job, stateDir: result.stateDir } });
+      outputSuccess({ command: "job retry", startedAt, costUsd: 0, data: mutationData(result) });
       return;
     }
     printJob(result.job);
@@ -288,18 +373,26 @@ jobCommand
   .argument("<id>", "Job id")
   .option("--after <seq>", "Only events with a sequence number greater than this")
   .option("--state-dir <dir>", STATE_DIR_HELP)
-  .action(async (id: string, options: { after?: string | number; stateDir?: string }) => {
+  .option("--runtime-url <url>", RUNTIME_URL_HELP)
+  .option("--runtime-token <token>", RUNTIME_TOKEN_HELP)
+  .action(async (id: string, options: RuntimeUrlOptions & { after?: string | number }) => {
     const startedAt = Date.now();
+    const target = targetOptions(options);
     const result = await run("job events", () =>
       executeJobEvents({
         id,
         ...(options.after !== undefined ? { after: Number(options.after) } : {}),
-        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+        ...target,
       }),
     );
     if (isJsonMode()) {
-      const { jobId, state, events, stateDir, runtimeRunning, note } = result;
-      outputSuccess({ command: "job events", startedAt, costUsd: 0, data: { jobId, state, events, stateDir, runtimeRunning, ...(note ? { note } : {}) } });
+      const { jobId, state, events, stateDir, runtimeRunning, note, runtimeUrl } = result;
+      outputSuccess({
+        command: "job events",
+        startedAt,
+        costUsd: 0,
+        data: { jobId, state, events, stateDir, runtimeRunning, ...(note ? { note } : {}), ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+      });
       return;
     }
     if (result.events.length === 0) console.log(chalk.dim(`No events for ${result.jobId}${options.after !== undefined ? ` after ${String(options.after)}` : ""}.`));
