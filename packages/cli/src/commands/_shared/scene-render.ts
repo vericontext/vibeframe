@@ -18,9 +18,10 @@ import { promisify } from "node:util";
 import {
   createRenderJob,
   executeRenderJob,
+  resolveConfig,
   type RenderConfigInput,
 } from "@hyperframes/producer";
-import { preflightChrome } from "../../pipeline/renderers/chrome.js";
+import { findChrome, preflightChrome } from "../../pipeline/renderers/chrome.js";
 import { withStdoutOnStderr } from "../../utils/stdout-guard.js";
 import { ffmpegToolsAvailable } from "./ffmpeg-gate.js";
 import { createProjectRootSyncPlan, loadProjectRootSyncBeats } from "./root-sync.js";
@@ -330,7 +331,9 @@ export async function executeSceneRender(opts: SceneRenderOptions = {}): Promise
     workers: opts.workers,
     entryFile: root,
   });
-  const job = createRenderJob(config);
+  // The browser the preflight found, so the render does not fall back to a puppeteer download that may be missing.
+  const browser = findChrome();
+  const job = createRenderJob(browser ? { ...config, producerConfig: resolveConfig({ chromePath: browser }) } : config);
   const start = Date.now();
 
   try {

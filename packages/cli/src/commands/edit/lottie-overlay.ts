@@ -16,7 +16,7 @@
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
-import { preflightChrome } from "../../pipeline/renderers/chrome.js";
+import { findChrome, preflightChrome } from "../../pipeline/renderers/chrome.js";
 import { commandExists, execSafe } from "../../utils/exec-safe.js";
 import { withStdoutOnStderr } from "../../utils/stdout-guard.js";
 import {
@@ -171,13 +171,16 @@ async function renderLayer(opts: {
   await writeFile(join(dir, "index.html"), html, "utf-8");
 
   const layerPath = join(dir, "layer.mov");
-  const { createRenderJob, executeRenderJob } = await import("@hyperframes/producer");
+  const { createRenderJob, executeRenderJob, resolveConfig } = await import("@hyperframes/producer");
+  // The browser the preflight found, so the render does not fall back to a puppeteer download that may be missing.
+  const browser = findChrome();
   const job = createRenderJob({
     fps: Math.min(60, Math.max(1, Math.round(info.fps))),
     quality: "standard",
     format: "mov",
     entryFile: "index.html",
     workers: 1,
+    ...(browser ? { producerConfig: resolveConfig({ chromePath: browser }) } : {}),
   });
   await withStdoutOnStderr(() => executeRenderJob(job, dir, layerPath));
   return layerPath;
