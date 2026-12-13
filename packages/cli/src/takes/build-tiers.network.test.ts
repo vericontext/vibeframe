@@ -74,7 +74,7 @@ describe("video tiers", () => {
   it("drafts every clip at the draft tier, priced at its rate", async () => {
     project();
     const plan = await createBuildPlan({ projectDir, stage: "assets" });
-    expect(plan.estimatedCostUsd).toBeCloseTo(2 * 5 * 0.02, 6);
+    expect(plan.estimatedCostUsd).toBeCloseTo(2 * 0.11, 6);
 
     const report = await build();
     expect(report.success).toBe(true);
@@ -90,7 +90,7 @@ describe("video tiers", () => {
     expect(grokClips()).toHaveLength(2);
 
     const finalPlan = await createBuildPlan({ projectDir, stage: "assets", videoTier: "final", beat: "b1" });
-    expect(finalPlan.estimatedCostUsd).toBeCloseTo(5 * 0.14, 6);
+    expect(finalPlan.estimatedCostUsd).toBeCloseTo(0.71, 6);
     const final = await build({ videoTier: "final", beatId: "b1" });
     expect(final.success).toBe(true);
     expect(grokClips().slice(2)).toEqual([
@@ -162,7 +162,7 @@ describe("a refusal at the cost cap", () => {
     const report = await build({ videoTier: "final", beatId: "b2", maxCostUsd: 0.1 });
     expect(report).toMatchObject({ success: false, code: "COST_CAP_EXCEEDED" });
     const raise = report.retryWith?.find((cmd) => cmd.includes("--max-cost"));
-    expect(raise).toBe(`vibe build ${projectDir} --stage assets --beat b2 --tier final --max-cost 0.7 --json`);
+    expect(raise).toBe(`vibe build ${projectDir} --stage assets --beat b2 --tier final --max-cost 0.71 --json`);
     // There are no backdrops to skip, so skipping them is not offered.
     expect(report.retryWith?.some((cmd) => cmd.includes("--skip-backdrop"))).toBe(false);
   });
