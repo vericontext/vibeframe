@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { MODEL_CATALOG } = await import("../packages/ai-providers/src/catalog/catalog.js");
+const { VIDEO_MODEL_FLAG } = await import("../packages/cli/src/utils/model-lifecycle.js");
 type Spec = (typeof MODEL_CATALOG)[number];
 
 const ROOT = join(import.meta.dirname, "..");
@@ -85,8 +86,32 @@ function render(): string {
       out.push(`| ${m.provider} | ${label} | \`${m.id}\` | ${aliases} | ${status(m)} | ${price(m)} | ${m.note ?? ""} |`);
     }
   }
-  out.push("", END);
+  out.push(...choosing(), "", END);
   return out.join("\n");
+}
+
+/**
+ * Which flag picks a model, with the values each provider takes. Video
+ * flags come from the CLI's own map (`VIDEO_MODEL_FLAG`); image providers
+ * take `-m`. A value is a model's first alias, else its ID.
+ */
+function choosing(): string[] {
+  const rows: string[] = [];
+  const flagValue = (m: Spec) => `\`${m.aliases?.[0] ?? m.id}\`${m.default ? " (default)" : ""}`;
+  const providers = (kind: Spec["kind"]) => [...new Set(MODEL_CATALOG.filter((m) => m.kind === kind).map((m) => m.provider))];
+  const usable = (m: Spec) => !(m.shutdown && m.status === "deprecated" && m.shutdown < new Date().toISOString().slice(0, 10));
+  for (const provider of providers("image")) {
+    const models = MODEL_CATALOG.filter((m) => m.kind === "image" && m.provider === provider && usable(m));
+    rows.push(`| \`vibe generate image -p ${provider}\` | \`-m\` | ${models.map(flagValue).join(", ")} |`);
+  }
+  for (const provider of providers("video")) {
+    const models = MODEL_CATALOG.filter((m) => m.kind === "video" && m.provider === provider && usable(m));
+    const option = VIDEO_MODEL_FLAG[provider];
+    const flag = option ? `\`--${option.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}\`` : "none";
+    const values = option ? models : models.filter((m) => m.default);
+    rows.push(`| \`vibe generate video -p ${provider}\` | ${flag} | ${values.map(flagValue).join(", ")} |`);
+  }
+  return ["", "### Choosing a model", "", "| Command | Flag | Values |", "|---|---|---|", ...rows];
 }
 
 const current = readFileSync(FILE, "utf-8");
