@@ -43,7 +43,7 @@ The video CLI is the released part, and this work on it is planned alongside the
 
 - Continuity across many shots: one look every shot shares, and characters that stay the same from the first scene to the last.
 - A finished cut from `vibe assemble`: loudness brought to a delivery target, with the music, narration, and clip sound mixed in one step.
-- Stills made at the project's aspect ratio, so 16:9 clips are not cropped from 3:2 frames.
+- Backdrop stills made at the project's aspect ratio, as keyframes already are, so a 16:9 scene does not crop a 3:2 plate.
 - Clearer render diagnostics for Chrome, FFmpeg, and Hyperframes failures.
 - More local, free fallbacks where a provider is optional.
 - A five-minute short made end to end with the CLI, to test all of the above.

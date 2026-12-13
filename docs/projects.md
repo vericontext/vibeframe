@@ -85,6 +85,8 @@ The check never fails the build, and it is recorded with the slot, so it runs on
 A build makes clips and stills at the project's aspect (`vibe init --ratio`, `aspect` in `vibe.config.json`).
 Clips are 16:9, 9:16, or 1:1; a 4:5 project gets 9:16 clips, cropped in the composition.
 Stills use `build.imageSize`, which a new project sets to match its aspect; `--image-size` overrides it.
+A keyframe is the first frame of its clip, so a provider that takes an aspect ratio (Gemini, Grok) is asked for the clip's ratio; OpenAI gets the nearest of its sizes.
+A keyframe made before builds did this (at 3:2 for a 16:9 project) is kept, with its clip, so nothing is paid for again; `--force keyframe` remakes it at the clip's ratio.
 
 A clip animated from a keyframe is tied to that keyframe's bytes as well as its prompt.
 Putting a different still in the keyframe slot (`vibe take promote`, or a keyframe made again) makes the clip again, and putting back a still a clip was made from restores that clip from the cache for free.

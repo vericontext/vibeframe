@@ -20,7 +20,7 @@ import {
   type BuildAssetKind,
   type CacheAssetDescriptor,
   imageRatioForSize,
-  keyframeCacheDescriptor,
+  keyframeCacheKeys,
   musicCacheDescriptor,
   narrationCacheDescriptor,
   normalizeVideoDuration,
@@ -529,18 +529,20 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
           })
         : null;
     const videoCache = videoKeys?.descriptor ?? null;
-    const keyframeCache = keyframePrompt
-      ? keyframeCacheDescriptor({
+    // A keyframe is its clip's first frame, so it is made at the clip's ratio.
+    const keyframeKeys = keyframePrompt
+      ? keyframeCacheKeys({
           beatId: beat.id,
           cue: keyframePrompt,
           provider: resolved.image.resolved,
           quality: imageQuality,
           size: imageSize,
-          ratio: imageRatio,
+          ratio: videoRatio,
           characters: characterRefs,
           model: opts.imageModel,
         })
       : null;
+    const keyframeCache = keyframeKeys?.descriptor ?? null;
     const musicCache =
       musicPrompt && !musicReference
         ? musicCacheDescriptor({
@@ -596,6 +598,7 @@ export async function createBuildPlan(opts: CreateBuildPlanOptions): Promise<Bui
             provider: resolved.image.resolved,
             path: `assets/keyframe-${beat.id}.png`,
             cache: keyframeCache,
+            legacyCacheKey: keyframeKeys?.legacyKey,
             reference: null,
             projectDir,
             force: forces(opts.force, "keyframe"),

@@ -169,6 +169,21 @@ export function videoCacheDescriptor(opts: {
 }
 
 /**
+ * A keyframe's cache key, and the key a build wrote when keyframes were asked
+ * for the ratio of the still size (3:2 for 1536x1024) instead of the clip's.
+ * A slot whose metadata has that older key is kept, so its clip is not paid
+ * for again; `--force keyframe` makes it at the clip's ratio.
+ */
+export function keyframeCacheKeys(
+  opts: Parameters<typeof keyframeCacheDescriptor>[0] & { ratio: string }
+): { descriptor: CacheAssetDescriptor; legacyKey?: string } {
+  const descriptor = keyframeCacheDescriptor(opts);
+  const sizeRatio = imageRatioForSize(opts.size);
+  if (sizeRatio === opts.ratio) return { descriptor };
+  return { descriptor, legacyKey: keyframeCacheDescriptor({ ...opts, ratio: sizeRatio }).key };
+}
+
+/**
  * A keyframe clip's cache key, and the key a build wrote before clips were
  * tied to their keyframe's bytes (prompt only). A slot whose metadata has
  * that older key is kept: it was made from whatever still was there then.
