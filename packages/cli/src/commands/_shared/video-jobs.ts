@@ -27,6 +27,7 @@ export const VIDEO_PROVIDER_ENV: Readonly<Record<string, string>> = {
   kling: "KLING_API_KEY",
   runway: "RUNWAY_API_SECRET",
   omni: "GOOGLE_API_KEY",
+  imagineart: "IMAGINE_API_KEY",
 };
 
 /** Display names for spinners and missing-key messages ("Kling API key required."). */
@@ -36,6 +37,7 @@ export const VIDEO_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   kling: "Kling",
   runway: "Runway",
   omni: "Gemini Omni 1.2 Flash",
+  imagineart: "ImagineArt",
 };
 
 /** A video generator for `provider`, with the given key or the configured one. */

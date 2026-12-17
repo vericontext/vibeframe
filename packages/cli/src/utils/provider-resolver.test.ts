@@ -33,6 +33,7 @@ describe("provider registry — derived shapes match v0.67 hardcoded arrays", ()
       { name: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" },
       { name: "gemini", envVar: "GOOGLE_API_KEY", label: "Gemini" },
       { name: "grok", envVar: "XAI_API_KEY", label: "Grok" },
+      { name: "imagineart", envVar: "IMAGINE_API_KEY", label: "ImagineArt" },
     ]);
   });
 
@@ -43,6 +44,7 @@ describe("provider registry — derived shapes match v0.67 hardcoded arrays", ()
       { name: "omni", envVar: "GOOGLE_API_KEY", label: "Gemini Omni" },
       { name: "kling", envVar: "KLING_API_KEY", label: "Kling" },
       { name: "runway", envVar: "RUNWAY_API_SECRET", label: "Runway" },
+      { name: "imagineart", envVar: "IMAGINE_API_KEY", label: "ImagineArt" },
     ]);
   });
 
@@ -81,6 +83,7 @@ describe("provider registry — derived shapes match v0.67 hardcoded arrays", ()
       imgbb: "IMGBB_API_KEY",
       replicate: "REPLICATE_API_TOKEN",
       xai: "XAI_API_KEY",
+      imagineart: "IMAGINE_API_KEY",
     });
   });
 
@@ -139,6 +142,7 @@ describe("provider registry — derived shapes match v0.67 hardcoded arrays", ()
       RUNWAY_API_SECRET: ["generate video -p runway"],
       REPLICATE_API_TOKEN: ["generate music -p replicate"],
       IMGBB_API_KEY: ["generate video -p kling/seedance (image-to-video upload host)"],
+      IMAGINE_API_KEY: ["generate image -p imagineart", "generate video -p imagineart"],
     };
 
     for (const [envVar, expected] of Object.entries(original)) {
@@ -166,6 +170,7 @@ describe("provider registry — derived shapes match v0.67 hardcoded arrays", ()
         "kling",
         "imgbb",
         "replicate",
+        "imagineart",
       ])
     );
   });

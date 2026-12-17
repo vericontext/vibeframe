@@ -118,6 +118,7 @@ export const MODEL_CATALOG: readonly ModelSpec[] = [
   { id: "gemini-3.1-flash-image-preview", provider: "gemini", kind: "image", label: "Nano Banana 2 (preview)", status: "deprecated", shutdown: "2026-06-25" },
   { id: "gemini-3-pro-image-preview", provider: "gemini", kind: "image", label: "Nano Banana Pro (preview)", status: "deprecated", shutdown: "2026-06-25" },
   { id: "grok-imagine-image", provider: "grok", kind: "image", label: "Grok Imagine Image", default: true, status: "ga", price: { usd: 0.02, per: "image" } },
+  { id: "imagineart-2.0", provider: "imagineart", kind: "image", label: "ImagineArt 2.0", aliases: ["2.0"], default: true, status: "ga", price: { usd: 0.045, per: "image" }, note: "Text-to-image; 10 aspect ratios" },
   { id: "grok-imagine-image-2.0", provider: "grok", kind: "image", label: "Grok Imagine Image 2.0", aliases: ["pro", "2.0", "quality"], status: "ga", price: { usd: 0.08, per: "image", basis: "medium, 2K" } },
 
   // ── Video ─────────────────────────────────────────────────────────────
@@ -135,6 +136,7 @@ export const MODEL_CATALOG: readonly ModelSpec[] = [
   { id: "kling-3.0-turbo", provider: "kling", kind: "video", label: "Kling 3.0 Turbo", aliases: ["3.0-turbo"], status: "ga", api: "model-path", durationSec: { min: 3, max: 15 }, resolutions: ["720p", "1080p"], price: { usd: 0.112, per: "second", basis: "720p, audio included", bySize: { "720p": 0.112, "1080p": 0.14 } }, note: "3-15 s, native audio, first frame only; needs a single API key, not an ACCESS:SECRET pair" },
   { id: "kling-v2-6", provider: "kling", kind: "video", label: "Kling v2.6", aliases: ["v2.6"], status: "ga", api: "legacy", durationSec: [5, 10], resolutions: ["720p", "1080p"], price: { usd: 0.042, per: "second", basis: "`std` 720p, silent", bySize: { "720p": 0.042, "1080p": 0.07 } }, note: "5 or 10 s" },
   { id: "kling-v2-5-turbo", provider: "kling", kind: "video", label: "Kling v2.5 Turbo", aliases: ["v2.5-turbo", "v2.5"], status: "ga", api: "legacy", durationSec: [5, 10], resolutions: ["720p", "1080p"], price: { usd: 0.042, per: "second", basis: "`std` 720p", bySize: { "720p": 0.042, "1080p": 0.07 } }, note: "5 or 10 s, no audio" },
+  { id: "imagineart-frame-1.0", provider: "imagineart", kind: "video", label: "ImagineArt Frame 1.0", aliases: ["frame", "1.0"], default: true, status: "ga", resolutions: ["480p", "720p"], price: { usd: 0.035, per: "second" }, note: "Avatar video from a photo and a voice clip (both https URLs); billed per second of audio" },
   { id: "gen4.5", provider: "runway", kind: "video", label: "Runway Gen-4.5", default: true, status: "ga", price: { usd: 0.12, per: "second" }, note: "2-10 s, no audio" },
   { id: "gen4_turbo", provider: "runway", kind: "video", label: "Runway Gen-4 Turbo", status: "ga", price: { usd: 0.05, per: "second" }, note: "Image-to-video only, no audio" },
 

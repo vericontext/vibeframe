@@ -126,6 +126,16 @@ defineApiKey({
 });
 
 defineApiKey({
+  configKey: "imagineart",
+  envVar: "IMAGINE_API_KEY",
+  label: "ImagineArt",
+  showInSetup: true,
+  setupDescription: "ImagineArt 2.0 image gen ($), Frame 1.0 avatar video ($)",
+  envExampleComment: "ImagineArt API Key (ImagineArt 2.0 image generation, Frame 1.0 avatar video)",
+  envExampleUrl: "https://platform.imagine.art/",
+});
+
+defineApiKey({
   configKey: "imgbb",
   envVar: "IMGBB_API_KEY",
   label: "ImgBB",

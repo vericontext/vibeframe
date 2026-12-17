@@ -121,6 +121,8 @@ export { FalProvider, falProvider, estimateSeedanceVideoCostUsd, resolveSeedance
 export type { SeedanceVariant } from "./fal/index.js";
 export { ReplicateProvider, replicateProvider } from "./replicate/index.js";
 export type { ReplicateUpscaleOptions, ReplicateUpscaleResult, ReplicateInpaintOptions, MusicGenerationOptions, MusicGenerationResult, AudioRestorationOptions, AudioRestorationResult } from "./replicate/index.js";
+export { ImagineArtProvider, imagineArtProvider } from "./imagineart/index.js";
+export type { ImagineArtImageModel, ImagineArtVideoModel } from "./imagineart/index.js";
 // Re-export commonly used types
 export type {
   AIProvider,

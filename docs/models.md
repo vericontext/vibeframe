@@ -54,6 +54,7 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 | gemini | Nano Banana 2 (preview) | `gemini-3.1-flash-image-preview` |  | Deprecated, shuts down 2026-06-25 |  |  |
 | gemini | Nano Banana Pro (preview) | `gemini-3-pro-image-preview` |  | Deprecated, shuts down 2026-06-25 |  |  |
 | grok | **Grok Imagine Image** (default) | `grok-imagine-image` |  | GA | $0.02 / image |  |
+| imagineart | **ImagineArt 2.0** (default) | `imagineart-2.0` | `2.0` | GA | $0.045 / image | Text-to-image; 10 aspect ratios |
 | grok | Grok Imagine Image 2.0 | `grok-imagine-image-2.0` | `pro`, `2.0`, `quality` | GA | $0.08 / image (medium, 2K) |  |
 
 ### Video
@@ -74,6 +75,7 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 | kling | Kling 3.0 Turbo | `kling-3.0-turbo` | `3.0-turbo` | GA | $0.112 / second (720p, audio included; 1080p $0.14) | 3-15 s, native audio, first frame only; needs a single API key, not an ACCESS:SECRET pair |
 | kling | Kling v2.6 | `kling-v2-6` | `v2.6` | GA | $0.042 / second (`std` 720p, silent; 1080p $0.07) | 5 or 10 s |
 | kling | Kling v2.5 Turbo | `kling-v2-5-turbo` | `v2.5-turbo`, `v2.5` | GA | $0.042 / second (`std` 720p; 1080p $0.07) | 5 or 10 s, no audio |
+| imagineart | **ImagineArt Frame 1.0** (default) | `imagineart-frame-1.0` | `frame`, `1.0` | GA | $0.035 / second | Avatar video from a photo and a voice clip (both https URLs); billed per second of audio |
 | runway | **Runway Gen-4.5** (default) | `gen4.5` |  | GA | $0.12 / second | 2-10 s, no audio |
 | runway | Runway Gen-4 Turbo | `gen4_turbo` |  | GA | $0.05 / second | Image-to-video only, no audio |
 
@@ -117,11 +119,13 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 | `vibe generate image -p openai` | `-m` | `2.5` (default), `flare`, `2.6`, `2.6-flare`, `2` |
 | `vibe generate image -p gemini` | `-m` | `3`, `flash` (default), `3.1-flash`, `lite`, `pro`, `gemini-2.5-flash-image` |
 | `vibe generate image -p grok` | `-m` | `grok-imagine-image` (default), `pro` |
+| `vibe generate image -p imagineart` | `-m` | `2.0` (default) |
 | `vibe generate video -p seedance` | `--seedance-model` | `quality` (default), `fast`, `2.5-flash`, `2.5` |
 | `vibe generate video -p omni` | none | `1.2` (default) |
 | `vibe generate video -p grok` | `--grok-model` | `1.5` (default), `lite`, `classic` |
 | `vibe generate video -p kling` | `--kling-model` | `v3` (default), `4.0`, `3.0-turbo`, `v2.6`, `v2.5-turbo` |
 | `vibe generate video -p runway` | `--runway-model` | `gen4.5` (default), `gen4_turbo` |
+| `vibe generate video -p imagineart` | none | `frame` (default) |
 
 <!-- END GENERATED: model catalog -->
 
@@ -141,6 +145,7 @@ Prices are list prices. Commands report `costUsd` as metered usage (tokens, char
 | Kling | `KLING_API_KEY` | Kling video; 4.0 and 3.0 Turbo need a single API key, legacy `ACCESS:SECRET` pairs run v3 and v2.x only |
 | ElevenLabs | `ELEVENLABS_API_KEY` | TTS, music, sound effects, voice clone, Scribe transcription |
 | Replicate | `REPLICATE_API_TOKEN` | MusicGen music (weights are CC-BY-NC: not for commercial use) |
+| ImagineArt | `IMAGINE_API_KEY` | ImagineArt 2.0 images, Frame 1.0 avatar video |
 | ImgBB | `IMGBB_API_KEY` | Temporary hosting for local images sent to providers that only take URLs |
 
 Set them with `vibe setup` or in the environment.
@@ -154,7 +159,7 @@ What the catalog cannot say: how each provider takes its inputs and where it ref
 ### Images
 
 - Images are saved in the format the output file name asks for; when a provider returns JPEG for a `.png` path, VibeFrame converts it with FFmpeg.
-- Edits take up to 14 reference images on Gemini, 16 on OpenAI, and 1 on Grok.
+- Edits take up to 14 reference images on Gemini, 16 on OpenAI, and 1 on Grok. ImagineArt 2.0 here is text-to-image only.
 - Gemini takes 14 aspect ratios (`1:1`, `1:4`, `1:8`, `2:3`, `3:2`, `3:4`, `4:1`, `4:3`, `4:5`, `5:4`, `8:1`, `9:16`, `16:9`, `21:9`); Grok takes 14 including `19.5:9`, `20:9`, and `auto`; OpenAI maps the aspect ratio to the nearest of its three sizes.
 - A build asks for each keyframe at its clip's ratio, so 16:9 clips are not cropped from 3:2 stills.
 
@@ -166,6 +171,7 @@ What the catalog cannot say: how each provider takes its inputs and where it ref
 | Grok | URL or data URI | $0.01 per input image on top of the clip. Takes continue with `vibe take extend` and `vibe take edit` (through the classic model). |
 | Kling | URL only; local files are uploaded through ImgBB | `--end-image` sets a last frame on 4.0 only; 4.0 and 3.0 Turbo follow the first frame's aspect ratio. |
 | Runway | URL or data URI | Gen-4 Turbo is image-to-video only. |
+| ImagineArt Frame | URL only (photo and voice clip) | Avatar model: a photo plus an audio clip, both public https URLs, prompt optional. 480p or 720p, billed per second of audio. |
 | Gemini Omni | Inline base64 (first frame; `--last-frame` adds an end frame) | Interactions API (`POST /v1beta/interactions`), 16:9 or 9:16, 360p or 720p (1080p and 4K are upscaled). VibeFrame sends no duration, so clips are 10 s. Edits and extensions are follow-up turns (`previous_interaction_id`), through `vibe take edit` and `vibe take extend`. SynthID watermark. |
 
 > **Seedance refuses a recognizable face.**

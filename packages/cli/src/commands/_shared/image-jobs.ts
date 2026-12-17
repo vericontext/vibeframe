@@ -19,6 +19,7 @@ export const IMAGE_PROVIDER_ENV: Readonly<Record<string, string>> = {
   openai: "OPENAI_API_KEY",
   gemini: "GOOGLE_API_KEY",
   grok: "XAI_API_KEY",
+  imagineart: "IMAGINE_API_KEY",
 };
 
 /** Display names for spinners and messages. */
@@ -26,6 +27,7 @@ export const IMAGE_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   openai: "OpenAI",
   gemini: "Google Gemini",
   grok: "xAI Grok",
+  imagineart: "ImagineArt",
 };
 
 /** An image generator for `provider`, with the given key or the configured one. */

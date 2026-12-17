@@ -19,6 +19,7 @@ export interface VibeConfig {
     imgbb?: string;
     replicate?: string;
     xai?: string;
+    imagineart?: string;
   };
 
   /** Default settings for new projects */
@@ -26,9 +27,9 @@ export interface VibeConfig {
     aspectRatio: "16:9" | "9:16" | "1:1" | "4:5";
     exportQuality: "draft" | "standard" | "high" | "ultra";
     /** Default provider for image generation */
-    imageProvider?: "gemini" | "openai" | "grok";
+    imageProvider?: "gemini" | "openai" | "grok" | "imagineart";
     /** Default provider for video generation */
-    videoProvider?: "seedance" | "grok" | "kling" | "runway" | "omni";
+    videoProvider?: "seedance" | "grok" | "kling" | "runway" | "omni" | "imagineart";
     /** Default provider for storyboard analysis */
     storyboardProvider?: "claude" | "openai" | "gemini";
     /** Default voice for TTS */
