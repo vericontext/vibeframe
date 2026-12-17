@@ -164,7 +164,8 @@ The pages most people want first:
 
 Also: [vision](docs/vision.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
-Contributions are welcome: bug fixes, provider integrations, CLI UX, docs, and tests.
+Contributions are welcome: bug fixes, CLI UX, docs, and tests.
+For a new provider, open an issue first; [what a new provider needs](CONTRIBUTING.md#what-a-new-provider-needs) says what we look for.
 
 ## License
 
