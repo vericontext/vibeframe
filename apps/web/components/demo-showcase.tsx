@@ -3,8 +3,8 @@ import { Film, LayoutGrid, PlayCircle } from "lucide-react";
 /**
  * Served from this site, not from a GitHub release: GitHub sends release
  * assets as `application/octet-stream` with `Content-Disposition:
- * attachment`, and Safari refuses to play that in a <video> element. Vercel
- * serves `public/` as `video/mp4` with range requests.
+ * attachment`, and Safari refuses to play that in a <video> element. The
+ * site's host serves `public/` as `video/mp4` with range requests.
  *
  * The film is the 1080p render re-encoded for the web; its clips are 720p:
  *   ffmpeg -i renders/receipt.mp4 -vf scale=1280:720:flags=lanczos -c:v libx264 \
