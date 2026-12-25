@@ -4,7 +4,8 @@
  * still produces an MP4, and an autoplaying one still paints something, so
  * only the position at a known time proves the frames follow the render.
  *
- * Runs wherever Chrome and FFmpeg exist (CI runners have no FFmpeg).
+ * Runs wherever Chrome and FFmpeg exist. The render is two seconds long because
+ * every 1080p frame is captured in Chrome, which made this the slowest test in CI.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -74,22 +75,22 @@ describe.skipIf(!canRender)("scene add --lottie (Chrome + FFmpeg)", () => {
 
   it("draws the frame for the scene-local render time", async () => {
     const project = join(dir, "project");
-    await scaffoldSceneProject({ dir: project, name: "lottie", aspect: "16:9", duration: 5 });
+    await scaffoldSceneProject({ dir: project, name: "lottie", aspect: "16:9", duration: 2 });
     const common = { preset: "simple" as const, projectDir: project, skipAudio: true, skipImage: true, skipTranscribe: true };
-    expect(await executeSceneAdd({ ...common, name: "intro", duration: 2 })).toMatchObject({ success: true, start: 0 });
+    expect(await executeSceneAdd({ ...common, name: "intro", duration: 1 })).toMatchObject({ success: true, start: 0 });
     expect(
-      await executeSceneAdd({ ...common, name: "slide", duration: 3, lottie: { src: lottie, position: "full", loop: false } })
-    ).toMatchObject({ success: true, start: 2 });
+      await executeSceneAdd({ ...common, name: "slide", duration: 1, lottie: { src: lottie, position: "full", loop: false } })
+    ).toMatchObject({ success: true, start: 1 });
 
     const render = await executeSceneRender({ projectDir: project, output: "out.mp4", quality: "draft" });
     expect(render.success, render.error).toBe(true);
     const video = join(project, "out.mp4");
 
     // Nothing before the Lottie scene starts.
-    expect(squareX(video, 1)).toBeNull();
-    // Scene-local 0.5s and 2s: x = 60 + 1800 * t / 3.
-    expect(squareX(video, 2.5)).toBeCloseTo(360, -1);
-    expect(squareX(video, 4)).toBeCloseTo(1260, -1);
+    expect(squareX(video, 0.5)).toBeNull();
+    // Scene-local 0.2s and 0.8s: x = 60 + 1800 * t / 3.
+    expect(squareX(video, 1.2)).toBeCloseTo(180, -1);
+    expect(squareX(video, 1.8)).toBeCloseTo(540, -1);
     // A full render: about 70 s on a laptop and up to 160 s on a shared CI runner, which uses its system Chrome.
   }, 360_000);
 });
