@@ -7,7 +7,7 @@ import { Terminal, Github, ArrowRight, Film } from "lucide-react";
 import { ThemeToggle } from "../components/theme-toggle";
 import { FlagshipCard } from "../components/demo-showcase";
 
-const REPO_URL = "https://github.com/vericontext/vibeframe";
+const REPO_URL = "https://github.com/kiyeonjeon21/vibeframe";
 /** The value cards deep-link into these headings, so an anchor change has to be matched in the docs. */
 const DOCS_PROJECTS_URL = `${REPO_URL}/blob/main/docs/projects.md`;
 const DOCS_TAKES_URL = `${REPO_URL}/blob/main/docs/take-graph.md`;
@@ -50,7 +50,7 @@ export default function LandingPage() {
           </div>
           <div className="flex items-center gap-4">
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors"
             >
@@ -59,7 +59,7 @@ export default function LandingPage() {
             </Link>
             <ThemeToggle />
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/docs/README.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/README.md"
               target="_blank"
               className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors shadow-lg shadow-primary/25"
             >
@@ -236,7 +236,7 @@ export default function LandingPage() {
             MCP config for Claude Code, Codex, and Cursor ({process.env.NEXT_PUBLIC_MCP_TOOLS}{" "}
             tools). In Claude Desktop, install the{" "}
             <Link
-              href="https://github.com/vericontext/vibeframe/releases/latest/download/vibeframe.mcpb"
+              href="https://github.com/kiyeonjeon21/vibeframe/releases/latest/download/vibeframe.mcpb"
               className="text-primary hover:underline"
             >
               extension
@@ -259,7 +259,7 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="group flex items-center gap-2 rounded-lg bg-foreground text-background px-6 py-3 font-medium hover:bg-foreground/90 transition-all shadow-lg"
             >
@@ -268,7 +268,7 @@ export default function LandingPage() {
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/docs/README.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/README.md"
               target="_blank"
               className="flex items-center gap-2 rounded-lg border border-border px-6 py-3 font-medium hover:bg-secondary hover:border-primary/30 transition-all"
             >
@@ -288,21 +288,21 @@ export default function LandingPage() {
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >
               GitHub
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/CHANGELOG.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/CHANGELOG.md"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >
               Changelog
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/docs/roadmap.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/roadmap.md"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >
@@ -323,7 +323,7 @@ export default function LandingPage() {
               MCP server (npm)
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/LICENSE"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/LICENSE"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >

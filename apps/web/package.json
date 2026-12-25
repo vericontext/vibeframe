@@ -13,11 +13,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/vericontext/vibeframe.git",
+    "url": "https://github.com/kiyeonjeon21/vibeframe.git",
     "directory": "apps/web"
   },
   "bugs": {
-    "url": "https://github.com/vericontext/vibeframe/issues"
+    "url": "https://github.com/kiyeonjeon21/vibeframe/issues"
   },
   "scripts": {
     "dev": "next dev",

@@ -6,7 +6,7 @@
  *
  *  - a relative link in a tracked `.md` file whose target file does not exist,
  *  - a `#anchor` (same file or another `.md`) that no heading in the target produces,
- *  - a link from `apps/web` to `github.com/vericontext/vibeframe/blob/main/<path>#anchor`
+ *  - a link from `apps/web` to `github.com/kiyeonjeon21/vibeframe/blob/main/<path>#anchor`
  *    whose file or anchor is gone (the landing page deep-links into the docs),
  *  - a page under `docs/` that cannot be reached from `docs/README.md` by
  *    following relative links, so every guide has a way in.
@@ -103,7 +103,7 @@ for (const file of markdown) {
 // The landing page deep-links into files on main.
 for (const file of new Set(tracked("apps/web/*.tsx").concat(tracked("apps/web/**/*.tsx")))) {
   const text = readFileSync(join(ROOT, file), "utf-8");
-  for (const match of text.matchAll(/(?:REPO_URL\}\/(?:blob|tree)\/main\/|github\.com\/vericontext\/vibeframe\/(?:blob|tree)\/main\/)([^"`'\s#]+)(#[^"`'\s]+)?/g)) {
+  for (const match of text.matchAll(/(?:REPO_URL\}\/(?:blob|tree)\/main\/|github\.com\/kiyeonjeon21\/vibeframe\/(?:blob|tree)\/main\/)([^"`'\s#]+)(#[^"`'\s]+)?/g)) {
     resolveLink("README.md", `${match[1]}${match[2] ?? ""}`, file);
   }
   for (const match of text.matchAll(/`\$\{(DOCS_[A-Z_]+_URL)\}(#[^`]+)`/g)) {
