@@ -78,7 +78,7 @@ class LocalImageGenerator implements ImageGenerator {
       this.imageProvider,
       this.url,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
-      { attempts: 1, timeoutMs: LOCAL_IMAGE_TIMEOUT_MS },
+      { attempts: 1, resend: "always", timeoutMs: LOCAL_IMAGE_TIMEOUT_MS },
     );
     let data: { data?: Array<{ b64_json?: unknown; revised_prompt?: unknown }> };
     try {

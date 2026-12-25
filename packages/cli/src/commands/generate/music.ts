@@ -122,7 +122,7 @@ async function runMusic(
     });
 
     if (!result.success || !result.taskId) {
-      return { success: false, error: result.error || "Music generation failed" };
+      return { success: false, error: result.error || "Music generation failed", errorKind: result.errorKind };
     }
 
     if (options.wait === false) {

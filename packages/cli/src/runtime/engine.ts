@@ -169,7 +169,7 @@ export const OUTCOME_UNMET = "OUTCOME_UNMET";
 const RECOLLECT_CODES: ReadonlySet<string> = new Set([ARTIFACT_INTEGRITY_FAILED, ARTIFACT_DOWNLOAD_FAILED, OUTPUT_DELIVERY_FAILED]);
 
 /** Submit errors after which the provider may still have the request: it may run and bill it. */
-const AMBIGUOUS_KINDS: ReadonlySet<string> = new Set(["timeout", "network", "provider"]);
+const AMBIGUOUS_KINDS: ReadonlySet<string> = new Set(["timeout", "network", "provider", "unconfirmed"]);
 
 /** True when the provider error taxonomy marks `kind` retryable (a pause or another provider may succeed). */
 function retryableKind(kind: string): boolean {
@@ -1216,11 +1216,11 @@ class Engine implements JobEngine {
   /**
    * Whether a failed attempt is one a routing fallback considers: a routed
    * request (a routing member, no provider named) on a provider, failing
-   * with a kind the provider error taxonomy marks retryable. An ambiguous
-   * kind is considered only to record why the job does not move.
+   * with a kind the provider error taxonomy marks retryable, or an ambiguous
+   * one. An ambiguous kind is considered only to record why the job does not move.
    */
   private fallsBack(job: Job, kind: string): boolean {
-    return isRouted(job.request) && job.provider !== null && retryableKind(kind);
+    return isRouted(job.request) && job.provider !== null && (retryableKind(kind) || AMBIGUOUS_KINDS.has(kind));
   }
 
   /**

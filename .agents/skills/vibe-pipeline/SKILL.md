@@ -108,6 +108,8 @@ fix the step and rerun with `--resume`.
 A failed step carries `errorCode` (`AUTH_ERROR`, `API_ERROR`, `NOT_FOUND`, ...)
 and, for a provider failure, `errorKind` (`auth`, `quota`, `rate-limit`, ...):
 fix the key for `auth`, wait for `rate-limit`, and retry `provider`/`network`.
+Never rerun after `unconfirmed` on your own: the provider may have accepted and
+billed the request, so ask the user to check the provider's dashboard first.
 
 ## Running
 

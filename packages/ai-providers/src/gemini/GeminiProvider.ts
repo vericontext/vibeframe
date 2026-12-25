@@ -181,7 +181,8 @@ export class GeminiProvider implements AIProvider, ImageGenerator, TextGenerator
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
       body: JSON.stringify(payload),
-    });
+      // Google does not bill a 4xx or 5xx (aistudio.google.com/docs/billing, read 2026-12-26).
+    }, { resend: "error-status" });
     const data = (await response.json()) as {
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string; thought?: boolean; inlineData?: { mimeType: string; data: string } }> };

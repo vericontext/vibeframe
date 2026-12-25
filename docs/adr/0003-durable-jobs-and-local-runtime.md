@@ -241,15 +241,16 @@ The order is what prevents a second paid submit:
 
 1. The job moves `queued` to `submitting` and that transaction is durable before the provider is called.
 2. The submit runs inside `withSingleAttempt` (`packages/ai-providers/src/shared/http.ts`), which makes every `providerRequest` in its call tree a single attempt.
-   `providerRequest` otherwise makes up to three attempts when a request gets no response (other than a timeout) or a retryable 429, 502, 503 or 504 answer, and a retried POST can start a second paid job at the provider.
-   Requests outside `withSingleAttempt`, including every existing command and the job's polls and downloads, keep their retries.
+   Outside it, `providerRequest` makes up to three attempts, under the request's `ResendPolicy`.
+   Since 2026-12-26 a media POST is sent again only when it was certainly not processed (a 429, or no connection was made), so the direct commands no longer resend a paid submit either.
+   Polls, downloads and text requests keep their retries.
 3. When the provider accepts, `onSubmitted` moves the job to `waiting_external` with the external handle (`VideoJob`: provider, id, model, submit time) in the same transaction, before anything else happens.
 4. Only then is the take id recorded on the job, and only then is the job polled.
 
 How a submit ends:
 
 - No API key: `failed` with `API_KEY_MISSING`; nothing was sent.
-- A `ProviderError` whose `kind` is `timeout`, `network` or `provider` (a server-side failure such as a 5xx), any other thrown error, or a failure with no kind: `unknown_external_state` with `EXTERNAL_STATE_UNKNOWN`.
+- A `ProviderError` whose `kind` is `unconfirmed`, `timeout`, `network` or `provider` (a server-side failure such as a 5xx), any other thrown error, or a failure with no kind: `unknown_external_state` with `EXTERNAL_STATE_UNKNOWN`.
   The provider may have received the request.
 - Any other `kind` (`auth`, `quota`, `rate-limit`, `likeness`, `moderation`, `invalid-request`, `unsupported`, `model-retired`, `not-found`): `failed`, with cost `0` and basis `none`, because the provider refused the request.
 - The provider accepted, but storing the handle failed: `unknown_external_state`, with the external id kept on the job for the record.

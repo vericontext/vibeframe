@@ -32,7 +32,13 @@ export type ProviderErrorKind =
   /** The provider failed on its side (5xx, internal task failure). */
   | "provider"
   /** The request never got a response (DNS, reset, offline). */
-  | "network";
+  | "network"
+  /**
+   * A request that starts paid work was sent, but no answer says whether the
+   * provider took it (dropped connection, timeout, 5xx). It may be running
+   * and billed, so sending it again can pay twice.
+   */
+  | "unconfirmed";
 
 const RETRYABLE: ReadonlySet<ProviderErrorKind> = new Set(["rate-limit", "provider", "network", "timeout"]);
 

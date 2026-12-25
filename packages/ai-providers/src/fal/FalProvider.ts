@@ -8,7 +8,7 @@ import type {
 import { findModel, modelAliases } from "../catalog/catalog.js";
 import type { VideoContinuation, VideoDownload, VideoGenerator, VideoJob, VideoJobState, VideoRequest } from "../video/contract.js";
 import { ProviderError, classifyProviderError, isProviderError } from "../shared/errors.js";
-import { fetchDeclaredBytes } from "../shared/http.js";
+import { fetchDeclaredBytes, parseErrorBody, providerRequest } from "../shared/http.js";
 import { resolveVideoModel } from "../video/models.js";
 
 /**
@@ -153,6 +153,10 @@ interface SeedanceOutput {
 /**
  * ByteDance Seedance on fal.ai.
  *
+ * Submits through `providerRequest`: fal's client resends a submit up to
+ * four times after a 5xx, with no way to turn that off, and each can start a
+ * paid job.
+ *
  * Runs on fal's queue API (submit, status, result, cancel) rather than the
  * blocking `subscribe`, so a job keeps its request ID from the moment it is
  * accepted and survives the caller crashing mid-wait.
@@ -231,7 +235,15 @@ export class FalProvider implements AIProvider, VideoGenerator {
       input.end_image_url = await this.falCall(() => toFalUrl(client, request.lastFrame!));
     }
 
-    const queued = await this.falCall(() => client.queue.submit(endpoint, { input }));
+    const response = await providerRequest(this.id, `https://queue.fal.run/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Key ${this.apiKey}` },
+      body: JSON.stringify(input),
+    }, { parseError: (body) => ({ ...parseErrorBody(body), code: falErrorType(body) }) });
+    const queued = (await response.json()) as { request_id?: string };
+    if (!queued.request_id) {
+      throw new ProviderError({ kind: "unconfirmed", provider: this.id, message: "fal accepted the request without a request ID, so it may be running and billed." });
+    }
     return {
       provider: this.id,
       id: queued.request_id,
@@ -328,7 +340,7 @@ export class FalProvider implements AIProvider, VideoGenerator {
       return classifyProviderError({
         provider: this.id,
         status: error.status,
-        code: falErrorType(error),
+        code: falErrorTypeOf(error.body),
         message: formatFalError(error),
       });
     }
@@ -341,9 +353,18 @@ export class FalProvider implements AIProvider, VideoGenerator {
 }
 
 /** fal's documented error `type` (e.g. `content_policy_violation`), the field to branch on. */
-function falErrorType(error: ApiError<unknown>): string | undefined {
-  const body = error.body as { detail?: Array<{ type?: string }> | string } | undefined;
-  return Array.isArray(body?.detail) ? body.detail.find((d) => typeof d.type === "string")?.type : undefined;
+function falErrorTypeOf(body: unknown): string | undefined {
+  const detail = (body as { detail?: Array<{ type?: string }> | string } | null | undefined)?.detail;
+  return Array.isArray(detail) ? detail.find((d) => typeof d.type === "string")?.type : undefined;
+}
+
+/** The same field, from the raw text of an error response. */
+function falErrorType(body: string): string | undefined {
+  try {
+    return falErrorTypeOf(JSON.parse(body));
+  } catch {
+    return undefined;
+  }
 }
 
 function formatFalError(error: unknown): string {

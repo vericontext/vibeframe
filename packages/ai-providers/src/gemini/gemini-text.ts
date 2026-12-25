@@ -65,7 +65,7 @@ export async function geminiGenerateContent(
           : {}),
       },
     }),
-  }, { timeoutMs: request.timeoutMs ?? 10 * 60_000 });
+  }, { timeoutMs: request.timeoutMs ?? 10 * 60_000, resend: "always" });
   const data = (await response.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
     promptFeedback?: { blockReason?: string };

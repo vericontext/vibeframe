@@ -151,7 +151,7 @@ describe("WhisperProvider", () => {
       await expect(provider.transcribeAudio({ audio })).rejects.toThrow(/rate limit exceeded/);
     });
 
-    it("throws on a network error, after the shared layer's retries", async () => {
+    it("sends a paid upload once when the connection drops", async () => {
       vi.useFakeTimers();
       mockFetch.mockRejectedValue(new Error("network down"));
 
@@ -160,7 +160,7 @@ describe("WhisperProvider", () => {
       await pending;
       vi.useRealTimers();
 
-      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
 });

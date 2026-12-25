@@ -156,7 +156,7 @@ describe("a submit that times out after the provider took it", () => {
 
     const unknown = first.store.getJob(id)!;
     expect(unknown.state).toBe("unknown_external_state");
-    expect(unknown.error).toMatchObject({ code: EXTERNAL_STATE_UNKNOWN, kind: "timeout" });
+    expect(unknown.error).toMatchObject({ code: EXTERNAL_STATE_UNKNOWN, kind: "unconfirmed" });
     expect(unknown.error?.message).toMatch(/may have accepted this request and may bill it/);
     expect(unknown.cost).toMatchObject({ basis: "estimate", verified: false });
     expect(sim.counts.runway.submits).toBe(1);

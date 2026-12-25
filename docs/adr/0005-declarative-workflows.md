@@ -174,6 +174,7 @@ The request hash does not include the caller, so a change of caller never makes 
 
 A step with `retry: { maxAttempts: n }` whose job failed with a retryable provider error (the kinds `rate-limit`, `provider`, `network` and `timeout`, as `providerFailure` in `commands/output.ts` marks them) is retried through `engine.retry` on the same job until it has made `n` attempts.
 Because it is the same job, the policy's `maxAttempts` still caps it, and M2's rules for collecting a finished provider job again apply.
+A paid request whose outcome is not known ends with the kind `unconfirmed` (added 2026-12-26), which is not retryable.
 A non-retryable failure is not retried, and a job in `unknown_external_state` is never retried by a step's policy.
 
 ### The workflow budget is a group reservation in the M3 ledger

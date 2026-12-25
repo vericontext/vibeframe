@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { FakeProviderNetwork, jsonResponse } from "../testing/fake-provider-network.js";
 import { ProviderError } from "./errors.js";
-import { declaredOf, fetchDeclaredBytes, parseErrorBody, providerRequest, withSingleAttempt } from "./http.js";
+import { declaredOf, fetchDeclaredBytes, parseErrorBody, providerRequest, withSingleAttempt, type ProviderRequestOptions } from "./http.js";
 
 let net: FakeProviderNetwork;
 
@@ -82,6 +82,58 @@ describe("providerRequest", () => {
   });
 });
 
+describe("resending a POST", () => {
+  const post = (options: ProviderRequestOptions = {}) =>
+    rejection(providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, ...options }));
+  const failing = (code?: string) =>
+    net.on("POST", "api.test", /\/jobs$/, () => {
+      throw new TypeError("fetch failed", code ? { cause: Object.assign(new Error(code), { code }) } : undefined);
+    });
+
+  it.each([500, 502, 503, 504, 529])("sends it once on a %i, which may follow accepted work", async (status) => {
+    net.on("POST", "api.test", /\/jobs$/, () => new Response("upstream", { status }));
+    expect(await post()).toMatchObject({ kind: "unconfirmed", status, retryable: false });
+    expect(net.requests).toHaveLength(1);
+  });
+
+  it.each(["ECONNRESET", "UND_ERR_SOCKET", undefined])("sends it once when the connection drops (%s)", async (code) => {
+    failing(code);
+    const error = await post();
+    expect(error).toMatchObject({ kind: "unconfirmed", retryable: false });
+    expect(error.message).toMatch(/may have accepted and billed/);
+    expect(net.requests).toHaveLength(1);
+  });
+
+  it("reports a timeout as unconfirmed", async () => {
+    net.on("POST", "api.test", /\/jobs$/, () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    expect(await post()).toMatchObject({ kind: "unconfirmed" });
+    expect(net.requests).toHaveLength(1);
+  });
+
+  it("sends it again when no connection was made", async () => {
+    failing("ECONNREFUSED");
+    expect(await post()).toMatchObject({ kind: "network", retryable: true });
+    expect(net.requests).toHaveLength(3);
+  });
+
+  it("sends it again after a 429", async () => {
+    net.on("POST", "api.test", /\/jobs$/, () => new Response("slow down", { status: 429 }));
+    expect(await post()).toMatchObject({ kind: "rate-limit", retryable: true });
+    expect(net.requests).toHaveLength(3);
+  });
+
+  it("error-status sends it again after a 503, but not after a dropped connection", async () => {
+    net.on("POST", "api.test", /\/jobs$/, () => new Response("busy", { status: 503 }));
+    expect(await post({ resend: "error-status" })).toMatchObject({ kind: "provider", status: 503 });
+    expect(net.requests).toHaveLength(3);
+
+    failing("ECONNRESET");
+    expect(await post({ resend: "error-status" })).toMatchObject({ kind: "unconfirmed" });
+  });
+});
+
 describe("withSingleAttempt", () => {
   const dropped = () => {
     throw new Error("socket hang up");
@@ -90,11 +142,11 @@ describe("withSingleAttempt", () => {
   it("makes exactly one attempt on a network error, where the default retries", async () => {
     net.on("POST", "api.test", /\/jobs$/, dropped);
 
-    await rejection(providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3 }));
+    await rejection(providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3, resend: "always" }));
     expect(net.requests).toHaveLength(3);
 
     const error = await rejection(
-      withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3 }))
+      withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, attempts: 3, resend: "always" }))
     );
     expect(error).toMatchObject({ kind: "network" });
     expect(net.requests).toHaveLength(4);
@@ -103,7 +155,7 @@ describe("withSingleAttempt", () => {
   it("makes one attempt on a retryable status", async () => {
     net.on("POST", "api.test", /\/jobs$/, () => new Response("busy", { status: 503 }));
 
-    const error = await rejection(withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1 })));
+    const error = await rejection(withSingleAttempt(() => providerRequest("test", "https://api.test/jobs", { method: "POST" }, { backoffMs: 1, resend: "error-status" })));
     expect(error).toMatchObject({ kind: "provider", status: 503 });
     expect(net.requests).toHaveLength(1);
   });

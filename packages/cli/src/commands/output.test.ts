@@ -9,6 +9,7 @@ import {
   ExitCode,
   failureFromError,
   outputSuccess,
+  providerFailure,
   _resetDeprecationMemoryForTesting,
 } from "./output.js";
 
@@ -367,5 +368,13 @@ describe("outputSuccess dry runs in human mode", () => {
     outputSuccess({ command: "build", startedAt: Date.now(), dryRun: true, humanRendered: true, data: {} });
     outputSuccess({ command: "generate image", startedAt: Date.now(), data: { outputPath: "c.png" } });
     expect(stdout).toEqual([]);
+  });
+});
+
+describe("an unconfirmed paid request", () => {
+  it("is never reported as safe to rerun, whatever its message says", () => {
+    const failure = providerFailure("POST /jobs -> 503: service unavailable", "unconfirmed");
+    expect(failure).toMatchObject({ code: "API_ERROR", retryable: false, errorKind: "unconfirmed" });
+    expect(failure.suggestion).toMatch(/billed twice/);
   });
 });
