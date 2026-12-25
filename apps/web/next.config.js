@@ -16,13 +16,13 @@ function countCliCommands() {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) return parsed.length;
   } catch {
-    // Fallback below covers Vercel/source-only builds where dist is absent.
+    // Fallback below covers a site build without a CLI build.
   }
-  return 81;
+  return 105;
 }
 
 // Matches scripts/print-counts.mts; used when the manifest sources are absent.
-const MCP_TOOLS_FALLBACK = 68;
+const MCP_TOOLS_FALLBACK = 86;
 
 function countManifestTools() {
   const manifestDir = path.resolve(__dirname, "../../packages/cli/src/tools/manifest");
@@ -64,6 +64,8 @@ try {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The site is static files, served by Cloudflare (wrangler.jsonc).
+  output: "export",
   env: {
     NEXT_PUBLIC_VERSION: pkg.version,
     NEXT_PUBLIC_CLI_COMMANDS: String(cliCommands),

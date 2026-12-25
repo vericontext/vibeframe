@@ -1,11 +1,32 @@
 import { ImageResponse } from "next/og";
 
-export const runtime = "edge";
-export const alt = "VibeFrame - the media execution engine for humans and agents";
-export const size = { width: 1200, height: 630 };
-export const contentType = "image/png";
+/**
+ * The share image, drawn once at build time. It is a route named `og.png`
+ * and not Next's `opengraph-image` file, because the static export writes
+ * that one without an extension and the host then sends no content type.
+ */
+export const dynamic = "force-static";
 
-export default async function Image() {
+/** Drawn, because the image renderer's font has no check mark glyph. */
+function Check() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="#22c55e"
+      strokeWidth="3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ marginTop: "4px" }}
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+export function GET() {
   const version = process.env.NEXT_PUBLIC_VERSION;
 
   return new ImageResponse(
@@ -164,7 +185,7 @@ export default async function Image() {
               <span style={{ color: "#f5f5f5" }}>vibe generate image &quot;sunset over mountains&quot;</span>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
-              <span style={{ color: "#22c55e" }}>✓</span>
+              <Check />
               <span style={{ color: "#22c55e" }}>Image saved to sunset.png</span>
             </div>
             <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
@@ -172,7 +193,7 @@ export default async function Image() {
               <span style={{ color: "#f5f5f5" }}>vibe generate video -p seedance -i sunset.png</span>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
-              <span style={{ color: "#22c55e" }}>✓</span>
+              <Check />
               <span style={{ color: "#22c55e" }}>Generated video with Seedance</span>
             </div>
           </div>
@@ -196,6 +217,6 @@ export default async function Image() {
         </div>
       </div>
     ),
-    { ...size }
+    { width: 1200, height: 630 }
   );
 }

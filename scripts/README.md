@@ -8,7 +8,6 @@ demos, packaging, or contributor maintenance.
 - `install.sh` - public installer; copied into `apps/web/public/install.sh`.
 - `install-skills.sh` - project-local Claude Code skill installer linked from
   generated agent guidance.
-- `vercel-ignore-build.sh` - Vercel preview-build gate.
 
 ## Generated Docs And Counts
 

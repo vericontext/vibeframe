@@ -15,6 +15,14 @@ const MCP_TOOLS = process.env.NEXT_PUBLIC_MCP_TOOLS ?? "86";
 const SHARE_TITLE = "VibeFrame - the media execution engine for humans and agents";
 const SHARE_DESCRIPTION = `Any media. Any model. Any agent. One execution layer. Run generation on your own provider keys with a price before you pay, a ceiling a run cannot cross, and a record of every result. Video is the first workload. ${AI_PROVIDERS} AI providers, ${MCP_TOOLS} MCP tools, MIT.`;
 
+const SHARE_IMAGE = {
+  // The version is drawn in the image, so a release gets a fresh URL.
+  url: `/og.png?v=${process.env.NEXT_PUBLIC_VERSION}`,
+  width: 1200,
+  height: 630,
+  alt: SHARE_TITLE,
+};
+
 export const metadata: Metadata = {
   title: SHARE_TITLE,
   description: SHARE_DESCRIPTION,
@@ -26,11 +34,13 @@ export const metadata: Metadata = {
     type: "website",
     url: "https://vibeframe.ai",
     siteName: "VibeFrame",
+    images: [SHARE_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: SHARE_TITLE,
     description: SHARE_DESCRIPTION,
+    images: [SHARE_IMAGE],
   },
 };
 

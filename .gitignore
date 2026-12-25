@@ -16,6 +16,7 @@ dist-mcpb
 .next
 .turbo
 out
+.wrangler
 
 # IDE
 .idea
