@@ -7,6 +7,8 @@
   "main": "./worker/media.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  // www.vibeframe.ai redirects here through a redirect rule on the zone.
+  "routes": [{ "pattern": "vibeframe.ai", "custom_domain": true }],
   "assets": {
     "directory": "./out",
     "binding": "ASSETS",
