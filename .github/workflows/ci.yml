@@ -44,23 +44,25 @@ jobs:
           fi
           changed=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
           echo "$changed"
-          if echo "$changed" | grep -qvE '\.md$'; then
+          if grep -qvE '\.md$' <<< "$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Unit and network tests on every supported Node version. The slow tests
-  # that render in Chrome or spawn the built CLI many times run once, in
-  # `integration`.
-  build-and-test:
+  # Unit and network tests on every supported Node version, each split in two
+  # by Vitest. The slow tests that render in Chrome or spawn the built CLI many
+  # times run once, in `integration`.
+  unit:
     needs: changes
     runs-on: ubuntu-latest
+    name: unit (${{ matrix.node-version }}, ${{ matrix.shard }}/2)
 
     strategy:
       fail-fast: false
       matrix:
         node-version: [20, 22, 24]
+        shard: [1, 2]
 
     steps:
       - if: needs.changes.outputs.code == 'true'
@@ -103,9 +105,27 @@ jobs:
 
       - if: needs.changes.outputs.code == 'true'
         name: Test
-        run: pnpm test
+        run: pnpm exec turbo test -- --shard=${{ matrix.shard }}/2
         env:
           CI: true
+
+  # The required checks on `main` are named build-and-test (20), (22) and (24).
+  # These jobs report the result of every `unit` job under those names. They
+  # run even when `unit` failed: a skipped job would count as a pass.
+  build-and-test:
+    needs: [changes, unit]
+    if: always()
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [20, 22, 24]
+
+    steps:
+      - name: Every unit test job passed
+        run: |
+          echo "changes: ${{ needs.changes.result }}, unit: ${{ needs.unit.result }}"
+          [ "${{ needs.changes.result }}" = "success" ] && [ "${{ needs.unit.result }}" = "success" ]
 
   # The tests listed in INTEGRATION_TESTS (packages/cli/vitest.config.ts), on
   # Node 22, split in two groups of about equal wall time. `quality` checks
