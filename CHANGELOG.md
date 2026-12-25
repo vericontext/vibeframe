@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.118.3] - 2026-12-25
+
+### CI/CD
+
+- report every required check on Markdown-only pull requests (#487)
+
+### Documentation
+
+- say what a new provider needs before it is built in (#490)
+- AGENTS.md describes the rulesets that guard main (#488)
+- record the first live run of the execution layer (#486)
+
+### Fixed
+
+- estimate a Grok clip at what xAI bills, so its reservation is an upper bound (#485)
+
+### Maintenance
+
+- serve vibeframe.ai from the Cloudflare deployment (#493)
+- point repository links at kiyeonjeon21/vibeframe (#492)
+- export the website as static files and deploy it to Cloudflare (#491)
+
 ## [0.118.2] - 2026-12-13
 
 ### CI/CD
