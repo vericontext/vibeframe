@@ -97,6 +97,22 @@ Version bumps default to `patch`; `minor`/`major` are rare and gated (see the
 
 ## Adding a New AI Provider
 
+### What a new provider needs
+
+The built-in provider list is small on purpose.
+Each provider needs its prices, model lifecycle and live behavior kept current, and spend limits are only right while its prices are.
+
+Open an issue before writing a provider, and wait for a maintainer to agree to it.
+A new provider needs:
+
+1. **A reason to be built in.** It does something the current providers cannot, or users have asked for it.
+2. **A live run.** Include the command, its output and what the provider billed, with any keys removed. Tests stay on the fake provider network, but mocked tests alone do not show that an integration works.
+3. **Disclosure.** Say so if you work for the provider, or are paid or sponsored by it.
+
+Fixes and new models for providers already in the list do not need an issue first.
+
+### How the registry works
+
 Post-v0.68 (Plan G Phase 1) the provider plugin pattern collapses what used to be **8 file edits** into **1–2 declarations**. The CLI's provider-resolver, config schema, doctor, setup wizard, and `.env.example` all derive from a single registry, so adding a provider auto-propagates.
 
 ### Quickest path: scaffold
