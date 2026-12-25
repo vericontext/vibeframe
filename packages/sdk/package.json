@@ -1,6 +1,6 @@
 {
   "name": "@vibeframe/sdk",
-  "version": "0.118.2",
+  "version": "0.118.3",
   "description": "VibeFrame SDK - a typed client for the VibeFrame runtime's HTTP execution API",
   "private": true,
   "license": "MIT",
