@@ -7,7 +7,7 @@ If you discover a security vulnerability in VibeFrame, please report it responsi
 **Do NOT open a public GitHub issue for security vulnerabilities.**
 
 Instead, report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to
-<https://github.com/vericontext/vibeframe/security/advisories/new>.
+<https://github.com/kiyeonjeon21/vibeframe/security/advisories/new>.
 Only the maintainers can see the report.
 
 You should receive an acknowledgment within 48 hours.

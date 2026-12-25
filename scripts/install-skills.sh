@@ -5,9 +5,9 @@ set -euo pipefail
 # In this repo, .claude/skills is generated from .agents/skills by
 # scripts/sync-agent-hosts.mts. Install the generated Claude target so external
 # Claude Code users receive the correct slash-command frontmatter.
-# Usage: curl -fsSL https://raw.githubusercontent.com/vericontext/vibeframe/main/scripts/install-skills.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/kiyeonjeon21/vibeframe/main/scripts/install-skills.sh | bash
 
-REPO_RAW="https://raw.githubusercontent.com/vericontext/vibeframe/main"
+REPO_RAW="https://raw.githubusercontent.com/kiyeonjeon21/vibeframe/main"
 # v0.62: consolidated to 2 skills. The earlier `/vibeframe` (overview) was
 # replaced by AGENTS.md (scaffolded by `vibe init`); `/vibe-script-to-video`
 # was merged into `/vibe-scene` since v0.60's `vibe scene build` is now the

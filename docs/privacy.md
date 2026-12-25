@@ -97,5 +97,5 @@ noted in the project changelog.
 
 ## Contact
 
-- Issues and questions: <https://github.com/vericontext/vibeframe/issues>
-- Security reports: [report a vulnerability privately](https://github.com/vericontext/vibeframe/security/advisories/new) on GitHub (see `SECURITY.md`)
+- Issues and questions: <https://github.com/kiyeonjeon21/vibeframe/issues>
+- Security reports: [report a vulnerability privately](https://github.com/kiyeonjeon21/vibeframe/security/advisories/new) on GitHub (see `SECURITY.md`)

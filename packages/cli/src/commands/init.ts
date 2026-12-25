@@ -272,7 +272,7 @@ export const initCommand = new Command("init")
     if (wantsClaude) {
       console.log(
         chalk.dim(
-          "    bash <(curl -fsSL https://raw.githubusercontent.com/vericontext/vibeframe/main/scripts/install-skills.sh)"
+          "    bash <(curl -fsSL https://raw.githubusercontent.com/kiyeonjeon21/vibeframe/main/scripts/install-skills.sh)"
         )
       );
       console.log(

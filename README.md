@@ -17,8 +17,8 @@ What runs today: **video is the first workload**, used with live providers (Seed
 The general execution layer under it is built and tested, but verified on mock providers only; see [Experimental](#experimental).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml/badge.svg)](https://github.com/vericontext/vibeframe/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/vericontext/vibeframe)](https://github.com/vericontext/vibeframe/stargazers)
+[![CI](https://github.com/kiyeonjeon21/vibeframe/actions/workflows/ci.yml/badge.svg)](https://github.com/kiyeonjeon21/vibeframe/actions/workflows/ci.yml)
+[![GitHub stars](https://img.shields.io/github/stars/kiyeonjeon21/vibeframe)](https://github.com/kiyeonjeon21/vibeframe/stargazers)
 
 ![A refused dry run, then a tin robot director on a miniature set with each shot labeled by model, take, and price over a budget bar, then the receipt: $4.043 against a $5.00 ceiling](docs/media/showcase-receipt.gif)
 
@@ -112,7 +112,7 @@ The two tiers are set in `vibe.config.json`; see [docs/projects.md](docs/project
   `vibe inspect render` returns `nextActions` marked safe to run or needing confirmation, and `vibe scene repair` applies the deterministic fixes: [the host agent loop](docs/projects.md#host-agent-loop).
 - **MCP.**
   `vibe host setup all` prints config for Claude Code, Codex, and Cursor.
-  For Claude Desktop, download [vibeframe.mcpb](https://github.com/vericontext/vibeframe/releases/latest/download/vibeframe.mcpb) and drop it into **Settings → Extensions**.
+  For Claude Desktop, download [vibeframe.mcpb](https://github.com/kiyeonjeon21/vibeframe/releases/latest/download/vibeframe.mcpb) and drop it into **Settings → Extensions**.
   The tool list is in [packages/mcp-server/README.md](packages/mcp-server/README.md).
 
 Scene composition and browser capture run on [Hyperframes](https://github.com/heygen-com/hyperframes); VibeFrame adds the generation, the cost control, and the record around it.

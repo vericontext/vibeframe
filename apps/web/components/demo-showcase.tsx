@@ -69,7 +69,7 @@ export function FlagshipCard() {
           finished once. Each shot shows its model, take, and price, and the film ends on the
           receipt: $4.043 by the take record. Every number on screen comes from that record.{" "}
           <a
-            href="https://github.com/vericontext/vibeframe/tree/main/docs/examples/launch-receipt"
+            href="https://github.com/kiyeonjeon21/vibeframe/tree/main/docs/examples/launch-receipt"
             target="_blank"
             rel="noreferrer"
             className="text-primary hover:underline"

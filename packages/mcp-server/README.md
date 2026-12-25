@@ -1,6 +1,6 @@
 # @vibeframe/mcp-server
 
-The MCP (Model Context Protocol) **server** for [VibeFrame](https://github.com/vericontext/vibeframe), the media execution engine for humans and agents. Video is the first workload: generate video assets on your own provider keys (Seedance, Grok, Runway, Kling, Gemini Omni), behind dry runs and a hard `--max-cost` ceiling. This package is _only_ the MCP adapter - it exposes VibeFrame's operations as typed MCP tools so an MCP-capable host can call them by natural language.
+The MCP (Model Context Protocol) **server** for [VibeFrame](https://github.com/kiyeonjeon21/vibeframe), the media execution engine for humans and agents. Video is the first workload: generate video assets on your own provider keys (Seedance, Grok, Runway, Kling, Gemini Omni), behind dry runs and a hard `--max-cost` ceiling. This package is _only_ the MCP adapter - it exposes VibeFrame's operations as typed MCP tools so an MCP-capable host can call them by natural language.
 
 VibeFrame is CLI-first, not terminal-only. The CLI is the stable runtime; MCP is the app-host surface for clients that prefer typed tools over shell commands.
 
@@ -55,8 +55,8 @@ enabled = true
 
 Install the prebuilt Desktop Extension — no Node, npx, or JSON editing needed:
 
-1. Download the extension: [vibeframe.mcpb (always latest)](https://github.com/vericontext/vibeframe/releases/latest/download/vibeframe.mcpb)
-   — or pick a specific version from the [releases page](https://github.com/vericontext/vibeframe/releases).
+1. Download the extension: [vibeframe.mcpb (always latest)](https://github.com/kiyeonjeon21/vibeframe/releases/latest/download/vibeframe.mcpb)
+   — or pick a specific version from the [releases page](https://github.com/kiyeonjeon21/vibeframe/releases).
 2. In Claude Desktop open **Settings → Extensions** and drag the `.mcpb` file in
    (or double-click the file).
 3. In the extension's settings pick your **Workspace folder** (projects are
@@ -330,7 +330,7 @@ live only on your machine. Tools that reach external services are marked with
 operations, media detection, linting, rendering, local Kokoro TTS) runs fully locally.
 
 Full policy: <https://vibeframe.ai/privacy> (source:
-[PRIVACY.md](https://github.com/vericontext/vibeframe/blob/main/docs/privacy.md)).
+[PRIVACY.md](https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/privacy.md)).
 
 > Installing the `.mcpb` file directly shows a standard "not verified by
 > Anthropic" sideload notice in Claude Desktop — that is expected for

@@ -32,7 +32,7 @@ export default function PrivacyPage() {
               extension. The canonical source lives in the repository as{" "}
               <a
                 className="underline"
-                href="https://github.com/vericontext/vibeframe/blob/main/docs/privacy.md"
+                href="https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/privacy.md"
               >
                 docs/privacy.md
               </a>
@@ -165,15 +165,15 @@ export default function PrivacyPage() {
             <ul className="mt-2 list-disc space-y-1 pl-5">
               <li>
                 Issues and questions:{" "}
-                <a className="underline" href="https://github.com/vericontext/vibeframe/issues">
-                  github.com/vericontext/vibeframe/issues
+                <a className="underline" href="https://github.com/kiyeonjeon21/vibeframe/issues">
+                  github.com/kiyeonjeon21/vibeframe/issues
                 </a>
               </li>
               <li>
                 Security reports:{" "}
                 <a
                   className="underline"
-                  href="https://github.com/vericontext/vibeframe/security/advisories/new"
+                  href="https://github.com/kiyeonjeon21/vibeframe/security/advisories/new"
                 >
                   report a vulnerability privately
                 </a>{" "}

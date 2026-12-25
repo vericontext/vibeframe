@@ -35,7 +35,7 @@ export default function DemoPage() {
             </Link>
             <ThemeToggle />
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors"
             >
@@ -191,7 +191,7 @@ export default function DemoPage() {
           <p className="text-center text-sm text-muted-foreground mt-8">
             For the typed MCP route, see the{" "}
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/packages/mcp-server/README.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/packages/mcp-server/README.md"
               target="_blank"
               className="underline hover:text-foreground"
             >
@@ -265,7 +265,7 @@ export default function DemoPage() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="group flex items-center gap-2 rounded-lg bg-foreground text-background px-6 py-3 font-medium hover:bg-foreground/90 transition-all shadow-lg"
             >
@@ -286,21 +286,21 @@ export default function DemoPage() {
           </div>
           <div className="flex items-center gap-6 text-sm text-muted-foreground">
             <Link
-              href="https://github.com/vericontext/vibeframe"
+              href="https://github.com/kiyeonjeon21/vibeframe"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >
               GitHub
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/docs/roadmap.md"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/docs/roadmap.md"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >
               Roadmap
             </Link>
             <Link
-              href="https://github.com/vericontext/vibeframe/blob/main/LICENSE"
+              href="https://github.com/kiyeonjeon21/vibeframe/blob/main/LICENSE"
               target="_blank"
               className="hover:text-foreground transition-colors"
             >

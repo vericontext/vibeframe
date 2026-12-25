@@ -23,7 +23,7 @@ import { TIER_DESCRIPTION } from "./cost-tier.js";
  */
 export const AGENTS_MD = `# AGENTS.md
 
-This project uses [VibeFrame](https://github.com/vericontext/vibeframe) -
+This project uses [VibeFrame](https://github.com/kiyeonjeon21/vibeframe) -
 a CLI for AI video generation on the user's own provider keys (Seedance,
 Runway, Kling, Gemini Omni), behind dry runs and a hard \`--max-cost\` ceiling.
 The \`vibe\` command provides 80+ subcommands for video generation,
@@ -320,7 +320,7 @@ scene, storyboard, or composed video.
 To install / update them later:
 
 \`\`\`bash
-curl -fsSL https://raw.githubusercontent.com/vericontext/vibeframe/main/scripts/install-skills.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kiyeonjeon21/vibeframe/main/scripts/install-skills.sh | bash
 \`\`\`
 
 ## Project-specific guidance

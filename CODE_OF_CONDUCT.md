@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-[GitHub Issues](https://github.com/vericontext/vibeframe/issues).
+[GitHub Issues](https://github.com/kiyeonjeon21/vibeframe/issues).
 
 All complaints will be reviewed and investigated promptly and fairly.
 

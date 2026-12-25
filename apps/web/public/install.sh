@@ -213,7 +213,7 @@ if [ -d "$VIBE_HOME" ]; then
   git pull origin main
 else
   step "Cloning VibeFrame..."
-  git clone --depth 1 https://github.com/vericontext/vibeframe.git "$VIBE_HOME"
+  git clone --depth 1 https://github.com/kiyeonjeon21/vibeframe.git "$VIBE_HOME"
   cd "$VIBE_HOME"
 fi
 
