@@ -95,7 +95,7 @@ export async function callClaude(
           : {}),
       }),
     },
-    { timeoutMs: CLAUDE_TIMEOUT_MS }
+    { timeoutMs: CLAUDE_TIMEOUT_MS, resend: "always" }
   );
 
   const data = (await response.json()) as ClaudeApiResponse;

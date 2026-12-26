@@ -206,7 +206,8 @@ export class GeminiTtsProvider implements AIProvider, SpeechGenerator {
           store: false,
         }),
       },
-      { timeoutMs: 5 * 60_000 },
+      // Google does not bill a 4xx or 5xx (aistudio.google.com/docs/billing, read 2026-12-26).
+      { timeoutMs: 5 * 60_000, resend: "error-status" },
     );
     const interaction = (await response.json()) as InteractionResponse;
 

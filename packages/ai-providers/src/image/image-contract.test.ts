@@ -121,9 +121,9 @@ describe.each(GENERATORS)("%s meets the image contract", (provider) => {
     expect(error).toMatchObject({ kind: "auth", status: 401 });
   });
 
-  it("classifies a request that never got a response as network", async () => {
+  it("classifies a request that never connected as network", async () => {
     net.on("POST", route.host, route.path, () => {
-      throw new TypeError("fetch failed: connect ECONNREFUSED");
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
     });
     const generator = await route.create();
     // One attempt: the transport's own retries of a network failure are not what this case is about.

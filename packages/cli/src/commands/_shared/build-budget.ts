@@ -83,6 +83,11 @@ export class BuildBudget {
   }
 }
 
+/** True when a failed call was certainly not billed; an `unconfirmed` one keeps its estimate reserved. */
+export function failedUnbilled(result: { success: boolean; errorKind?: string }): boolean {
+  return !result.success && result.errorKind !== "unconfirmed";
+}
+
 /** One line for a build error or warning about refused calls. */
 export function describeRefusals(budget: BuildBudget): string | undefined {
   if (budget.refusals.length === 0 || budget.capUsd === undefined) return undefined;

@@ -166,7 +166,7 @@ export class OmniProvider implements VideoGenerator {
     });
     const created = (await response.json()) as InteractionResponse;
     if (!created.id) {
-      throw new ProviderError({ kind: "provider", provider: this.id, message: "Omni accepted the request without an interaction ID." });
+      throw new ProviderError({ kind: "unconfirmed", provider: this.id, message: "Omni accepted the request without an interaction ID, so it may be running and billed." });
     }
     return { provider: this.id, id: created.id, model, submittedAt: new Date().toISOString() };
   }
@@ -268,7 +268,7 @@ export class OmniProvider implements VideoGenerator {
     await providerRequest(this.id, `${API_ROOT}/v1beta/interactions/${job.id}/cancel`, {
       method: "POST",
       headers: { "x-goog-api-key": apiKey },
-    });
+    }, { resend: "always" });
   }
 
   async downloadVideo(job: VideoJob, state: VideoJobState): Promise<Uint8Array> {

@@ -27,6 +27,7 @@ import {
   createImageGenerator,
   type ImageOptions,
   type VideoJob,
+  isProviderError,
 } from "@vibeframe/ai-providers";
 
 import { getAudioDuration } from "../../utils/audio.js";
@@ -114,6 +115,7 @@ import {
   BuildBudget,
   OVER_BUDGET,
   describeRefusals,
+  failedUnbilled,
   costCapRetries,
   resolveCostCap,
   selectionFlags,
@@ -1813,7 +1815,7 @@ async function dispatchNarration(beat: Beat, ctx: BeatDispatchContext): Promise<
   const result = await ctx.budget.spend(
     { ...paid, estimateUsd: narrationCostUsd(resolution.provider) },
     speak,
-    (spoken) => !spoken.success
+    failedUnbilled
   );
   if (result === OVER_BUDGET) {
     const error = overBudgetError(paid, ctx.budget);
@@ -2310,7 +2312,7 @@ async function buildImage(opts: {
       params: { model: ctx.imageModel, ratio, size: ctx.imageSize, quality: ctx.imageQuality },
       inputs: sheets.map((path) => ({ role: "reference-image" as const, path })),
     },
-    async (): Promise<{ success: true; model?: string } | { success: false; error: string }> => {
+    async (): Promise<{ success: true; model?: string } | { success: false; error: string; errorKind?: string }> => {
       try {
         const images = await Promise.all(sheets.map(async (path) => ({ bytes: new Uint8Array(await readFile(path)), mimeType: "image/png" })));
         const created = await generator.createImage({
@@ -2325,7 +2327,7 @@ async function buildImage(opts: {
         await writeImageFile(output, Buffer.from(created.images[0].bytes));
         return { success: true, model: created.model };
       } catch (error) {
-        return { success: false, error: error instanceof Error ? error.message : String(error) };
+        return { success: false, error: error instanceof Error ? error.message : String(error), ...(isProviderError(error) ? { errorKind: error.kind } : {}) };
       }
     },
     (done) => ({
@@ -2342,7 +2344,7 @@ async function buildImage(opts: {
   );
   const estimateUsd = estimateImageCostUsd(ctx.imageProvider, ctx.imageModel, 1, undefined, ctx.imageSize).costUsd;
   const result = ctx.budget
-    ? await ctx.budget.spend({ ...opts.paid, estimateUsd }, generate, (r) => !r.success)
+    ? await ctx.budget.spend({ ...opts.paid, estimateUsd }, generate, failedUnbilled)
     : await generate();
   if (result === OVER_BUDGET) return { success: false, error: overBudgetError(opts.paid, ctx.budget) };
   if (!result.success) return { success: false, error: result.error };
@@ -2725,7 +2727,7 @@ async function dispatchVideo(
     return { status: "failed" as const, error };
   };
   const submit = async (provider: BuildVideoProvider, apiKey: string | undefined, estimateUsd: number) =>
-    ctx.budget.spend({ ...paid, estimateUsd }, () => generateWith(provider, apiKey), (r) => !r.success);
+    ctx.budget.spend({ ...paid, estimateUsd }, () => generateWith(provider, apiKey), failedUnbilled);
   let activeProvider = requestedProvider;
   const first = await submit(
     activeProvider,
@@ -2932,7 +2934,7 @@ async function dispatchMusic(beat: Beat, ctx: BeatDispatchContext): Promise<Prim
         output: abs,
         wait: ctx.musicProvider === "replicate" ? false : true,
       }),
-    (r) => !r.success
+    failedUnbilled
   );
   if (result === OVER_BUDGET) {
     const error = overBudgetError(paid, ctx.budget);

@@ -195,6 +195,7 @@ A step whose params or `needs` read a skipped step is skipped too.
 ## Retry
 
 `retry: { maxAttempts: 3 }` retries a step whose provider call failed in a way that may succeed later (rate limiting, a provider or network error, a timeout), until it has made three attempts in all.
+A paid request that was sent but got no clear answer (`unconfirmed`) is not retried, because the provider may have accepted and billed it.
 A failure that will not change by retrying (a refused request, a missing key, a policy refusal) is not retried.
 The state directory's execution policy (`vibe policy show`) may set a lower maximum number of attempts, and that one wins.
 A step whose provider job is in an unknown state is never retried; see [Resume](#resume).

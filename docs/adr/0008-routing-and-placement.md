@@ -181,7 +181,7 @@ A routed job whose attempt fails with a provider error of a fallback kind moves 
 Synchronous `vibe operation execute` does not fall back: it has no budget reservation to move and no job to record the step on.
 
 **Which kinds fall back.**
-The fallback kinds are computed, not listed: the kinds the provider error taxonomy marks retryable (`ProviderError.retryable`), minus the engine's `AMBIGUOUS_KINDS` (`timeout`, `network`, `provider`).
+The fallback kinds are computed, not listed: the kinds the provider error taxonomy marks retryable (`ProviderError.retryable`), minus the engine's `AMBIGUOUS_KINDS` (`timeout`, `network`, `provider`, `unconfirmed`).
 Today that leaves `rate-limit` (and, for an attempt that ran on this machine, the ambiguous kinds too; see below).
 A non-retryable kind (`auth`, `invalid-request`, `moderation` and the others) never falls back: another provider would not change the request.
 

@@ -28,7 +28,7 @@ export async function claudeGenerateText(
         ? { output_config: { format: { type: "json_schema", schema: request.jsonSchema } } }
         : {}),
     }),
-  }, { timeoutMs: 10 * 60_000 });
+  }, { timeoutMs: 10 * 60_000, resend: "always" });
   const data = (await response.json()) as {
     content?: Array<{ type: string; text?: string }>;
     stop_reason?: string;

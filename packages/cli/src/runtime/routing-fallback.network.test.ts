@@ -257,9 +257,9 @@ describe("budget-gated fallback", () => {
 
     const failed = job(id);
     expect(failed.state).toBe("failed");
-    expect(failed.error?.kind).toBe("provider");
+    expect(failed.error?.kind).toBe("unconfirmed");
     expect(failed.attempts).toBe(1);
-    expect(failed.routing?.fallback).toEqual([{ attempt: 1, from: first.provider, to: null, kind: "provider", outcome: "refused", reason: "outcome_unknown" }]);
+    expect(failed.routing?.fallback).toEqual([{ attempt: 1, from: first.provider, to: null, kind: "unconfirmed", outcome: "refused", reason: "outcome_unknown" }]);
     expect(failed.receipt?.routing).toEqual(failed.routing);
     expectValidReceipt(failed.receipt);
     expect(failed.reservation).toEqual({ usd: first.usd, state: "committed" });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { recordUsage } from "@vibeframe/ai-providers";
 
-import { BuildBudget, OVER_BUDGET, describeRefusals } from "./build-budget.js";
+import { BuildBudget, OVER_BUDGET, describeRefusals, failedUnbilled } from "./build-budget.js";
 
 /** A call the provider bills `usd` for, as xAI and Runway report it. */
 const billed = (usd: number) => async () => {
@@ -66,5 +66,16 @@ describe("BuildBudget", () => {
     await budget.spend({ asset: "video", estimateUsd: 100 }, billed(120));
     expect(budget.committedUsd).toBeCloseTo(120, 9);
     expect(describeRefusals(budget)).toBeUndefined();
+  });
+});
+
+describe("failedUnbilled", () => {
+  it("gives a refused call's estimate back, and keeps an unconfirmed one reserved", async () => {
+    const budget = new BuildBudget(1);
+    await budget.spend({ beatId: "a", asset: "video", estimateUsd: 0.6 }, async () => ({ success: false, errorKind: "moderation" }), failedUnbilled);
+    expect(budget.committedUsd).toBe(0);
+
+    await budget.spend({ beatId: "a", asset: "video", estimateUsd: 0.6 }, async () => ({ success: false, errorKind: "unconfirmed" }), failedUnbilled);
+    expect(budget.committedUsd).toBeCloseTo(0.6);
   });
 });

@@ -1,6 +1,7 @@
 /**
  * The one way providers talk HTTP: retries on rate limits and transient
- * server errors, honours `Retry-After`, and turns every failure into a
+ * server errors (a POST only when it cannot start paid work twice, see
+ * `ResendPolicy`), honours `Retry-After`, and turns every failure into a
  * classified `ProviderError` that never carries the API key: the request's
  * own credential values are stripped from its message and code, even when
  * the provider echoes them back. `withSingleAttempt` turns the retries off for one call tree, and
@@ -11,9 +12,23 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { ProviderError, classifyProviderError, type ProviderErrorKind } from "./errors.js";
 
+/**
+ * When a request may be sent again.
+ *
+ * - `unprocessed`: only when it was certainly not processed: a 429, or no
+ *   connection was made. Any other lost answer or 5xx is `unconfirmed`.
+ * - `error-status`: also after a 502, 503 or 504. For a provider that
+ *   documents that a failed request is not billed.
+ * - `always`: also after a dropped connection. For reads, and for POSTs
+ *   where a repeat starts no second media job (text, cancel).
+ */
+export type ResendPolicy = "unprocessed" | "error-status" | "always";
+
 export interface ProviderRequestOptions {
-  /** Attempts for 429/502/503/504 and network errors, including the first. Default 3. */
+  /** Most attempts the resend policy may use, including the first. Default 3. */
   attempts?: number;
+  /** Default `unprocessed` for a POST, `always` for every other method. */
+  resend?: ResendPolicy;
   /** Base backoff before the second attempt, doubled each time. Default 1000 ms. */
   backoffMs?: number;
   /** Abort the request after this long. Default 60 s. */
@@ -30,6 +45,19 @@ export interface ProviderRequestOptions {
 
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 
+/** Failures before a connection existed: the provider never saw the request. */
+const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** True when `fetch` failed without reaching the server. Node tries several addresses at once and reports them together. */
+function neverConnected(error: unknown): boolean {
+  const cause = error instanceof Error ? (error.cause as { code?: unknown; errors?: Array<{ code?: unknown }> } | undefined) : undefined;
+  if (!cause) return false;
+  if (Array.isArray(cause.errors) && cause.errors.length > 0) return cause.errors.every((e) => NOT_CONNECTED.has(String(e.code)));
+  return NOT_CONNECTED.has(String(cause.code));
+}
+
+const UNCONFIRMED_NOTE = "The provider may have accepted and billed this request, so it was not sent again.";
+
 /** Set while `withSingleAttempt` runs: every `providerRequest` in it makes one attempt. */
 const singleAttempt = new AsyncLocalStorage<true>();
 
@@ -41,7 +69,7 @@ const singleAttempt = new AsyncLocalStorage<true>();
  * so retrying a paid submit can start a second paid job. A caller that
  * records each submit durably, and treats an ambiguous failure as "the
  * provider may have it", wraps the submit in this instead of letting the
- * transport retry it. Calls outside it keep their retries.
+ * transport retry it. Calls outside it follow their `ResendPolicy`.
  */
 export function withSingleAttempt<T>(fn: () => Promise<T>): Promise<T> {
   return singleAttempt.run(true, fn);
@@ -155,6 +183,7 @@ export async function providerRequest(
   const backoffMs = options.backoffMs ?? 1000;
   const parse = options.parseError ?? parseErrorBody;
   const method = (init.method ?? "GET").toUpperCase();
+  const resend = options.resend ?? (method === "POST" ? "unprocessed" : "always");
   const where = `${method} ${new URL(url).pathname}`;
   // A provider may echo the key it was sent (an "invalid key: sk-..." body); it never reaches an error.
   const secrets = credentialValues(url, init);
@@ -165,15 +194,16 @@ export async function providerRequest(
       response = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(options.timeoutMs ?? 60_000) });
     } catch (error) {
       const timedOut = error instanceof Error && error.name === "TimeoutError";
-      if (attempt < attempts && !timedOut) {
+      const unsent = neverConnected(error);
+      if (attempt < attempts && !timedOut && (resend === "always" || unsent)) {
         await sleep(backoffMs * 2 ** (attempt - 1));
         continue;
       }
-      throw new ProviderError({
-        kind: timedOut ? "timeout" : "network",
-        provider,
-        message: scrub(`${where} failed: ${error instanceof Error ? error.message : String(error)}`, secrets),
-      });
+      const failed = scrub(`${where} failed: ${error instanceof Error ? error.message : String(error)}`, secrets);
+      if (resend !== "always" && !unsent) {
+        throw new ProviderError({ kind: "unconfirmed", provider, message: `${failed}. ${UNCONFIRMED_NOTE}` });
+      }
+      throw new ProviderError({ kind: timedOut ? "timeout" : "network", provider, message: failed });
     }
 
     if (response.ok) return response;
@@ -186,6 +216,9 @@ export async function providerRequest(
     const error = kind
       ? new ProviderError({ kind, provider, status: response.status, code, message: full })
       : classifyProviderError({ provider, status: response.status, code, message: full });
+    if (resend === "unprocessed" && response.status >= 500 && error.kind === "provider") {
+      throw new ProviderError({ kind: "unconfirmed", provider, status: response.status, code, message: `${full}. ${UNCONFIRMED_NOTE}` });
+    }
     // A 429 can mean "out of credits" (quota), which waiting never fixes.
     if (RETRY_STATUS.has(response.status) && error.retryable && attempt < attempts) {
       await sleep(retryAfterMs(response) ?? backoffMs * 2 ** (attempt - 1));

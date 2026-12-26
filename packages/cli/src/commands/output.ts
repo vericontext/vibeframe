@@ -113,6 +113,17 @@ export function providerFailure(message: string, kind?: string): StructuredError
   if (kind === "invalid-request" || kind === "unsupported" || kind === "model-retired") {
     return { ...usageError(message), errorKind: kind };
   }
+  if (kind === "unconfirmed") {
+    return {
+      success: false,
+      error: message,
+      code: "API_ERROR",
+      exitCode: ExitCode.API_ERROR,
+      suggestion: "Check the provider's dashboard for this request before running the command again: a second run can be billed twice.",
+      retryable: false,
+      errorKind: kind,
+    };
+  }
   const retryable = kind === "rate-limit" || kind === "provider" || kind === "network" || kind === "timeout";
   return { ...apiError(message, retryable), ...(kind ? { errorKind: kind } : {}) };
 }

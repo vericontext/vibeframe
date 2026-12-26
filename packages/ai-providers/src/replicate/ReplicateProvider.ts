@@ -4,7 +4,8 @@ import type {
   ProviderConfig,
   VideoResult,
 } from "../interface/types.js";
-import { providerRequest } from "../shared/http.js";
+import { isProviderError, type ProviderErrorKind } from "../shared/errors.js";
+import { providerRequest, type ProviderRequestOptions } from "../shared/http.js";
 import { recordUsage } from "../usage/meter.js";
 
 /**
@@ -67,6 +68,8 @@ export interface MusicGenerationResult {
   taskId?: string;
   /** Error message if failed */
   error?: string;
+  /** The provider error kind when the request failed. */
+  errorKind?: ProviderErrorKind;
 }
 
 /**
@@ -136,8 +139,8 @@ export class ReplicateProvider implements AIProvider {
   }
 
   /** A Replicate API call through the shared HTTP layer; throws a classified `ProviderError`. */
-  private request(url: string, init: RequestInit = {}): Promise<Response> {
-    return providerRequest(this.id, url, init);
+  private request(url: string, init: RequestInit = {}, options?: ProviderRequestOptions): Promise<Response> {
+    return providerRequest(this.id, url, init, options);
   }
 
 
@@ -373,7 +376,7 @@ export class ReplicateProvider implements AIProvider {
         headers: {
           Authorization: `Bearer ${this.apiToken}`,
         },
-      });
+      }, { resend: "always" });
 
       return response.ok;
     } catch {
@@ -451,6 +454,7 @@ export class ReplicateProvider implements AIProvider {
       return {
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
+        ...(isProviderError(error) ? { errorKind: error.kind } : {}),
       };
     }
   }

@@ -97,17 +97,20 @@ describe("submit", () => {
     const sim = simulate({ submit: "timeout-after-accept" });
     const generator = await open(provider);
     const error = await rejection(generator.submitVideo(REQUEST));
-    expect(error.kind).toBe("timeout");
+    expect(error.kind).toBe("unconfirmed");
     expect(sim.counts[provider].submits).toBe(1);
   });
 
-  it("sends exactly one submit on a thrown network error under withSingleAttempt", async () => {
+  it("sends exactly one submit on a thrown network error, with or without withSingleAttempt", async () => {
     const sim = simulate({ submit: "network-error-after-accept" });
     for (const provider of SIMULATED_VIDEO_PROVIDERS) {
       const generator = await open(provider);
-      const error = await rejection(withSingleAttempt(() => generator.submitVideo(REQUEST)));
-      expect(error.kind).toBe("network");
+      const plain = await rejection(generator.submitVideo(REQUEST));
+      expect(plain.kind).toBe("unconfirmed");
       expect(sim.counts[provider].submits).toBe(1);
+      const error = await rejection(withSingleAttempt(() => generator.submitVideo(REQUEST)));
+      expect(error.kind).toBe("unconfirmed");
+      expect(sim.counts[provider].submits).toBe(2);
     }
   });
 });

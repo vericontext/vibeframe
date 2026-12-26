@@ -37,6 +37,36 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("a paid submit with no clear answer", () => {
+  const PROVIDERS = [
+    ["seedance", "queue.fal.run"],
+    ["grok", "api.x.ai"],
+    ["runway", "api.dev.runwayml.com"],
+    ["kling", KLING],
+    ["omni", "generativelanguage.googleapis.com"],
+  ] as const;
+  const answers = {
+    "a dropped connection": () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+    },
+    "a 504": () => new Response("upstream timed out", { status: 504 }),
+  };
+
+  it.each(PROVIDERS.flatMap(([provider, host]) => Object.keys(answers).map((answer) => [provider, answer, host] as const)))(
+    "%s is sent once after %s",
+    async (provider, answer, host) => {
+      process.env.XAI_API_KEY = "test-xai";
+      process.env.GOOGLE_API_KEY = "test-google";
+      net.on("POST", host, /.*/, answers[answer as keyof typeof answers]);
+
+      const result = await executeVideoGenerate({ prompt: "a paper boat", provider, wait: false });
+
+      expect(result).toMatchObject({ success: false, errorKind: "unconfirmed" });
+      expect(net.to(host).filter((r) => r.method === "POST")).toHaveLength(1);
+    },
+  );
+});
+
 describe("video executors over the provider network", () => {
   it("defaults to the configured video provider, not Kling", async () => {
     const result = await executeVideoGenerate({ prompt: "a paper boat", wait: false });

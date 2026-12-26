@@ -29,7 +29,7 @@ export async function openaiGenerateText(
         ? { text: { format: { type: "json_schema", name: "reply", schema: request.jsonSchema, strict: true } } }
         : {}),
     }),
-  }, { timeoutMs: 10 * 60_000 });
+  }, { timeoutMs: 10 * 60_000, resend: "always" });
   const data = (await response.json()) as {
     status?: string;
     incomplete_details?: { reason?: string };
